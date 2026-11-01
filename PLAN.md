@@ -1,6 +1,6 @@
 # PLAN.md — BroLoader: план разработки
 
-Версия плана: 1.2 · Дата: 01.11.2026 · Статус: **фаза 0 (каркас) закрыта, следующая — фаза 1**
+Версия плана: 1.3 · Дата: 01.11.2026 · Статус: **фаза 1 (скелет) закрыта, следующая — фаза 2**
 Правила работы над кодом: `AGENTS.md`. Этот файл — единственный источник истины по объёму и порядку работ.
 
 ---
@@ -199,12 +199,14 @@ ADR:
 
 ### Фаза 1. Скелет (0,5 дня) — CP1 «Грузится в обоих»
 
-- [ ] `shared/{platform,messaging,log,bytes,errors}.js`
-- [ ] background: `ping`, лог `broloader ready`
-- [ ] content: `data-broloader="active"`, лог `videoId`
-- [ ] popup: версия, кнопка «Проверить связь»
+- [x] `shared/{platform,messaging,log,bytes,errors}.js`
+- [x] background: `ping`, лог `broloader ready`
+- [x] content: `data-broloader="active"`, лог `videoId`
+- [x] popup: версия, кнопка «Проверить связь»
 
 **Готово:** расширение загружено в Brave и Firefox, `ping` отвечает, popup открывается.
+
+Факт (01.11.2026): кроме перечисленного добавлен `shared/constants.js` (типы сообщений, ключи storage). Канал — `{type, payload}` → `{ok, data|error}`, таймаут 8 с, ошибки передаются кодом (`shared/errors.js`). Проверено автоматически: Chromium 155 и Brave 156.1 (unpacked, `chrome://extensions-internals`), Firefox 159 (временный XPI через geckodriver). Везде popup показывает версию `0.1.0`, `ping` отвечает «Связь есть. Фон v0.1.0.», на тестовом видео стоит `data-broloader="active"` и пишется `videoId dcKxYScvUsU`; локали ru/en переключаются, без флага `debug` журнал молчит.
 
 ### Фаза 2. Контролы в блоке действий (1,5 дня) — CP2 «Селекты на месте»
 
@@ -395,7 +397,7 @@ ADR:
 |---|---|---|---|
 | 01.11.2026 | 0 — исследование | ✅ | `AGENTS.md`, `PLAN.md`, `docs/screenshots/*` |
 | 01.11.2026 | 0 — каркас (CP0) | ✅ | `build.mjs`, `manifests/*`, `src/*` (заглушки), `icons/*`, `README.md`; `npm run build` и `web-ext lint` проходят |
-| — | 1 — скелет | ⬜ | — |
+| 01.11.2026 | 1 — скелет (CP1) | ✅ | `shared/{platform,constants,messaging,log,bytes,errors}.js`, `ping` в фоне, кнопка проверки связи в popup; Chromium 155, Brave 156.1, Firefox 159 (ru/en), журнал молчит без `debug` |
 | — | 2 — селекты | ⬜ | — |
 | — | 3 — метаданные | ⬜ | — |
 | — | 4 — MP4 360p | ⬜ | — |
