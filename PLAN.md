@@ -1,6 +1,6 @@
 # PLAN.md — BroLoader: план разработки
 
-Версия плана: 1.1 · Дата: 01.11.2026 · Статус: **этап 0 (документация), код не начат**
+Версия плана: 1.2 · Дата: 01.11.2026 · Статус: **фаза 0 (каркас) закрыта, следующая — фаза 1**
 Правила работы над кодом: `AGENTS.md`. Этот файл — единственный источник истины по объёму и порядку работ.
 
 ---
@@ -186,14 +186,16 @@ ADR:
 
 ### Фаза 0. Каркас (0,5 дня) — CP0
 
-- [ ] `git init`, `.gitignore` (`node_modules`, `dist`, `.playwright-mcp`)
-- [ ] `package.json` (`broloader@0.1.0`, type `module`), скрипты
-- [ ] `npm i -D esbuild web-ext`
-- [ ] `build.mjs`: merge манифестов, подстановка версии, esbuild, копирование статики
-- [ ] заглушки фона/контента/popup, иконки 16–128 (`tools/make-icons.mjs`)
-- [ ] `README.md` (установка unpacked в Brave и Firefox)
+- [x] `git init`, `.gitignore` (`node_modules`, `dist`, `.playwright-mcp`)
+- [x] `package.json` (`broloader@0.1.0`, type `module`), скрипты
+- [x] `npm i -D esbuild web-ext` (esbuild 0.28.2, web-ext 10.8.0)
+- [x] `build.mjs`: merge манифестов, подстановка версии, esbuild, копирование статики
+- [x] заглушки фона/контента/popup, иконки 16–128 (`tools/make-icons.mjs`)
+- [x] `README.md` (установка unpacked в Brave и Firefox)
 
 **Готово:** `npm run build` создаёт `dist/chrome` (service_worker) и `dist/firefox` (scripts + gecko), `npm run lint:firefox` без ошибок.
+
+Факт (01.11.2026): сборка даёт по 15 файлов на браузер, `web-ext lint` — 0 ошибок и 2 предупреждения (`data_collection_permissions` появился в Firefox 140, а `strict_min_version` по `AGENTS.md` §2 равен 121). Предупреждения приняты осознанно: ключ нужен для AMO-требований, порог 121 задан правилами проекта.
 
 ### Фаза 1. Скелет (0,5 дня) — CP1 «Грузится в обоих»
 
@@ -392,7 +394,7 @@ ADR:
 | Дата | Фаза | Статус | Артефакты |
 |---|---|---|---|
 | 01.11.2026 | 0 — исследование | ✅ | `AGENTS.md`, `PLAN.md`, `docs/screenshots/*` |
-| — | 0 — каркас | ⬜ | — |
+| 01.11.2026 | 0 — каркас (CP0) | ✅ | `build.mjs`, `manifests/*`, `src/*` (заглушки), `icons/*`, `README.md`; `npm run build` и `web-ext lint` проходят |
 | — | 1 — скелет | ⬜ | — |
 | — | 2 — селекты | ⬜ | — |
 | — | 3 — метаданные | ⬜ | — |
