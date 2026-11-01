@@ -1,0 +1,422 @@
+# AGENTS.md — правила работы над BroLoader
+
+Документ для ИИ-агентов и разработчиков. Читать **перед** любым изменением кода.
+План работ и текущий статус — в `PLAN.md`.
+
+---
+
+## 1. Что это за проект
+
+**BroLoader** — локальное браузерное расширение (не для публикации), которое добавляет на страницу просмотра YouTube два выпадающих списка:
+
+- **видео** — качества `1080p`, `720p`, `480p`, `360p`, `240p`, в каждом пункте указан размер файла;
+- **аудио** — `MP3 128`, `MP3 192`, `MP3 320`, в каждом пункте указан размер файла.
+
+Выбор пункта **сразу запускает скачивание**. Контролы встраиваются в штатный блок действий под плеером, слева от кнопок «нравится/поделиться», и выглядят как нативные «пилюли» YouTube. Во время работы контрол показывает прогресс, по завершении — «Готово», при ошибке — причину.
+
+Целевые браузеры: **Brave** (Chromium) и **Firefox**. Язык интерфейса — русский (второй — английский).
+
+Статус: **этап проектирования**. Кода ещё нет. Реализация обязана следовать `PLAN.md`.
+
+---
+
+## 2. Платформа: только Manifest V3
+
+| Браузер | Манифест | Ограничения |
+|---|---|---|
+| Brave / Chrome | **MV3** | MV2 не работает с Chromium 138–139 (2025), окончательно выпилен в 151 (2026). Service worker, запрет удалённого кода |
+| Firefox | **MV3** | `background.service_worker` **не поддерживается** (bug 1573659) → нужен `background.scripts` |
+
+Правила:
+
+1. **MV2 не использовать** — ни как основной, ни как запасной.
+2. Один код, **два генерируемых манифеста** (`manifests/chrome.json`, `manifests/firefox.json`) из `manifests/base.json`.
+3. Firefox-манифест содержит `browser_specific_settings.gecko`: `id`, `strict_min_version: "121.0"`, `data_collection_permissions: { "required": ["none"] }`.
+4. WebAssembly допускается только локальный + `'wasm-unsafe-eval'` в CSP. Сейчас wasm не нужен (MP3 — на JS-энкодере).
+
+---
+
+## 3. Стек, команды, артефакты
+
+**Vanilla ES2022 + JSDoc**, без фреймворков. Сборка — `esbuild` в IIFE (Firefox `background.scripts` не умеет ESM). Линт Firefox — `web-ext`.
+
+```bash
+node -v                 # >= 20
+npm install
+npm run build           # dist/chrome + dist/firefox
+npm run dev             # build --watch
+npm run lint:firefox    # web-ext lint -s dist/firefox
+npm run test            # node --test: форматы, размеры, имена файлов
+npm run preview         # tools/preview.js — макет контролов в живой странице
+```
+
+- `dist/` — только артефакт, руками не править.
+- Манифесты не дублируются: `base.json` + оверрайды, версия из `package.json`.
+- Бюджет пакета: **< 2 МБ** (mp4box.js + lamejs укладываются). Новые тяжёлые зависимости — только после обсуждения.
+- Коммиты — по правилам §14.
+
+---
+
+## 4. Структура репозитория
+
+```
+AGENTS.md  PLAN.md  package.json  build.mjs  .gitignore
+manifests/{base,chrome,firefox}.json
+src/
+  background/{index,youtube-api,formats,picker,download,mux,mp3,jobs}.js
+  offscreen/{offscreen.html,offscreen.js}
+  content/{index,injector,controls,portal,style.css}
+  popup/{popup.html,popup.js,popup.css}
+  shared/{platform,constants,messaging,bytes,filename,errors,log}.js
+  vendor/{mp4box,lamejs}
+_locales/{ru,en}/messages.json
+icons/{16,32,48,128}.png
+tools/{preview.js,measure-dom.js,make-icons.mjs}
+docs/screenshots/
+```
+
+---
+
+## 5. Жёсткие инварианты (нарушение = отказ в мерже)
+
+1. **Никакого удалённого кода.** Только файлы пакета. Никаких `eval`, `new Function`, `import()` по http(s).
+2. **Никакого `innerHTML`.** youtube.com включает Trusted Types — присваивание падает с `TypeError` (проверено). Только `createElement`/`textContent`/`append`. Правило действует и в popup/offscreen.
+3. **Текст из YouTube — только `textContent`.** Название видео не интерполируется в HTML/CSS/имя файла без санитайза.
+4. **Не читать и не отправлять cookies, токены, историю.** Никакой телеметрии и внешних серверов. В манифесте нет `cookies`, нет `<all_urls>`.
+5. **Не ломать вёрстку YouTube.** Инъекция идемпотентна, строка действий не переносится, при нехватке места контрол уходит в компактный режим, затем в popup.
+6. **Не блокировать основной поток.** Кодирование MP3 и склейка MP4 — только в offscreen (Chrome) / background page (Firefox).
+7. **Не оставлять «висящих» слушателей и порталов.** Всё снимается/удаляется на `yt-navigate-start`, `yt-navigate-finish` и `pagehide`.
+8. **Один канал сообщений** через `shared/messaging.js`. Прямые `chrome.runtime.sendMessage` из UI-кода запрещены.
+9. **Один источник правды о форматах** — `background/formats.js` + `picker.js`. UI не решает, что качать, он лишь отображает пункты, полученные из фона.
+10. **Никаких `alert`/`confirm`/`prompt`.** Все состояния — внутри контролов или в popup.
+
+---
+
+## 6. UI-контракт: два кастомных селекта
+
+### 6.1 Анатомия
+
+```
+#broloader-actions                     div, display:flex, gap:8px, margin-right:8px, order:-1, flex:0 0 auto
+├── [data-broloader="video"]           div (relative)
+│   └── button.broloader-trigger       role="combobox" aria-haspopup="listbox" aria-expanded
+│       ├── svg  (иконка видео, 20×20)
+│       ├── span.broloader-value       «1080p»
+│       ├── span.broloader-size        «· 118 МБ»   (скрывается в компактном режиме)
+│       └── svg  (шеврон, 16×16)
+└── [data-broloader="audio"]           аналогично: «MP3 192» + «· 5,4 МБ»
+```
+
+Список **не вкладывается** в контрол: см. 6.3.
+
+### 6.2 Состояния контрола
+
+| Состояние | Триггер | Вид |
+|---|---|---|
+| `idle` | по умолчанию | иконка + текущее значение + размер (если влезает) + шеврон |
+| `open` | клик / Enter / Space | шеврон повёрнут, список открыт, активный пункт подсвечен |
+| `busy` | выбран пункт | вместо значения «42 %», тонкий прогресс-бар, `aria-busy="true"`; клик отменяет загрузку (tooltip «Нажмите, чтобы отменить») |
+| `done` | загрузка завершена | «Готово ✓» на 4 с, затем `idle` с запомненным качеством |
+| `error` | сбой | «Ошибка» красным, tooltip с причиной, клик открывает список для повтора |
+| `unavailable` | видео нельзя скачать | контрол неактивен, tooltip с причиной (`LOGIN_REQUIRED`, `UNPLAYABLE`…) |
+
+Правила:
+
+- Выбор пункта **сразу** запускает скачивание; отдельной кнопки «Скачать» нет.
+- Пока идёт загрузка этого контрола, список не открывается. Второй контрол остаётся рабочим (максимум 2 параллельные задачи).
+- Состояние задачи живёт в фоне (`storage.session`), UI лишь отображает его. Перезагрузка страницы не отменяет загрузку.
+
+### 6.3 Портал списка — обязательно
+
+`ytd-menu-renderer` имеет `overflow: hidden auto` (проверено), поэтому список, вложенный в контрол, **обрезается** и невидим. Список рендерится порталом:
+
+- контейнер `<div id="broloader-portal" role="listbox">` добавляется в `document.body`;
+- `position: fixed`, `z-index` максимальный (например `2147483000`);
+- координаты считаются от `trigger.getBoundingClientRect()`: сначала под триггером, при нехватке места — над ним, по горизонтали прижимается к вьюпорту;
+- пересчёт на `scroll` (capture) и `resize`, закрытие по клику вне и `Esc`;
+- удаляется вместе с контролами при уходе со страницы.
+
+### 6.4 Пункты списка
+
+- Видео: только доступные высоты ≤ 1080, по убыванию: `1080p`, `720p`, `480p`, `360p`, `240p`; справа размер.
+- Аудио: `MP3 128`, `MP3 192`, `MP3 320`; справа размер.
+- Активный пункт помечен `✓`, `aria-selected="true"`.
+- Пункты с одинаковой высотой дублируются только если различаются кодеки (в MVP не дублируем).
+- Если формат недоступен, пункт не показывается (список строится из ответа, а не из констант).
+
+### 6.5 Клавиатура и доступность
+
+`Enter`/`Space` — открыть, `ArrowUp`/`ArrowDown`/`Home`/`End` — навигация (через `aria-activedescendant`), `Enter`/`Space` — выбрать и запустить, `Esc`/`Tab`/клик вне — закрыть с возвратом фокуса на триггер. Фокус-ринг видимый, `aria-label` содержит назначение и размер («Скачать видео 1080p, 118 МБ»).
+
+### 6.6 Стили
+
+Пилюля высотой 36 px, радиус 18 px, `background: var(--yt-spec-badge-chip-background)`, `color: var(--yt-spec-text-primary)`, `font: 500 14px Roboto`. Светлая и тёмная темы — только через переменные YouTube. Префикс классов `broloader-`, никаких `yt-*` и `style-scope`.
+
+---
+
+## 7. DOM-контракт YouTube (проверено на живой странице)
+
+```
+ytd-watch-metadata
+└── #top-row
+    └── ytd-menu-renderer.style-scope.ytd-watch-metadata    flex · justify-content:flex-end · flex-wrap:wrap · overflow:hidden auto
+        ├── #top-level-buttons-computed   (👍/👎 + поделиться + сохранить)
+        ├── #flexible-item-buttons        (…)
+        ├── yt-icon-button#button         (скрытый триггер меню)
+        └── yt-button-shape               (…)
+```
+
+Правила инъекции:
+
+- Якорь: `#top-level-buttons-computed` → `parentElement`, проверить, что это `ytd-menu-renderer`; fallback — `#actions-inner`, `#actions`; если ничего нет — тихий выход.
+- Наш блок — **первый ребёнок** контейнера, т.е. слева от `#top-level-buttons-computed`.
+- `margin-right: 8px`, `flex: 0 0 auto`, `order: -1`. `margin-right: auto` **не использовать** (на широких экранах образуется дыра до кнопок лайков).
+- Пересчёт при `yt-navigate-finish`, `yt-page-data-updated`, `yt-player-updated`, `resize` (debounce 150 мс) + `MutationObserver` на `document.body` (childList/subtree).
+- Идемпотентность: перед вставкой удалить `#broloader-actions` и `#broloader-portal`.
+
+### 7.1 Режимы — только по замеру
+
+Ширина свободного места **сильно плавает** (замеры на одном и том же видео: 298 px и 394 px при 1440, в зависимости от состояния страницы), поэтому никаких media-query и хардкод-порогов:
+
+```js
+free = topLevelRect.left - containerRect.left;
+for (mode of ['full', 'value', 'icon']) {
+  applyMode(mode);                        // показать/скрыть размер и значение
+  if (free - actionsEl.scrollWidth >= 12) return mode;
+}
+return 'hidden';                          // в баре ничего, управление в popup
+```
+
+Замеры ширины блока (два контрола + зазор 8 px, иконка 20 px, шрифт 500/14):
+
+| Режим | Вид | Ширина блока |
+|---|---|---|
+| `full` | иконка + «1080p» + «· 118 МБ» + шеврон | ≈ 367 px (видео 173, аудио 185) |
+| `value` | иконка + «1080p» + шеврон | ≈ 244 px (112 + 124) |
+| `icon` | иконка + шеврон | ≈ 156 px |
+| `hidden` | только popup | — |
+
+Запас 12 px обязателен: при нехватке `flex-wrap` перенесёт всю строку действий — это и есть «сломанная вёрстка». Контейнер после инъекции не должен вырастать выше 60 px.
+
+---
+
+## 8. Сетевой контракт
+
+Проверено на `dcKxYScvUsU` (ноябрь 2026):
+
+- `ytInitialPlayerResponse` отдаёт `adaptiveFormats` **без** ссылок (только SABR) — WEB-клиент не годится.
+- Рабочий путь — InnerTube `POST https://www.youtube.com/youtubei/v1/player?key=…&prettyPrint=false`, `credentials: 'omit'`.
+
+| client | статус | форматов с прямой ссылкой |
+|---|---|---|
+| `ANDROID` 20.10.38 | OK | 30 (вкл. muxed itag 18, до 2160p) |
+| `IOS` 20.10.4 | OK | 19 |
+| `ANDROID_VR` | LOGIN_REQUIRED | 0 |
+| `TVHTML5_SIMPLY_EMBEDDED_PLAYER` | ERROR | 0 |
+
+Правила:
+
+1. Цепочка `ANDROID → IOS → (резерв) TVHTML5`; первый успешный ответ кэшировать 10 мин в `storage.session` по `videoId`.
+2. Обязательные поля: `context.client`, `videoId`, `contentCheckOk: true`, `racyCheckOk: true`.
+3. URL не модифицировать. При 403/410 — один повторный резолв, затем ошибка.
+4. Медиа-запросы (Range, чанки) — из контекста расширения (host_permissions снимает CORS). Content script медиа не качает.
+5. Резерв при провале InnerTube — пассивный `webRequest.onBeforeRequest` на `*://*.googlevideo.com/videoplayback*` (в MVP не включать).
+
+---
+
+## 9. Форматы, склейка и размеры
+
+### 9.1 Видео (только MP4, ≤ 1080p, H.264 + AAC)
+
+- Видео-поток: `video/mp4` с `avc1` (приоритет), иначе `av01`; высота ≤ 1080, максимальная из доступных.
+- Аудио-поток: `audio/mp4` `mp4a` (itag 140, AAC 128k) — для склейки в MP4.
+- Склейка: `mp4box.js` в offscreen, **без перекодирования**, faststart (`moov` в начале).
+- Быстрый путь/fallback: muxed itag 18 (360p) — один файл, без склейки, если видео-поток не найден.
+- Размер = `video.contentLength + audio.contentLength` (склейка не меняет размер) либо `bitrate × approxDurationMs / 8`, если `contentLength` нет.
+- Лимит файла: 600 МБ (предупреждение и отказ выше). Не держать весь файл в `ArrayBuffer`: чанки по 8–16 МБ + `Blob`-части.
+
+### 9.2 Аудио (MP3 128/192/320, по умолчанию 192)
+
+- Источник: itag 140 (m4a AAC), резерв — 251 (opus).
+- Транскодирование: `decodeAudioData` → `lamejs` → Blob. Никакого ffmpeg.wasm.
+- Размер = `bitrateKbps × durationSec / 8`.
+- Приведение к 44,1 кГц, стерео (моно дублируется).
+
+### 9.3 Форматирование размеров
+
+Один хелпер `shared/bytes.js`: база 1024, один десятичный знак, `Intl.NumberFormat('ru-RU')`, подпись «МБ». Примеры: `118 МБ`, `5,4 МБ`, `6,6 МБ`. Тот же формат в списке, в закрытом контроле и в логах.
+
+Эталон для тестового видео:
+
+| Пункт | Размер |
+|---|---|
+| 1080p | 118 МБ |
+| 720p | 52 МБ |
+| 480p | 33 МБ |
+| 360p | 20 МБ |
+| 240p | 10 МБ |
+| MP3 128 / 192 / 320 | 3,6 / 5,4 / 8,9 МБ |
+
+---
+
+## 10. Правила кода
+
+- Доступ к API: `const api = globalThis.browser ?? globalThis.chrome` в `shared/platform.js`. Callback-стиль Chrome не протекает в бизнес-логику.
+- Файлы `kebab-case`, функции `camelCase`, константы `SCREAMING_SNAKE`; комментарии по-русски и только «почему».
+- Чистые функции (выбор формата, расчёт размера, имя файла, парсинг длительности) — с тестами в `test/`.
+- Имя файла: `{title} [{videoId}] {quality}.{ext}` (например `HANABIE. - Spicy Queen [dcKxYScvUsU] 1080p.mp4`), санитайз `\/:*?"<>|` и управляющих, ≤ 180 символов, `conflictAction: 'uniquify'`.
+- Логи — только через `shared/log.js` с флагом `debug` в `storage.local`; в обычном режиме тишина.
+- Все строки интерфейса — в `_locales`, в коде только ключи.
+- Состояние задач — в `storage.session`, чтобы пережить сон service worker.
+
+---
+
+## 11. Как проверять
+
+### 11.1 Установка
+
+- Brave/Chrome: `brave://extensions` → Developer mode → Load unpacked → `dist/chrome`.
+- Firefox: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `dist/firefox/manifest.json`; либо `npm run lint:firefox`.
+
+### 11.2 Контракт DOM (Playwright MCP или `tools/measure-dom.js`)
+
+Открыть `https://www.youtube.com/watch?v=dcKxYScvUsU` и выполнить:
+
+```js
+const c = document.querySelector('ytd-menu-renderer.style-scope.ytd-watch-metadata');
+const t = c.querySelector('#top-level-buttons-computed');
+const a = document.getElementById('broloader-actions');
+({
+  free: t.getBoundingClientRect().left - c.getBoundingClientRect().left,
+  present: !!a,
+  total: a?.scrollWidth,
+  wrapped: c.getBoundingClientRect().height > 60,
+  portalInBody: document.getElementById('broloader-portal')?.parentElement === document.body
+})
+```
+
+Ожидание: `present === true`, `wrapped === false`, `free - total >= 12`, портал — прямой ребёнок `body`, блок находится левее `#top-level-buttons-computed`. Прогнать на 896 / 1024 / 1280 / 1440 / 1920 / 2560.
+
+### 11.3 Обязательные сценарии
+
+1. Cold load и SPA-переходы между видео (5 подряд) — один блок, корректный `videoId`.
+2. Открытие списка: не обрезан, не выходит за вьюпорт, закрывается по `Esc` и клику вне.
+3. Выбор пункта → загрузка стартует сразу; прогресс; отмена; повтор.
+4. MP4 1080p и MP3 192: `ffprobe` + сверка размера с подписью ±3 %.
+5. Светлая/тёмная тема, масштаб 100 % и 125 %.
+6. Видео без звука, live, приватное — понятные состояния, без падений.
+7. Перезагрузка страницы во время кодирования MP3.
+8. Firefox: те же пункты + выдача host-permission.
+
+### 11.4 Доказательства
+
+UI — скриншот в `docs/screenshots/` с указанием ширины окна. Загрузки — вывод `ffprobe`/`ls -l` в описании задачи. «Работает у меня» без артефактов не принимается.
+
+---
+
+## 12. Definition of Done
+
+- [ ] `npm run build` без warning'ов, `npm run lint:firefox` без ошибок.
+- [ ] `npm run test` зелёный.
+- [ ] Грузится в Brave и Firefox без ошибок в консолях.
+- [ ] Два селекта на месте, список не обрезан, вёрстка не поехала на 896–2560 px.
+- [ ] Выбор пункта запускает загрузку; прогресс/отмена/ошибка/повтор работают.
+- [ ] MP4 1080p играет со звуком; MP3 192 корректен; размеры в списке совпадают с фактом.
+- [ ] Нет `innerHTML`, `eval`, удалённых скриптов, cookies, телеметрии.
+- [ ] Обновлены `PLAN.md` (чекбоксы) и `CHANGELOG.md`.
+- [ ] Все изменения закоммичены по правилам §14, рабочее дерево чистое (`git status` пуст).
+
+---
+
+## 13. Подводные камни
+
+| Симптом | Причина | Что делать |
+|---|---|---|
+| `TypeError: TrustedHTML` | Trusted Types на youtube.com | только `createElement`/`textContent` |
+| Список не виден | `overflow: hidden` у `ytd-menu-renderer` | портал в `body`, `position: fixed` |
+| `adaptiveFormats` без `url` | SABR в WEB-клиенте | InnerTube с `ANDROID`/`IOS` |
+| `LOGIN_REQUIRED` | антибот на клиенте | сменить клиент, затем понятная ошибка |
+| 403/410 | истёк `expire` ссылки | один повторный резолв |
+| Строка действий перенеслась | `flex-wrap` + нехватка места | режимы по замеру, запас 12 px |
+| Контрол «завис» на 42 % | service worker уснул | состояние в `storage.session`, работа в offscreen |
+| Расхождение A/V после склейки | разные `timescale`/`edit list` | mp4box faststart + проверка `ffprobe`, при сбое — 360p fallback |
+| `browser is not defined` | namespace | `shared/platform.js` |
+| Firefox не видит фон | указан только `service_worker` | дублировать `scripts` |
+
+---
+
+## 14. Коммиты
+
+Репозиторий инициализируется в фазе 0: `git init -b main`. `.gitignore` (`node_modules`, `dist`, `.playwright-mcp`, `*.log`) добавляется **до** первого коммита.
+
+### 14.1 Когда коммитить
+
+- После каждого завершённого чекпоинта CP0–CP9 — обязательно.
+- После каждой логически законченной правки; не копить работу «на потом».
+- Один коммит = одно изменение. Не смешивать фичу, рефакторинг и документацию в одном коммите.
+- Коммит делается только из зелёного состояния: `npm run build`, `npm run test`, `npm run lint:firefox` (если менялся манифест/фон), `grep -rn "innerHTML\|eval(" dist` — пусто.
+- Если правка экспериментальная и ломает сборку — ветка `wip/<тема>`, в `main` такое не попадает.
+
+### 14.2 Формат сообщения
+
+Conventional Commits: тип на английском, описание на русском, императив, заголовок ≤ 72 символов, без точки в конце.
+
+```
+<тип>(<область>): <что сделано>
+
+<зачем это нужно, если не очевидно>
+PLAN: фаза <N>
+```
+
+| Тип | Когда |
+|---|---|
+| `feat` | новая функциональность (селекты, склейка, MP3) |
+| `fix` | исправление поведения |
+| `refactor` | изменение кода без изменения поведения |
+| `perf` | производительность/память |
+| `test` | тесты и фикстуры |
+| `docs` | `AGENTS.md`, `PLAN.md`, README, CHANGELOG |
+| `build` | сборка, манифесты, зависимости |
+| `chore` | мелочи, не влияющие на продукт |
+| `revert` | откат предыдущего коммита |
+
+Области: `ui`, `bg`, `mux`, `mp3`, `net`, `build`, `docs`, `firefox`.
+
+Примеры:
+
+```
+feat(ui): два селекта качества в блоке действий
+
+Выбор пункта сразу запускает загрузку, прогресс в контроле.
+PLAN: фаза 2
+```
+
+```
+fix(ui): список обрезался overflow у ytd-menu-renderer
+
+Список вынесен в портал в body с position: fixed.
+PLAN: фаза 2
+```
+
+```
+docs: зафиксированы пороги режимов по фактическим замерам
+```
+
+### 14.3 Что не коммитить
+
+`node_modules/`, `dist/`, `.playwright-mcp/`, `*.log`, `.DS_Store`, временные файлы, личные пути, ключи и токены. Скриншоты — да, если лежат в `docs/screenshots/` и весят ≤ 1 МБ (иначе сжать перед коммитом).
+
+### 14.4 Дисциплина
+
+- Перед коммитом: `git status`, затем `git diff --staged` глазами — посторонних файлов быть не должно.
+- Никаких `--no-verify`, `--amend` по чужим коммитам, `reset --hard` и force-push.
+- `git push` — только по явной просьбе пользователя.
+- Теги: аннотированный `v0.1.0` — только на CP9.
+- Атрибуция ИИ (`Co-authored-by`) не добавляется, если пользователь не попросил.
+- После коммита чекпоинта обновить `PLAN.md` (журнал прогресса) отдельным `docs`-коммитом или включить правку в тот же коммит, если она часть чекпоинта.
+
+---
+
+## 15. Область использования
+
+Расширение личное, не публикуется и не распространяется: ни Chrome Web Store, ни AMO, ни self-hosted обновления. Установка — только unpacked/временное дополнение на своей машине. Магазинные требования (скриншоты, политики, privacy policy) в объём работ не входят; `data_collection_permissions` указывается исключительно потому, что этого требует загрузка в Firefox.
