@@ -1,0 +1,23 @@
+{
+  "name": "broloader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Локальное расширение: скачивание видео и MP3 с YouTube прямо со страницы просмотра",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch",
+    "icons": "node tools/make-icons.mjs",
+    "lint:firefox": "web-ext lint -s dist/firefox",
+    "test": "node --test",
+    "preview": "node tools/preview.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "web-ext": "^10.8.0"
+  }
+}

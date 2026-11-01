@@ -1,0 +1,17 @@
+{
+  "extName": {
+    "message": "BroLoader"
+  },
+  "extDescription": {
+    "message": "Download YouTube video and MP3 right from the watch page"
+  },
+  "actionTitle": {
+    "message": "BroLoader"
+  },
+  "popupVersionLabel": {
+    "message": "Version"
+  },
+  "popupHint": {
+    "message": "Scaffolding is ready: controls will appear on the watch page."
+  }
+}

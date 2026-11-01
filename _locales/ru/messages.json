@@ -1,0 +1,17 @@
+{
+  "extName": {
+    "message": "BroLoader"
+  },
+  "extDescription": {
+    "message": "Скачивание видео и MP3 с YouTube прямо со страницы просмотра"
+  },
+  "actionTitle": {
+    "message": "BroLoader"
+  },
+  "popupVersionLabel": {
+    "message": "Версия"
+  },
+  "popupHint": {
+    "message": "Каркас собран: контролы появятся на странице видео."
+  }
+}
