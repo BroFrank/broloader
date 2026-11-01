@@ -1,0 +1,56 @@
+// Коды ошибок общие для фона и интерфейса: UI показывает текст по коду,
+// а не английское сообщение исключения.
+
+export const ERROR_CODES = Object.freeze({
+  UNKNOWN: 'UNKNOWN',
+  NETWORK: 'NETWORK',
+  TIMEOUT: 'TIMEOUT',
+  NO_RECEIVER: 'NO_RECEIVER',
+  LOGIN_REQUIRED: 'LOGIN_REQUIRED',
+  UNPLAYABLE: 'UNPLAYABLE',
+  NO_FORMATS: 'NO_FORMATS',
+  TOO_BIG: 'TOO_BIG',
+  CANCELLED: 'CANCELLED',
+});
+
+export class BroLoaderError extends Error {
+  /**
+   * @param {string} code код из ERROR_CODES
+   * @param {string} [message] техническое описание для журнала
+   * @param {Record<string, unknown>} [details]
+   */
+  constructor(code, message, details = {}) {
+    super(message || code);
+    this.name = 'BroLoaderError';
+    this.code = code in ERROR_CODES ? code : ERROR_CODES.UNKNOWN;
+    this.details = details;
+  }
+}
+
+// Ошибка пересекает границу сообщений как простой объект: Error не сериализуется.
+export function toErrorPayload(error) {
+  if (error instanceof BroLoaderError) {
+    return { code: error.code, message: error.message, details: error.details };
+  }
+  return {
+    code: ERROR_CODES.UNKNOWN,
+    message: error instanceof Error ? error.message : String(error ?? ''),
+    details: {},
+  };
+}
+
+export function fromErrorPayload(payload) {
+  const code = payload?.code ?? ERROR_CODES.UNKNOWN;
+  return new BroLoaderError(code, payload?.message ?? '', payload?.details ?? {});
+}
+
+// Ключ локали для кода: LOGIN_REQUIRED → errorLoginRequired.
+export function errorMessageKey(code) {
+  const suffix = String(code ?? '')
+    .toLowerCase()
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part[0].toUpperCase() + part.slice(1))
+    .join('');
+  return `error${suffix || 'Unknown'}`;
+}

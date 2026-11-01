@@ -1,0 +1,75 @@
+// Единственный канал сообщений расширения (AGENTS.md §5.8).
+// Запрос: { type, payload }, ответ: { ok: true, data } либо { ok: false, error }.
+import { BroLoaderError, ERROR_CODES, fromErrorPayload, toErrorPayload } from './errors.js';
+import { api, isFirefox, promisify } from './platform.js';
+
+const DEFAULT_TIMEOUT_MS = 8000;
+
+const sendRuntimeMessage = promisify((...args) => api.runtime.sendMessage(...args));
+
+/**
+ * @typedef {{ type: string, payload?: Record<string, unknown> }} Request
+ * @typedef {{ ok: true, data: unknown } | { ok: false, error: { code: string, message: string } }} Response
+ */
+
+function withTimeout(promise, timeoutMs) {
+  if (!timeoutMs) return promise;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new BroLoaderError(ERROR_CODES.TIMEOUT, `фон не ответил за ${timeoutMs} мс`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+// Отправитель всегда получает либо данные, либо BroLoaderError с кодом.
+export async function sendToBackground(type, payload = {}, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  let response;
+  try {
+    response = await withTimeout(sendRuntimeMessage({ type, payload }), timeoutMs);
+  } catch (error) {
+    if (error instanceof BroLoaderError) throw error;
+    // Chrome так сообщает об отсутствии слушателя в фоне.
+    throw new BroLoaderError(ERROR_CODES.NO_RECEIVER, error?.message ?? 'фон недоступен');
+  }
+  if (!response || typeof response !== 'object') {
+    throw new BroLoaderError(ERROR_CODES.NO_RECEIVER, 'фон вернул пустой ответ');
+  }
+  if (response.ok !== true) throw fromErrorPayload(response.error);
+  return response.data;
+}
+
+async function respond(handler, message, sender) {
+  try {
+    const data = await handler(message, sender);
+    return { ok: true, data: data ?? null };
+  } catch (error) {
+    return { ok: false, error: toErrorPayload(error) };
+  }
+}
+
+/**
+ * Регистрирует обработчик запросов в текущем контексте.
+ * Handler может быть async; исключение превращается в ответ с кодом ошибки.
+ * @param {(message: Request, sender: unknown) => unknown | Promise<unknown>} handler
+ */
+export function onMessage(handler) {
+  api.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || typeof message.type !== 'string') return undefined;
+    // Firefox понимает промис, Chrome — только sendResponse + return true.
+    if (isFirefox) return respond(handler, message, sender);
+    respond(handler, message, sender).then(sendResponse, (error) => {
+      sendResponse({ ok: false, error: toErrorPayload(error) });
+    });
+    return true;
+  });
+}
