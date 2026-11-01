@@ -38,6 +38,57 @@ body {
   color: var(--muted);
 }
 
+.popup__button {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.popup__button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+.popup__button:focus-visible {
+  outline: 2px solid #3ea6ff;
+  outline-offset: 2px;
+}
+
+.popup__button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.popup__status {
+  min-height: 20px;
+  margin: 8px 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.popup__status[data-tone="ok"] {
+  color: #2e7d32;
+}
+
+.popup__status[data-tone="error"] {
+  color: #c62828;
+}
+
+@media (prefers-color-scheme: dark) {
+  .popup__status[data-tone="ok"] {
+    color: #81c784;
+  }
+
+  .popup__status[data-tone="error"] {
+    color: #ef5350;
+  }
+}
+
 .popup__meta {
   display: flex;
   gap: 8px;

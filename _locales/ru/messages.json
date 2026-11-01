@@ -12,6 +12,58 @@
     "message": "Версия"
   },
   "popupHint": {
-    "message": "Каркас собран: контролы появятся на странице видео."
+    "message": "Скачивайте видео и MP3 прямо со страницы просмотра."
+  },
+  "popupPing": {
+    "message": "Проверить связь"
+  },
+  "popupPingPending": {
+    "message": "Проверяю…"
+  },
+  "popupPingOk": {
+    "message": "Связь есть. Фон v$VERSION$.",
+    "placeholders": {
+      "version": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupPingFail": {
+    "message": "Фон не отвечает: $REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupUnknownVersion": {
+    "message": "?"
+  },
+  "errorUnknown": {
+    "message": "неизвестная ошибка"
+  },
+  "errorNetwork": {
+    "message": "ошибка сети"
+  },
+  "errorTimeout": {
+    "message": "превышено время ожидания"
+  },
+  "errorNoReceiver": {
+    "message": "фон расширения недоступен"
+  },
+  "errorLoginRequired": {
+    "message": "нужен вход в аккаунт"
+  },
+  "errorUnplayable": {
+    "message": "видео недоступно"
+  },
+  "errorNoFormats": {
+    "message": "подходящие форматы не найдены"
+  },
+  "errorTooBig": {
+    "message": "файл больше лимита"
+  },
+  "errorCancelled": {
+    "message": "загрузка отменена"
   }
 }

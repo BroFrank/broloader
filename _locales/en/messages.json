@@ -12,6 +12,58 @@
     "message": "Version"
   },
   "popupHint": {
-    "message": "Scaffolding is ready: controls will appear on the watch page."
+    "message": "Download video and MP3 right from the watch page."
+  },
+  "popupPing": {
+    "message": "Check connection"
+  },
+  "popupPingPending": {
+    "message": "Checking…"
+  },
+  "popupPingOk": {
+    "message": "Connected. Background v$VERSION$.",
+    "placeholders": {
+      "version": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupPingFail": {
+    "message": "Background is not responding: $REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupUnknownVersion": {
+    "message": "?"
+  },
+  "errorUnknown": {
+    "message": "unknown error"
+  },
+  "errorNetwork": {
+    "message": "network error"
+  },
+  "errorTimeout": {
+    "message": "timed out"
+  },
+  "errorNoReceiver": {
+    "message": "extension background is unavailable"
+  },
+  "errorLoginRequired": {
+    "message": "sign-in required"
+  },
+  "errorUnplayable": {
+    "message": "video is unavailable"
+  },
+  "errorNoFormats": {
+    "message": "no suitable formats found"
+  },
+  "errorTooBig": {
+    "message": "file exceeds the size limit"
+  },
+  "errorCancelled": {
+    "message": "download cancelled"
   }
 }
