@@ -65,5 +65,11 @@
   },
   "errorCancelled": {
     "message": "загрузка отменена"
+  },
+  "tooltipCancel": {
+    "message": "Нажмите, чтобы отменить"
+  },
+  "tooltipDone": {
+    "message": "Готово ✓"
   }
 }

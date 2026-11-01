@@ -1,5 +1,7 @@
 // Content script страницы просмотра YouTube.
-import { log } from '../shared/log.js';
+import { initInjector } from './injector.js';
+import { initControls } from './controls.js';
+import { initPortal } from './portal.js';
 
 const MARKER_ATTRIBUTE = 'data-broloader';
 
@@ -11,6 +13,13 @@ function readVideoId() {
   }
 }
 
-// Маркер подтверждает загрузку контент-скрипта; фаза 2 заменит его инъекцией контролов.
+// Маркер подтверждает загрузку контент-скрипта; фаза 2 заменяет его инъекцией контролов.
 document.documentElement.setAttribute(MARKER_ATTRIBUTE, 'active');
-log('content', 'videoId', readVideoId() || '—');
+
+// Инъекция блока и контролов.
+initInjector();
+initPortal();
+initControls();
+
+// YouTube SPA-страница: DOM может быть не готов при document_idle.
+// initControls сам ждёт появления блока (injector вставляет его при готовности якоря).

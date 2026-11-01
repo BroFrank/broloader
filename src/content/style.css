@@ -1,2 +1,144 @@
-/* eslint-disable */
-/* Стили контролов внутри страницы YouTube. Фаза 2 наполнит файл. */
+/* Стили контролов BroLoader внутри страницы YouTube (AGENTS.md §6.6). */
+
+/* --- Пилюля-триггер --- */
+
+.broloader-trigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  background: var(--yt-spec-badge-chip-background);
+  color: var(--yt-spec-text-primary);
+  font: 500 14px Roboto, sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+  border: none;
+}
+
+.broloader-trigger:hover {
+  background: var(--yt-spec-badge-chip-background-hover);
+}
+
+.broloader-trigger:focus-visible {
+  outline: 2px solid #3ea6ff;
+  outline-offset: 2px;
+}
+
+/* Состояния */
+.broloader-trigger[data-state="busy"] {
+  cursor: pointer;
+}
+
+.broloader-trigger[data-state="done"] {
+  color: var(--yt-spec-green-10);
+}
+
+.broloader-trigger[data-state="error"] {
+  color: var(--yt-spec-red-30);
+}
+
+.broloader-trigger[data-state="unavailable"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Иконка и шеврон */
+.broloader-icon,
+.broloader-chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.broloader-chevron svg {
+  transition: transform .15s ease;
+}
+
+.broloader-trigger[data-state="open"] .broloader-chevron svg {
+  transform: rotate(180deg);
+}
+
+/* Значение и размер */
+.broloader-value,
+.broloader-size {
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.broloader-size::before {
+  content: '· ';
+}
+
+/* --- Прогресс-бар в состоянии busy --- */
+
+.broloader-trigger[data-state="busy"] .broloader-value {
+  position: relative;
+}
+
+.broloader-progress-bar {
+  display: none;
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  height: 2px;
+  background: var(--yt-spec-brand-blue-text);
+  border-radius: 1px;
+}
+
+.broloader-trigger[data-state="busy"] .broloader-progress-bar {
+  display: block;
+}
+
+/* --- Портал списка --- */
+
+#broloader-portal {
+  font: 500 14px Roboto, sans-serif;
+  color: var(--yt-spec-text-primary);
+  background: var(--yt-spec-badge-chip-background);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+  padding: 4px 0;
+}
+
+.broloader-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  min-height: 36px;
+}
+
+.broloader-item:hover,
+.broloader-item[aria-selected="true"] {
+  background: var(--yt-spec-badge-chip-background-hover);
+}
+
+.broloader-item:focus-visible {
+  outline: 2px solid #3ea6ff;
+  outline-offset: -2px;
+}
+
+.broloader-check {
+  flex-shrink: 0;
+  width: 18px;
+  text-align: center;
+  color: var(--yt-spec-green-10);
+}
+
+.broloader-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- prefers-reduced-motion --- */
+
+@media (prefers-reduced-motion: reduce) {
+  .broloader-chevron svg,
+  #broloader-portal {
+    transition-duration: 0s;
+  }
+}

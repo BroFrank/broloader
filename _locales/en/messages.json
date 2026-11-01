@@ -65,5 +65,11 @@
   },
   "errorCancelled": {
     "message": "download cancelled"
+  },
+  "tooltipCancel": {
+    "message": "Click to cancel"
+  },
+  "tooltipDone": {
+    "message": "Done ✓"
   }
 }

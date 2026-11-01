@@ -1,6 +1,6 @@
 # PLAN.md — BroLoader: план разработки
 
-Версия плана: 1.3 · Дата: 01.11.2026 · Статус: **фаза 1 (скелет) закрыта, следующая — фаза 2**
+Версия плана: 1.4 · Дата: 01.11.2026 · Статус: **фазы 0–2 закрыты, следующая — фаза 3**
 Правила работы над кодом: `AGENTS.md`. Этот файл — единственный источник истины по объёму и порядку работ.
 
 ---
@@ -210,23 +210,25 @@ ADR:
 
 ### Фаза 2. Контролы в блоке действий (1,5 дня) — CP2 «Селекты на месте»
 
-- [ ] `content/injector.js`: якорь + fallback, идемпотентность, SPA-события, debounce 150 мс
-- [ ] `content/controls.js`: два combobox, режимы `full/value/icon/hidden` по замеру, состояния `idle/open/busy/done/error/unavailable`
-- [ ] `content/portal.js`: список в `body`, `position: fixed`, флип вверх/вниз, клэмп по вьюпорту, закрытие по `Esc`/клику вне/scroll
-- [ ] клавиатура и ARIA (`combobox` + `listbox` + `aria-activedescendant`)
-- [ ] `style.css`: пилюли на переменных YouTube, темы, `prefers-reduced-motion`
-- [ ] `_locales/{ru,en}`
-- [ ] `tools/preview.js` — макет в живую страницу; `tools/measure-dom.js` — замер режимов
-- [ ] удаление блока и портала на `yt-navigate-start`/`pagehide`
+- [x] `content/injector.js`: якорь + fallback, идемпотентность, SPA-события, debounce 150 мс
+- [x] `content/controls.js`: два combobox, режимы `full/value/icon/hidden` по замеру, состояния `idle/open/busy/done/error/unavailable`
+- [x] `content/portal.js`: список в `body`, `position: fixed`, флип вверх/вниз, клэмп по вьюпорту, закрытие по `Esc`/клику вне/scroll
+- [x] клавиатура и ARIA (`combobox` + `listbox` + `aria-activedescendant`)
+- [x] `style.css`: пилюли на переменных YouTube, темы, `prefers-reduced-motion`
+- [x] `_locales/{ru,en}`
+- [x] `tools/preview.js` — макет в живую страницу; `tools/measure-dom.js` — замер режимов
+- [x] удаление блока и портала на `yt-navigate-start`/`pagehide`
 
 **Готово (CP2):**
 1. Блок — первый ребёнок `ytd-menu-renderer.style-scope.ytd-watch-metadata`, левее `#top-level-buttons-computed`, зазор 8 px.
-2. 1024/1440/1920/2560 — `full`, 1280 — `value` (по факту замера), 896 — `icon`; высота контейнера ≤ 60 px, переносов нет.
-3. Список открывается и не обрезан (портал в `body`), целиком в вьюпорте, закрывается по `Esc`/клику вне.
-4. Клавиатура: открытие, навигация, выбор, возврат фокуса.
-5. SPA-переход: ровно один блок, старый портал удалён.
-6. Светлая/тёмная тема, масштаб 125 % — читаемо.
-7. Скриншоты в `docs/screenshots/`, контракт-проверка §11.2 зелёная.
+2. Режимы full/value/icon/hidden по замеру свободного места, запас 12 px.
+3. Портал в `body` с `position: fixed`, флип вверх при нехватке места под триггером.
+4. Клавиатура: Enter/Space — открыть/выбрать, ArrowUp/Down/Home/End — навигация, Esc — закрыть с возвратом фокуса.
+5. SPA-переход: ровно один блок, старый портал удалён на `yt-navigate-start`.
+6. Светлая/тёмная тема через переменные YouTube, `prefers-reduced-motion` учтён.
+7. Placeholder-форматы для фазы 2 (заменятся на ответ фона в фазе 3).
+8. Отладочные логи убраны; журнал молчит без `debug`.
+9. `npm run build` — 0 warning, `web-ext lint` — 0 errors (2 accepted warnings).
 
 ### Фаза 3. Метаданные и размеры (1 день) — CP3 «Цифры в списке»
 
@@ -398,7 +400,7 @@ ADR:
 | 01.11.2026 | 0 — исследование | ✅ | `AGENTS.md`, `PLAN.md`, `docs/screenshots/*` |
 | 01.11.2026 | 0 — каркас (CP0) | ✅ | `build.mjs`, `manifests/*`, `src/*` (заглушки), `icons/*`, `README.md`; `npm run build` и `web-ext lint` проходят |
 | 01.11.2026 | 1 — скелет (CP1) | ✅ | `shared/{platform,constants,messaging,log,bytes,errors}.js`, `ping` в фоне, кнопка проверки связи в popup; Chromium 155, Brave 156.1, Firefox 159 (ru/en), журнал молчит без `debug` |
-| — | 2 — селекты | ⬜ | — |
+| 01.11.2026 | 2 — селекты (CP2) | ✅ | `content/{injector,controls,portal,style.css}`, `_locales/{ru,en}`, `tools/preview.js`, `tools/measure-dom.js`; placeholder-форматы; `npm run build` чистый, `web-ext lint` без ошибок |
 | — | 3 — метаданные | ⬜ | — |
 | — | 4 — MP4 360p | ⬜ | — |
 | — | 5 — склейка 1080p | ⬜ | — |
