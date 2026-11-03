@@ -1,10 +1,11 @@
 // Инъекция блока контролов в страницу YouTube (AGENTS.md §7).
+import { mountControls, unmountControls } from './controls.js';
+import { removePortal } from './portal.js';
 
 const ANCHOR_ID = 'top-level-buttons-computed';
 const FALLBACK_1 = 'actions-inner';
 const FALLBACK_2 = 'actions';
 const BLOCK_ID = 'broloader-actions';
-const PORTAL_ID = 'broloader-portal';
 
 // Якорь — контейнер, в который вставляется блок. Проверяет, что это ytd-menu-renderer
 // внутри ytd-watch-metadata (под плеером). На странице может быть несколько
@@ -25,33 +26,46 @@ function findAnchor() {
   return null;
 }
 
-// Удаляет старый блок и портал для идемпотентности.
-function cleanup() {
-  const oldBlock = document.getElementById(BLOCK_ID);
-  if (oldBlock) oldBlock.remove();
-  const oldPortal = document.getElementById(PORTAL_ID);
-  if (oldPortal) oldPortal.remove();
-}
-
-// Создаёт пустой контейнер для контролов.
 function createContainer() {
-  cleanup();
   const container = document.createElement('div');
   container.id = BLOCK_ID;
   // flex: 0 0 auto, order: -1 (первый ребёнок), margin-right: 8px.
-  container.style.cssText = 'display:flex;gap:8px;margin-right:8px;order:-1;flex:0 0 auto;';
+  // display/gap задаются в style.css, чтобы режим hidden мог скрыть блок.
+  container.style.cssText = 'margin-right:8px;order:-1;flex:0 0 auto;';
   return container;
 }
 
-// Вставляет блок в якорь. Если якоря нет — тихий выход.
+// Удаляет блок и портал. Вызывается только при уходе со страницы,
+// чтобы не стирать уже смонтированные контролы на каждом SPA-событии.
+function cleanup() {
+  unmountControls();
+  const oldBlock = document.getElementById(BLOCK_ID);
+  if (oldBlock) oldBlock.remove();
+  removePortal();
+}
+
+// Гарантирует, что блок есть в правильном якоре и контролы смонтированы.
+// Повторные вызовы безопасны: существующий блок не пересоздаётся.
 function inject() {
   const anchor = findAnchor();
-  if (!anchor) {
-    return false;
+  if (!anchor) return false;
+
+  let block = document.getElementById(BLOCK_ID);
+  if (block && block.parentElement === anchor) {
+    mountControls(block);
+    return true;
   }
-  const container = createContainer();
-  // Вставляем первым ребёнком (слева от кнопок лайков).
-  anchor.insertBefore(container, anchor.firstChild);
+
+  // Блок остался в старом якоре после перерисовки — переносим, сохраняя состояние.
+  if (block) {
+    anchor.insertBefore(block, anchor.firstChild);
+    mountControls(block);
+    return true;
+  }
+
+  block = createContainer();
+  anchor.insertBefore(block, anchor.firstChild);
+  mountControls(block);
   return true;
 }
 
@@ -60,7 +74,6 @@ let resizeTimer = null;
 function onResize() {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    // Пересчёт режимов делегируется controls.js через событие.
     document.dispatchEvent(new CustomEvent('broloader:resize'));
   }, 150);
 }
@@ -75,50 +88,53 @@ const SPA_EVENTS = [
 
 function onSpaEvent(event) {
   if (event.type === 'yt-navigate-start') {
-    // При уходе со страницы — удаляем блок и портал.
     cleanup();
     return;
   }
-  // yt-navigate-finish и другие — пересоздаём блок.
+  // yt-navigate-finish и обновления плеера: блок не пересоздаём,
+  // только проверяем, что он на месте и контролы смонтированы.
   inject();
 }
 
-// MutationObserver: если якорь переместился или удалился (A/B тесты).
+// MutationObserver: если блок или якорь перерисовались (A/B тесты, SPA).
 let observer = null;
+let observerScheduled = false;
 function startObserver() {
-  if (observer) return; // уже запущен.
-  observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      // Если блок был удалён — пересоздаём.
+  if (observer) return;
+  observer = new MutationObserver(() => {
+    if (observerScheduled) return;
+    observerScheduled = true;
+    requestAnimationFrame(() => {
+      observerScheduled = false;
       const block = document.getElementById(BLOCK_ID);
-      if (!block && findAnchor()) inject();
-    }
+      if (!block) {
+        if (findAnchor()) inject();
+        return;
+      }
+      // Блок есть, но контролы потерялись (например, YouTube очистил children).
+      if (block.querySelectorAll('.broloader-trigger').length !== 2) mountControls(block);
+    });
   });
   observer.observe(document.body, { childList: true, subtree: true });
 }
 
 // Инициализация injector. Вызывается из content/index.js.
 export function initInjector() {
-  // Слушаем SPA-события через window (они всплывают).
   for (const event of SPA_EVENTS) {
     window.addEventListener(event, onSpaEvent);
   }
 
-  // Resize — пересчёт режимов.
   window.addEventListener('resize', onResize);
-
-  // MutationObserver для A/B-разметки.
   startObserver();
 
-  // YouTube SPA: document_idle fires на пустом HTML, кастомные элементы рендерятся позже.
-  // Polling по anchor (ytInitialData ставится раньше DOM — не используем как триггер).
+  // YouTube SPA: document_idle может сработать до готовности кастомных элементов.
+  // Polling не пересоздаёт блок: inject() идемпотентен.
   let retries = 0;
   const interval = setInterval(() => {
-    retries++;
-    if (findAnchor()) {
+    retries += 1;
+    if (inject()) {
       clearInterval(interval);
-      inject();
-    } else if (retries > 100) { // ~20 с — выход.
+    } else if (retries > 100) { // ~20 с — тихий выход.
       clearInterval(interval);
     }
   }, 200);

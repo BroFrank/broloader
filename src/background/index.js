@@ -4,7 +4,16 @@ import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { onMessage } from '../shared/messaging.js';
 import { api } from '../shared/platform.js';
 
-// Фаза 1: фон только подтверждает, что канал сообщений жив.
+// Фаза 2: mock-задачи, чтобы UI мог показать прогресс, отмену и завершение.
+const jobs = new Map();
+
+function finishJob(jobId) {
+  const job = jobs.get(jobId);
+  if (!job) return;
+  clearInterval(job.interval);
+  jobs.delete(jobId);
+}
+
 onMessage((message) => {
   if (message.type === MESSAGE.PING) {
     return {
@@ -32,26 +41,30 @@ onMessage((message) => {
 
   if (message.type === MESSAGE.START_JOB) {
     const { kind, itag } = message.payload ?? {};
-    // Генерируем job id и запускаем mock-прогресс.
     const jobId = `${kind}-${itag}-${Date.now()}`;
     let progress = 0;
 
-    // Отправляем JOB_PROGRESS каждые ~500 мс до 100 %.
     const interval = setInterval(() => {
       progress += Math.floor(Math.random() * 8) + 2; // 2–9 % за шаг.
       if (progress > 100) progress = 100;
 
       try {
-        api.runtime.sendMessage({ type: MESSAGE.JOB_PROGRESS, payload: { jobId, kind, progress } });
-      } catch { /* tab может быть закрыт */ }
+        api.runtime.sendMessage({
+          type: MESSAGE.JOB_PROGRESS,
+          payload: { jobId, kind, progress, state: progress >= 100 ? 'done' : 'progress' },
+        });
+      } catch { /* вкладка может быть закрыта */ }
 
-      if (progress >= 100) clearInterval(interval);
+      if (progress >= 100) finishJob(jobId);
     }, 500);
 
+    jobs.set(jobId, { interval, kind, itag });
     return { jobId };
   }
 
   if (message.type === MESSAGE.CANCEL_JOB) {
+    const jobId = message.payload?.jobId;
+    if (jobId) finishJob(jobId);
     return { cancelled: true };
   }
 

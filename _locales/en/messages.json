@@ -71,5 +71,46 @@
   },
   "tooltipDone": {
     "message": "Done ✓"
+  },
+  "stateError": {
+    "message": "Error"
+  },
+  "stateUnavailable": {
+    "message": "Unavailable"
+  },
+  "listVideoQualities": {
+    "message": "Video quality"
+  },
+  "listAudioQualities": {
+    "message": "Audio quality"
+  },
+  "ariaDownloadVideo": {
+    "message": "Download video $QUALITY$, $SIZE$",
+    "placeholders": {
+      "quality": { "content": "$1" },
+      "size": { "content": "$2" }
+    }
+  },
+  "ariaDownloadAudio": {
+    "message": "Download audio $QUALITY$, $SIZE$",
+    "placeholders": {
+      "quality": { "content": "$1" },
+      "size": { "content": "$2" }
+    }
+  },
+  "ariaBusy": {
+    "message": "Downloading $PERCENT$ %, press to cancel",
+    "placeholders": {
+      "percent": { "content": "$1" }
+    }
+  },
+  "ariaDone": {
+    "message": "Done"
+  },
+  "ariaError": {
+    "message": "Error: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
   }
 }

@@ -71,5 +71,46 @@
   },
   "tooltipDone": {
     "message": "Готово ✓"
+  },
+  "stateError": {
+    "message": "Ошибка"
+  },
+  "stateUnavailable": {
+    "message": "Недоступно"
+  },
+  "listVideoQualities": {
+    "message": "Качество видео"
+  },
+  "listAudioQualities": {
+    "message": "Качество аудио"
+  },
+  "ariaDownloadVideo": {
+    "message": "Скачать видео $QUALITY$, $SIZE$",
+    "placeholders": {
+      "quality": { "content": "$1" },
+      "size": { "content": "$2" }
+    }
+  },
+  "ariaDownloadAudio": {
+    "message": "Скачать аудио $QUALITY$, $SIZE$",
+    "placeholders": {
+      "quality": { "content": "$1" },
+      "size": { "content": "$2" }
+    }
+  },
+  "ariaBusy": {
+    "message": "Загрузка $PERCENT$ %, нажмите, чтобы отменить",
+    "placeholders": {
+      "percent": { "content": "$1" }
+    }
+  },
+  "ariaDone": {
+    "message": "Готово"
+  },
+  "ariaError": {
+    "message": "Ошибка: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
   }
 }
