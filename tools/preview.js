@@ -1,16 +1,18 @@
 #!/usr/bin/env node
-// Запускает локальный HTTP-сервер, открывает страницу YouTube с контролами BroLoader.
-// Используется для визуальной проверки UI до готовности фона (фаза 2).
+// Локальный стенд для визуальной проверки контролов без загрузки расширения.
+// Поднимает HTTP-сервер с макетом ytd-watch-metadata и подключает dist/chrome/content.js
+// с заглушкой chrome.*, которая имитирует прогресс задачи.
 
 import { execSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('.', import.meta.url));
-const PORT = 8923; // произвольный, не конфликтует с常见 портами.
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const DIST = path.join(ROOT, 'dist', 'chrome');
+const PORT = 8923;
 
-// Собираем dist/chrome (нужен content.js + content.css).
 try {
   execSync('node build.mjs', { cwd: ROOT, stdio: 'inherit' });
 } catch {
@@ -18,18 +20,159 @@ try {
   process.exit(1);
 }
 
-const DIST = path.join(ROOT, 'dist', 'chrome');
+const ruMessages = JSON.parse(await readFile(path.join(ROOT, '_locales', 'ru', 'messages.json'), 'utf8'));
 
-// Простой HTTP-сервер, отдающий dist/chrome.
-const server = http.createServer((req, res) => {
-  let filePath = req.url === '/' ? '/content.html' : req.url.slice(1);
-  const fs = await import('node:fs/promises');
+const previewHtml = `<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>BroLoader Preview</title>
+<link rel="stylesheet" href="/content.css">
+<style>
+  body { margin: 0; padding: 24px; background: #f9f9f9; font-family: Roboto, Arial, sans-serif; }
+  h1 { font-size: 18px; color: #0f0f0f; margin: 0 0 8px; }
+  .note { color: #606060; font-size: 14px; margin: 0 0 24px; }
+  .watch { max-width: 1100px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 16px; }
+  ytd-menu-renderer {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    overflow: hidden auto;
+    gap: 8px;
+    width: 100%;
+  }
+  #top-level-buttons-computed { display: flex; gap: 8px; }
+  #top-level-buttons-computed button {
+    height: 36px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 18px;
+    background: #f2f2f2;
+    font: 500 14px Roboto, Arial, sans-serif;
+  }
+</style>
+</head>
+<body>
+<h1>BroLoader — превью контролов</h1>
+<p class="note">Макет страницы YouTube. Нажмите на контрол, выберите качество мышью или с клавиатуры.</p>
+<div class="watch">
+  <ytd-watch-metadata>
+    <div id="top-row">
+      <ytd-menu-renderer class="style-scope ytd-watch-metadata">
+        <div id="top-level-buttons-computed">
+          <button>👍 82K</button>
+          <button>👎</button>
+          <button>Поделиться</button>
+          <button>Сохранить</button>
+        </div>
+        <div id="flexible-item-buttons"></div>
+      </ytd-menu-renderer>
+    </div>
+  </ytd-watch-metadata>
+</div>
+<script>
+  const MESSAGES = ${JSON.stringify(ruMessages)};
+  const listeners = [];
+  const jobs = new Map();
+
+  globalThis.chrome = {
+    runtime: {
+      getManifest: () => ({ version: 'preview' }),
+      lastError: null,
+      sendMessage: (message, callback) => {
+        const reply = (data) => callback?.({ ok: true, data });
+        if (message.type === 'start_job') {
+          const { kind, itag } = message.payload || {};
+          const jobId = kind + '-' + itag + '-' + Date.now();
+          let progress = 0;
+          const interval = setInterval(() => {
+            progress = Math.min(100, progress + 7);
+            for (const listener of listeners) {
+              listener({
+                type: 'job_progress',
+                payload: { jobId, kind, progress, state: progress >= 100 ? 'done' : 'progress' },
+              });
+            }
+            if (progress >= 100) {
+              clearInterval(interval);
+              jobs.delete(jobId);
+            }
+          }, 500);
+          jobs.set(jobId, interval);
+          reply({ jobId });
+          return;
+        }
+        if (message.type === 'cancel_job') {
+          const interval = jobs.get(message.payload?.jobId);
+          if (interval) clearInterval(interval);
+          jobs.delete(message.payload?.jobId);
+          reply({ cancelled: true });
+          return;
+        }
+        reply({});
+      },
+      onMessage: {
+        addListener: (listener) => listeners.push(listener),
+        removeListener: (listener) => {
+          const index = listeners.indexOf(listener);
+          if (index >= 0) listeners.splice(index, 1);
+        },
+      },
+    },
+    i18n: {
+      getUILanguage: () => 'ru',
+      getMessage: (key, substitutions) => {
+        const entry = MESSAGES[key];
+        if (!entry) return key;
+        const values = Array.isArray(substitutions)
+          ? substitutions
+          : substitutions === undefined ? [] : [substitutions];
+        let text = entry.message;
+        // Chrome подставляет $QUALITY$ через placeholders.content = "$1".
+        for (const [name, placeholder] of Object.entries(entry.placeholders ?? {})) {
+          const match = /^\\$(\\d+)$/.exec(placeholder.content ?? '');
+          if (!match) continue;
+          const value = values[Number(match[1]) - 1] ?? '';
+          text = text.split('$' + name.toUpperCase() + '$').join(String(value));
+        }
+        values.forEach((value, index) => {
+          text = text.split('$' + (index + 1)).join(String(value));
+        });
+        return text;
+      },
+    },
+    storage: {
+      local: {
+        get: (defaults, callback) => callback(defaults),
+        set: (value, callback) => callback?.(),
+      },
+      onChanged: { addListener: () => {} },
+    },
+  };
+</script>
+<script src="/content.js"></script>
+</body>
+</html>`;
+
+const server = http.createServer(async (req, res) => {
+  const requestUrl = new URL(req.url ?? '/', `http://localhost:${PORT}`);
+  const name = requestUrl.pathname;
+
   try {
-    const data = await fs.readFile(path.join(DIST, filePath));
-    const ext = path.extname(filePath);
-    const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html' };
-    res.writeHead(200, { 'Content-Type': types[ext] ?? 'application/octet-stream' });
-    res.end(data);
+    if (name === '/' || name === '/preview.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(previewHtml);
+      return;
+    }
+    if (name === '/content.js' || name === '/content.css') {
+      const data = await readFile(path.join(DIST, name.slice(1)));
+      const type = name.endsWith('.js') ? 'application/javascript' : 'text/css';
+      res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
+      res.end(data);
+      return;
+    }
+    res.writeHead(404);
+    res.end('Not found');
   } catch {
     res.writeHead(404);
     res.end('Not found');
@@ -37,46 +180,10 @@ const server = http.createServer((req, res) => {
 });
 
 await new Promise((resolve) => server.listen(PORT, resolve));
-console.log(`[preview] сервер на http://localhost:${PORT}`);
-console.log('[preview] откройте https://www.youtube.com/watch?v=dcKxYScvUsU в Brave/Chrome');
-console.log('[preview] затем загрузите unpacked → dist/chrome');
+console.log(`[preview] http://localhost:${PORT}/preview.html`);
 
-// Открываем локальную страницу-заглушку с inline-скриптом, который подменяет content.js.
-const previewHtml = `<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<title>BroLoader Preview</title>
-<style>
-  body { font-family: Roboto, sans-serif; margin: 0; padding: 24px; background: #f9f9f9; }
-  h1 { font-size: 18px; color: #333; }
-  .note { color: #666; font-size: 14px; margin-top: 8px; }
-</style>
-</head>
-<body>
-<h1>BroLoader — превью контролов</h1>
-<p class="note">Это заглушка. Для полной проверки откройте YouTube и загрузите dist/chrome как unpacked.</p>
-<script type="module">
-  // Подгружаем content.js из dist, чтобы увидеть контролы в isolation.
-  const mod = await import('http://localhost:${PORT}/content.js');
-  if (typeof mod.initInjector === 'function') {
-    document.documentElement.setAttribute('data-broloader', 'active');
-    mod.initInjector();
-    if (typeof mod.initPortal === 'function') mod.initPortal();
-  }
-</script>
-</body>
-</html>`;
-
-await import('node:fs/promises').then(({ writeFile }) =>
-  writeFile(path.join(DIST, 'content.html'), previewHtml)
-);
-
-console.log(`[preview] заглушка на http://localhost:${PORT}/content.html`);
-
-// Открываем браузер (если есть).
 try {
-  execSync(`xdg-open http://localhost:${PORT}/content.html`, { stdio: 'ignore' });
+  execSync(`xdg-open http://localhost:${PORT}/preview.html`, { stdio: 'ignore' });
 } catch {
-  console.log('[preview] xdg-open не доступен — откройте вручную');
+  console.log('[preview] xdg-open недоступен — откройте адрес вручную');
 }
