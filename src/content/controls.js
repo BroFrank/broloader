@@ -62,6 +62,8 @@ function appendSvg(container, d, size) {
 let mounted = null;
 let activeList = null;
 let settleTimer = null;
+let layoutObserver = null;
+let layoutFrame = 0;
 
 /**
  * Создаёт один combobox.
@@ -164,10 +166,13 @@ function createCombobox(kind, formats, initialIndex) {
     // поэтому при смене состояния пересчитываем режим заново.
     if (previous !== state && mounted) {
       const mode = recalculateModeForBlock(mounted.block);
-      // В тесном режиме «Готово ✓» не влезает — оставляем только галочку
+      // В тесном режиме длинный статус не влезает: оставляем короткий маркер
       // и пересчитываем режим ещё раз, чтобы не уйти в hidden.
       if (state === 'done' && mode !== 'full') {
         meta.textContent = '✓';
+        recalculateModeForBlock(mounted.block);
+      } else if ((state === 'error' || state === 'unavailable') && mode === 'hidden') {
+        meta.textContent = '!';
         recalculateModeForBlock(mounted.block);
       }
     }
@@ -440,8 +445,30 @@ function onGlobalScroll() {
 
 function onLayout() {
   if (!mounted) return;
+  observeLayout(mounted.block);
   recalculateModeForBlock(mounted.block);
   if (activeList) positionPortal(activeList.combobox.trigger);
+}
+
+// YouTube меняет ширину кнопок и раскладку после загрузки иконок/счётчиков.
+// Без наблюдателя режим остаётся посчитанным по промежуточному layout и блок
+// может остаться скрытым даже при достаточном месте.
+function observeLayout(block) {
+  if (typeof ResizeObserver === 'undefined') return;
+  if (!layoutObserver) {
+    layoutObserver = new ResizeObserver(() => {
+      if (layoutFrame) return;
+      layoutFrame = requestAnimationFrame(() => {
+        layoutFrame = 0;
+        if (mounted) recalculateModeForBlock(mounted.block);
+      });
+    });
+  }
+  layoutObserver.disconnect();
+  const anchor = block.parentElement;
+  if (anchor) layoutObserver.observe(anchor);
+  const topButtons = anchor?.querySelector('#top-level-buttons-computed');
+  if (topButtons) layoutObserver.observe(topButtons);
 }
 
 function onPageHide() {
@@ -455,7 +482,11 @@ function onPageHide() {
  */
 export function mountControls(block) {
   if (!block) return;
-  if (mounted && mounted.block === block && block.querySelectorAll('.broloader-trigger').length === 2) return;
+  if (mounted && mounted.block === block && block.querySelectorAll('.broloader-trigger').length === 2) {
+    // После SPA-перехода якорь мог быть заменён: перепривязываем наблюдатель.
+    observeLayout(block);
+    return;
+  }
 
   unmountControls();
 
@@ -481,6 +512,7 @@ export function mountControls(block) {
   document.addEventListener('broloader:resize', onLayout);
 
   mounted = { block, comboboxes: [video, audio], onMessage };
+  observeLayout(block);
   recalculateModeForBlock(block);
 
   clearTimeout(settleTimer);
@@ -494,6 +526,14 @@ export function mountControls(block) {
  */
 export function unmountControls() {
   clearTimeout(settleTimer);
+  if (layoutFrame) {
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = 0;
+  }
+  if (layoutObserver) {
+    layoutObserver.disconnect();
+    layoutObserver = null;
+  }
   if (!mounted) {
     removePortal();
     return;
@@ -525,10 +565,13 @@ function recalculateModeForBlock(block) {
   const free = topButtons
     ? topButtons.getBoundingClientRect().left - anchorRect.left
     : anchorRect.width;
+  // margin-right блока тоже занимает место: без него фактический зазор
+  // между блоком и кнопками YouTube меньше 12 px и flex-wrap может сработать.
+  const marginRight = Number.parseFloat(getComputedStyle(block).marginRight) || 0;
 
   for (const mode of MODES) {
     applyModeForBlock(block, mode);
-    if (free - block.scrollWidth >= 12) return mode;
+    if (free - block.scrollWidth - marginRight >= 12) return mode;
   }
   applyModeForBlock(block, 'hidden');
   return 'hidden';
