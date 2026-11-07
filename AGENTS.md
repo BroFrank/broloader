@@ -149,7 +149,7 @@ docs/screenshots/
 
 ### 6.6 Стили
 
-Пилюля высотой 36 px, радиус 18 px, `background: var(--yt-spec-badge-chip-background)`, `color: var(--yt-spec-text-primary)`, `font: 500 14px Roboto`. Светлая и тёмная темы — только через переменные YouTube. Префикс классов `broloader-`, никаких `yt-*` и `style-scope`.
+Пилюля высотой 36 px, радиус 18 px, `background: var(--yt-spec-badge-chip-background, rgba(0,0,0,.05))`, `color: var(--yt-spec-text-primary, #0f0f0f)`, `font: 500 14px Roboto`. Новый интерфейс YouTube (2026) не отдаёт `--yt-spec-*`, поэтому есть собственные токены (`--broloader-*`) и переопределение `html[dark]`; переменные YouTube используются, если присутствуют. Префикс классов `broloader-`, никаких `yt-*` и `style-scope`.
 
 ---
 
@@ -170,7 +170,7 @@ ytd-watch-metadata
 - Якорь: `#top-level-buttons-computed` → `parentElement`, проверить, что это `ytd-menu-renderer`; fallback — `#actions-inner`, `#actions`; если ничего нет — тихий выход.
 - Наш блок — **первый ребёнок** контейнера, т.е. слева от `#top-level-buttons-computed`.
 - `margin-right: 8px`, `flex: 0 0 auto`, `order: -1`. `margin-right: auto` **не использовать** (на широких экранах образуется дыра до кнопок лайков).
-- Пересчёт при `yt-navigate-finish`, `yt-page-data-updated`, `yt-player-updated`, `resize` (debounce 150 мс) + `MutationObserver` на `document.body` (childList/subtree).
+- Пересчёт при `yt-navigate-finish`, `yt-page-data-updated`, `yt-player-updated`, `resize` (debounce 150 мс), `MutationObserver` на `document.body` (childList/subtree) и `ResizeObserver` на якорь + `#top-level-buttons-computed` (ширина кнопок меняется после загрузки иконок и счётчиков).
 - Идемпотентность: существующий `#broloader-actions` не пересоздаётся; удаление — только на `yt-navigate-start`/`pagehide`. Контролы монтируются в блок повторно, если YouTube очистил его содержимое.
 
 ### 7.1 Режимы — только по замеру
@@ -179,9 +179,10 @@ ytd-watch-metadata
 
 ```js
 free = topLevelRect.left - containerRect.left;
+margin = parseFloat(getComputedStyle(actionsEl).marginRight) || 0;
 for (mode of ['full', 'compact']) {
   applyMode(mode);                        // показать/скрыть размер
-  if (free - actionsEl.scrollWidth >= 12) return mode;
+  if (free - actionsEl.scrollWidth - margin >= 12) return mode;
 }
 return 'hidden';                          // в баре ничего, управление в popup
 ```
@@ -191,12 +192,12 @@ return 'hidden';                          // в баре ничего, упра�
 | Режим | Вид | Ширина блока |
 |---|---|---|
 | `full` | иконка + «· 118 МБ» + шеврон | ≈ 260 px (видео 128, аудио 125) |
-| `compact` | иконка + шеврон | ≈ 140 px (66 + 66) |
+| `compact` | иконка + шеврон | ≈ 112 px (52 + 52 + 8) |
 | `hidden` | только popup | — |
 
-В `busy`/`done` вместо размера показывается процент или «Готово ✓»; шеврон на это время скрывается, чтобы статус влезал в компактный режим. Выбранное качество в закрытом контроле не дублируется — список открывается по клику.
+В `busy`/`done`/`error` вместо размера показывается статус, а в `compact` — ещё и без иконки/шеврона, чтобы он влезал в 112 px; выбранное качество в закрытом контроле не дублируется — список открывается по клику.
 
-Запас 12 px обязателен: при нехватке `flex-wrap` перенесёт всю строку действий — это и есть «сломанная вёрстка». Контейнер после инъекции не должен вырастать выше 60 px.
+Запас 12 px обязателен и считается **с учётом `margin-right: 8px`**: при нехватке `flex-wrap` перенесёт всю строку действий — это и есть «сломанная вёрстка». Контейнер после инъекции не должен вырастать выше 60 px.
 
 ---
 
