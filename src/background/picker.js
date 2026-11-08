@@ -1,0 +1,193 @@
+// Выбор потоков и расчёт размеров (AGENTS.md §9, PLAN.md фаза 3).
+// Модуль чистый: на вход — нормализованный player, на выход — пункты списка.
+import { MAX_FILE_BYTES } from '../shared/constants.js';
+
+export const MAX_VIDEO_HEIGHT = 1080;
+export const MIN_VIDEO_HEIGHT = 240;
+export const DEFAULT_AUDIO_ID = 'mp3_192';
+export const AUDIO_BITRATES = Object.freeze([128, 192, 320]);
+
+const CODEC_SCORE = Object.freeze({ avc1: 3, av01: 2 });
+
+function codecScore(format) {
+  const codec = String(format.codec ?? '').toLowerCase();
+  for (const [prefix, score] of Object.entries(CODEC_SCORE)) {
+    if (codec.startsWith(prefix)) return score;
+  }
+  return 0;
+}
+
+/**
+ * Размер потока: contentLength, иначе bitrate × duration.
+ * @param {import('./formats.js').Format} format
+ * @returns {number}
+ */
+export function streamBytes(format) {
+  if (!format) return 0;
+  if (Number.isFinite(format.contentLength) && format.contentLength > 0) {
+    return Math.round(format.contentLength);
+  }
+  const bitrate = Number(format.bitrate) || 0;
+  const durationMs = Number(format.approxDurationMs) || 0;
+  if (bitrate > 0 && durationMs > 0) return Math.round((bitrate * durationMs) / 8000);
+  return 0;
+}
+
+/**
+ * Аудио-поток для MP3: AAC в MP4 (140), затем Opus в WebM (251).
+ * @param {import('./formats.js').Format[]} formats
+ */
+export function pickAudioSource(formats) {
+  const candidates = formats.filter(
+    (format) => format.kind === 'audio' && format.url && format.container,
+  );
+  const score = (format) => {
+    const codec = String(format.codec ?? '').toLowerCase();
+    if (format.container === 'mp4' && codec.startsWith('mp4a')) return 3;
+    if (format.container === 'webm' && codec.startsWith('opus')) return 2;
+    return 1;
+  };
+  candidates.sort((a, b) => score(b) - score(a) || (b.bitrate || 0) - (a.bitrate || 0));
+  return candidates[0] ?? null;
+}
+
+/**
+ * AAC-поток, пригодный для склейки в MP4 без перекодирования.
+ * @param {import('./formats.js').Format[]} formats
+ */
+export function pickMuxAudio(formats) {
+  const candidates = formats.filter(
+    (format) =>
+      format.kind === 'audio' &&
+      format.url &&
+      format.container === 'mp4' &&
+      String(format.codec ?? '').toLowerCase().startsWith('mp4a'),
+  );
+  candidates.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+  return candidates[0] ?? null;
+}
+
+/**
+ * Видео-потоки 240p–1080p, по одному на высоту, avc1 приоритетнее av01.
+ * @param {import('./formats.js').Format[]} formats
+ */
+export function pickVideoStreams(formats) {
+  const byHeight = new Map();
+  for (const format of formats) {
+    if (format.kind !== 'video' || !format.url) continue;
+    if (format.container !== 'mp4') continue;
+    if (!format.height || format.height < MIN_VIDEO_HEIGHT || format.height > MAX_VIDEO_HEIGHT) continue;
+    if (codecScore(format) === 0) continue;
+    const previous = byHeight.get(format.height);
+    if (
+      !previous ||
+      codecScore(format) > codecScore(previous) ||
+      (codecScore(format) === codecScore(previous) && (format.bitrate || 0) > (previous.bitrate || 0))
+    ) {
+      byHeight.set(format.height, format);
+    }
+  }
+  return [...byHeight.values()].sort((a, b) => b.height - a.height);
+}
+
+/**
+ * Muxed MP4 (itag 18): один файл, без склейки.
+ * @param {import('./formats.js').Format[]} formats
+ */
+export function pickMuxed(formats) {
+  const candidates = formats.filter(
+    (format) =>
+      format.kind === 'muxed' &&
+      format.url &&
+      format.container === 'mp4' &&
+      format.height &&
+      format.height >= MIN_VIDEO_HEIGHT &&
+      format.height <= MAX_VIDEO_HEIGHT &&
+      codecScore(format) > 0,
+  );
+  candidates.sort((a, b) => b.height - a.height || (b.bitrate || 0) - (a.bitrate || 0));
+  return candidates[0] ?? null;
+}
+
+/**
+ * Строит пункты списка. В пункте видео лежит готовый план задачи,
+ * в пункте аудио — исходный поток и битрейт MP3.
+ * @param {import('./formats.js').Player} player
+ */
+export function buildFormatOptions(player) {
+  const formats = Array.isArray(player?.formats) ? player.formats : [];
+  const durationSec =
+    (Number(player?.durationMs) || Math.max(0, ...formats.map((f) => f.approxDurationMs || 0))) / 1000;
+
+  const muxAudio = pickMuxAudio(formats);
+  const muxed = pickMuxed(formats);
+  const byHeight = new Map();
+
+  for (const video of pickVideoStreams(formats)) {
+    byHeight.set(video.height, { muxed: false, video, audio: muxAudio });
+  }
+  // Muxed-поток выигрывает на своей высоте: не нужна склейка и меньше риск.
+  if (muxed) {
+    byHeight.set(muxed.height, { muxed: true, video: muxed, audio: null });
+  }
+  // Без AAC-потока склеить MP4 нельзя: остаются только muxed-варианты.
+  if (!muxAudio) {
+    for (const [height, option] of byHeight) {
+      if (!option.muxed) byHeight.delete(height);
+    }
+  }
+
+  const video = [...byHeight.values()]
+    .map(({ muxed: isMuxed, video: stream, audio }) => {
+      const sizeBytes = streamBytes(stream) + (isMuxed ? 0 : streamBytes(audio));
+      return {
+        id: `${stream.height}p`,
+        label: `${stream.height}p`,
+        kind: 'video',
+        height: stream.height,
+        sizeBytes,
+        muxed: isMuxed,
+        video: stream,
+        audio: isMuxed ? null : audio,
+      };
+    })
+    .filter((option) => option.sizeBytes > 0)
+    .sort((a, b) => b.height - a.height);
+
+  const audioSource = pickAudioSource(formats);
+  const audio = audioSource
+    ? AUDIO_BITRATES.map((bitrateKbps) => ({
+        id: `mp3_${bitrateKbps}`,
+        label: `MP3 ${bitrateKbps}`,
+        kind: 'audio',
+        bitrateKbps,
+        sizeBytes: Math.round((bitrateKbps * 1000 * durationSec) / 8),
+        audio: audioSource,
+      }))
+    : [];
+
+  return { video, audio };
+}
+
+/**
+ * Убирает из пунктов ссылки и служебные поля: в content script они не нужны.
+ * @param {Array<Record<string, unknown>>} options
+ */
+export function publicOptions(options) {
+  return options.map(({ id, label, kind, sizeBytes }) => ({ id, label, kind, sizeBytes }));
+}
+
+/**
+ * @param {Array<Record<string, any>>} options
+ * @param {string} id
+ */
+export function findOption(options, id) {
+  return options.find((option) => option.id === id) ?? null;
+}
+
+/**
+ * @param {number} sizeBytes
+ */
+export function isTooBig(sizeBytes) {
+  return Number(sizeBytes) > MAX_FILE_BYTES;
+}

@@ -6,6 +6,13 @@ import { api, isFirefox, promisify } from './platform.js';
 const DEFAULT_TIMEOUT_MS = 8000;
 
 const sendRuntimeMessage = promisify((...args) => api.runtime.sendMessage(...args));
+const tabsQuery = api.tabs ? promisify((...args) => api.tabs.query(...args)) : null;
+const tabsSendMessage = api.tabs ? promisify((...args) => api.tabs.sendMessage(...args)) : null;
+
+// Список вкладок кэшируется: прогресс идёт часто, а tabs.query на каждый
+// процент — лишняя нагрузка. 30 секунд достаточно, чтобы пережить одну задачу.
+const TAB_CACHE_MS = 30_000;
+let tabCache = { at: 0, ids: [] };
 
 /**
  * @typedef {{ type: string, payload?: Record<string, unknown> }} Request
@@ -46,6 +53,34 @@ export async function sendToBackground(type, payload = {}, { timeoutMs = DEFAULT
   }
   if (response.ok !== true) throw fromErrorPayload(response.error);
   return response.data;
+}
+
+/**
+ * Рассылает сообщение во все вкладки YouTube. В отличие от runtime.sendMessage,
+ * tabs.sendMessage гарантированно доходит до content script и в Firefox.
+ * @param {{ type: string, payload?: Record<string, unknown> }} message
+ */
+export async function broadcastToTabs(message) {
+  if (!tabsQuery || !tabsSendMessage) return;
+  try {
+    if (Date.now() - tabCache.at > TAB_CACHE_MS) {
+      const tabs = await tabsQuery({
+        url: ['*://www.youtube.com/*', '*://music.youtube.com/*'],
+      });
+      tabCache = {
+        at: Date.now(),
+        ids: (Array.isArray(tabs) ? tabs : [])
+          .map((tab) => tab?.id)
+          .filter((id) => Number.isInteger(id)),
+      };
+    }
+  } catch {
+    return;
+  }
+
+  await Promise.allSettled(
+    tabCache.ids.map((id) => tabsSendMessage(id, message)),
+  );
 }
 
 async function respond(handler, message, sender) {

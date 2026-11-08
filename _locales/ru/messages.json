@@ -66,6 +66,36 @@
   "errorCancelled": {
     "message": "загрузка отменена"
   },
+  "errorForbidden": {
+    "message": "ссылка устарела, попробуйте ещё раз"
+  },
+  "errorNoAudio": {
+    "message": "в видео нет звука"
+  },
+  "errorNoVideo": {
+    "message": "видеопоток не найден"
+  },
+  "errorMuxFailed": {
+    "message": "не удалось склеить видео"
+  },
+  "errorMp3Failed": {
+    "message": "не удалось закодировать MP3"
+  },
+  "errorDownloadFailed": {
+    "message": "браузер не смог сохранить файл"
+  },
+  "errorBusy": {
+    "message": "этот контрол уже занят загрузкой"
+  },
+  "stateLoading": {
+    "message": "Загрузка списка…"
+  },
+  "ariaUnavailableVideo": {
+    "message": "Видео недоступно"
+  },
+  "ariaUnavailableAudio": {
+    "message": "Аудио недоступно"
+  },
   "tooltipCancel": {
     "message": "Нажмите, чтобы отменить"
   },

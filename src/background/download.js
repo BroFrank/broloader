@@ -1,0 +1,100 @@
+// Сохранение файла стандартным downloads API: прогресс, отмена, uniquify (AGENTS.md §9).
+import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
+import { api, promisify } from '../shared/platform.js';
+
+const POLL_INTERVAL_MS = 700;
+
+const downloadsDownload = promisify((...args) => api.downloads.download(...args));
+const downloadsSearch = promisify((...args) => api.downloads.search(...args));
+const downloadsCancel = promisify((...args) => api.downloads.cancel(...args));
+
+function abortError() {
+  return new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(abortError());
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Запускает download и ждёт завершения. Прогресс отдаётся из downloads.search.
+ * @param {{
+ *   url: string,
+ *   filename: string,
+ *   signal?: AbortSignal,
+ *   onStarted?: (downloadId: number) => void,
+ *   onProgress?: (value: { received: number, total: number }) => void,
+ * }} options
+ */
+export async function saveFile({ url, filename, signal, onStarted, onProgress }) {
+  let downloadId;
+  try {
+    downloadId = await downloadsDownload({
+      url,
+      filename,
+      conflictAction: 'uniquify',
+      saveAs: false,
+    });
+  } catch (error) {
+    throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, `downloads.download: ${error?.message ?? error}`);
+  }
+  if (!Number.isFinite(downloadId)) {
+    throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, 'downloads.download не вернул id');
+  }
+  onStarted?.(downloadId);
+
+  for (;;) {
+    if (signal?.aborted) {
+      await cancelDownload(downloadId).catch(() => {});
+      throw abortError();
+    }
+
+    let item = null;
+    try {
+      const items = await downloadsSearch({ id: downloadId });
+      item = Array.isArray(items) ? items[0] : null;
+    } catch (error) {
+      throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, `downloads.search: ${error?.message ?? error}`);
+    }
+
+    if (item) {
+      const total = Number(item.totalBytes) || Number(item.fileSize) || 0;
+      const received = Number(item.bytesReceived) || 0;
+      onProgress?.({ received, total });
+
+      if (item.state === 'complete') return item;
+      if (item.state === 'interrupted') {
+        if (signal?.aborted || item.error === 'USER_CANCELED') throw abortError();
+        throw new BroLoaderError(
+          ERROR_CODES.DOWNLOAD_FAILED,
+          `downloads: ${item.error ?? 'interrupted'}`,
+        );
+      }
+    }
+
+    await sleep(POLL_INTERVAL_MS, signal);
+  }
+}
+
+export async function cancelDownload(downloadId) {
+  if (!Number.isFinite(downloadId)) return;
+  try {
+    await downloadsCancel(downloadId);
+  } catch {
+    // Загрузка могла уже завершиться.
+  }
+}

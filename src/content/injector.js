@@ -1,4 +1,5 @@
 // Инъекция блока контролов в страницу YouTube (AGENTS.md §7).
+import { parseVideoId } from '../shared/url.js';
 import { mountControls, unmountControls } from './controls.js';
 import { removePortal } from './portal.js';
 
@@ -47,25 +48,29 @@ function cleanup() {
 // Гарантирует, что блок есть в правильном якоре и контролы смонтированы.
 // Повторные вызовы безопасны: существующий блок не пересоздаётся.
 function inject() {
+  // На главной, в поиске и в Shorts контролы не нужны (PLAN.md Q5).
+  const videoId = parseVideoId(location.href);
+  if (!videoId) return false;
+
   const anchor = findAnchor();
   if (!anchor) return false;
 
   let block = document.getElementById(BLOCK_ID);
   if (block && block.parentElement === anchor) {
-    mountControls(block);
+    mountControls(block, videoId);
     return true;
   }
 
   // Блок остался в старом якоре после перерисовки — переносим, сохраняя состояние.
   if (block) {
     anchor.insertBefore(block, anchor.firstChild);
-    mountControls(block);
+    mountControls(block, videoId);
     return true;
   }
 
   block = createContainer();
   anchor.insertBefore(block, anchor.firstChild);
-  mountControls(block);
+  mountControls(block, videoId);
   return true;
 }
 
@@ -112,7 +117,9 @@ function startObserver() {
         return;
       }
       // Блок есть, но контролы потерялись (например, YouTube очистил children).
-      if (block.querySelectorAll('.broloader-trigger').length !== 2) mountControls(block);
+      if (block.querySelectorAll('.broloader-trigger').length !== 2) {
+        mountControls(block, parseVideoId(location.href));
+      }
     });
   });
   observer.observe(document.body, { childList: true, subtree: true });

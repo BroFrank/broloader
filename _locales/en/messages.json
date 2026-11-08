@@ -66,6 +66,36 @@
   "errorCancelled": {
     "message": "download cancelled"
   },
+  "errorForbidden": {
+    "message": "link expired, try again"
+  },
+  "errorNoAudio": {
+    "message": "the video has no audio"
+  },
+  "errorNoVideo": {
+    "message": "video stream not found"
+  },
+  "errorMuxFailed": {
+    "message": "could not mux the video"
+  },
+  "errorMp3Failed": {
+    "message": "could not encode MP3"
+  },
+  "errorDownloadFailed": {
+    "message": "the browser could not save the file"
+  },
+  "errorBusy": {
+    "message": "this control is already downloading"
+  },
+  "stateLoading": {
+    "message": "Loading formats…"
+  },
+  "ariaUnavailableVideo": {
+    "message": "Video unavailable"
+  },
+  "ariaUnavailableAudio": {
+    "message": "Audio unavailable"
+  },
   "tooltipCancel": {
     "message": "Click to cancel"
   },

@@ -1,4 +1,5 @@
 // Контролы: два combobox (video/audio) с общим порталом списка.
+// Пункты приходят из фона (GET_FORMATS): UI не решает, что качать (AGENTS.md §5.9).
 import { api } from '../shared/platform.js';
 import { MESSAGE } from '../shared/constants.js';
 import { sendToBackground } from '../shared/messaging.js';
@@ -6,23 +7,8 @@ import { formatMegabytes } from '../shared/bytes.js';
 import { errorMessageKey } from '../shared/errors.js';
 import { createPortal, hidePortal, positionPortal, removePortal, showPortal } from './portal.js';
 
-// Placeholder-форматы для фазы 2 (заменятся на ответ фона в фазе 3).
-const VIDEO_FORMATS = [
-  { id: '1080p', label: '1080p', sizeBytes: 119550750 + 3791401 }, // itag 137 + 140
-  { id: '720p', label: '720p', sizeBytes: 50437025 + 3791401 },     // itag 136 + 140
-  { id: '480p', label: '480p', sizeBytes: 30586155 + 3791401 },     // itag 135 + 140
-  { id: '360p', label: '360p', sizeBytes: 20 * 1024 * 1024 },       // muxed 18 estimate
-  { id: '240p', label: '240p', sizeBytes: 6868906 + 3791401 },      // itag 133 + 140
-];
-
-const AUDIO_FORMATS = [
-  { id: 'mp3_128', label: 'MP3 128', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
-  { id: 'mp3_192', label: 'MP3 192', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
-  { id: 'mp3_320', label: 'MP3 320', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
-];
-
-// По умолчанию видео — 1080p, аудио — MP3 192 (AGENTS.md §9.2).
-const DEFAULT_INDEX = Object.freeze({ video: 0, audio: 1 });
+// По умолчанию видео — 1080p (первый пункт), аудио — MP3 192 (AGENTS.md §9.2).
+const DEFAULT_AUDIO_ID = 'mp3_192';
 
 // Режимы по замеру: полный, только иконка, скрыт (управление в popup).
 const MODES = ['full', 'compact'];
@@ -43,6 +29,10 @@ function isRussian() {
 function formatSize(bytes) {
   const ru = isRussian();
   return formatMegabytes(bytes, { locale: ru ? 'ru-RU' : 'en-US', unit: ru ? 'МБ' : 'MB' });
+}
+
+function localizedError(error) {
+  return translate(errorMessageKey(error?.code));
 }
 
 function appendSvg(container, d, size) {
@@ -66,12 +56,10 @@ let layoutObserver = null;
 let layoutFrame = 0;
 
 /**
- * Создаёт один combobox.
+ * Создаёт один combobox. Список пунктов заполняется позже через setFormats.
  * @param {'video'|'audio'} kind
- * @param {{ id: string, label: string, sizeBytes: number }[]} formats
- * @param {number} initialIndex
  */
-function createCombobox(kind, formats, initialIndex) {
+function createCombobox(kind) {
   const container = document.createElement('div');
   container.dataset.broloader = kind;
 
@@ -82,7 +70,7 @@ function createCombobox(kind, formats, initialIndex) {
   trigger.setAttribute('aria-haspopup', 'listbox');
   trigger.setAttribute('aria-expanded', 'false');
   trigger.setAttribute('aria-controls', 'broloader-portal');
-  trigger.dataset.state = 'idle';
+  trigger.dataset.state = 'loading';
   trigger.dataset.mode = 'full';
 
   const icon = document.createElement('span');
@@ -105,30 +93,51 @@ function createCombobox(kind, formats, initialIndex) {
 
   const cb = {
     kind,
-    formats,
+    formats: [],
     trigger,
     container,
     meta,
     progress,
-    selectedIndex: initialIndex,
+    selectedId: null,
     currentJobId: null,
+    starting: false,
     jobToken: 0,
     doneTimer: null,
+    onRetry: null,
   };
 
+  function selectedFormat() {
+    return cb.formats.find((format) => format.id === cb.selectedId) ?? cb.formats[0] ?? null;
+  }
+
   function baseLabel() {
-    const fmt = formats[cb.selectedIndex] ?? formats[0];
-    if (!fmt) return '';
+    const fmt = selectedFormat();
+    if (!fmt) return translate(kind === 'video' ? 'ariaUnavailableVideo' : 'ariaUnavailableAudio');
     const key = kind === 'video' ? 'ariaDownloadVideo' : 'ariaDownloadAudio';
     return translate(key, [fmt.label, formatSize(fmt.sizeBytes)]);
+  }
+
+  // Нет пунктов или не удалось их получить: повторный клик перезапрашивает фон.
+  function baseState(reason = '') {
+    if (cb.formats.length > 0) {
+      setState('idle');
+      return;
+    }
+    setState('unavailable', { reason: reason || translate('errorNoFormats') });
   }
 
   function setState(state, { pct = 0, reason = '' } = {}) {
     const previous = trigger.dataset.state;
     trigger.dataset.state = state;
-    trigger.setAttribute('aria-busy', state === 'busy' ? 'true' : 'false');
+    trigger.setAttribute('aria-busy', state === 'busy' || state === 'loading' ? 'true' : 'false');
 
-    if (state === 'busy') {
+    if (state === 'loading') {
+      meta.textContent = '…';
+      progress.style.width = '0%';
+      trigger.title = '';
+      trigger.setAttribute('aria-disabled', 'true');
+      trigger.setAttribute('aria-label', translate('stateLoading'));
+    } else if (state === 'busy') {
       const value = Math.max(0, Math.min(100, Math.round(pct)));
       meta.textContent = `${value} %`;
       progress.style.width = `${value}%`;
@@ -154,7 +163,7 @@ function createCombobox(kind, formats, initialIndex) {
       trigger.setAttribute('aria-disabled', 'true');
       trigger.setAttribute('aria-label', reason || translate('stateUnavailable'));
     } else {
-      const fmt = formats[cb.selectedIndex] ?? formats[0];
+      const fmt = selectedFormat();
       meta.textContent = fmt ? `· ${formatSize(fmt.sizeBytes)}` : '';
       progress.style.width = '0%';
       trigger.title = '';
@@ -202,21 +211,23 @@ function createCombobox(kind, formats, initialIndex) {
     hidePortal();
     trigger.setAttribute('aria-expanded', 'false');
     trigger.removeAttribute('aria-activedescendant');
-    if (trigger.dataset.state === 'open') setState('idle');
+    if (trigger.dataset.state === 'open') baseState();
     if (restoreFocus && trigger.isConnected) trigger.focus();
   }
 
   function selectAt(index) {
     if (!activeList || activeList.combobox !== cb) return;
-    const fmt = formats[index];
+    const fmt = cb.formats[index];
     if (!fmt) return;
-    cb.selectedIndex = index;
+    cb.selectedId = fmt.id;
     closeList({ restoreFocus: false });
     startJob(fmt);
   }
 
   function openList() {
-    if (trigger.dataset.state === 'busy' || trigger.dataset.state === 'unavailable') return;
+    const state = trigger.dataset.state;
+    if (state === 'busy' || state === 'loading' || state === 'unavailable') return;
+    if (cb.formats.length === 0) return;
     if (activeList && activeList.combobox !== cb) {
       activeList.combobox.closeList({ restoreFocus: false });
     }
@@ -225,16 +236,21 @@ function createCombobox(kind, formats, initialIndex) {
     portal.replaceChildren();
     portal.setAttribute('aria-label', translate(kind === 'video' ? 'listVideoQualities' : 'listAudioQualities'));
 
-    formats.forEach((fmt, index) => {
+    const selectedIndex = Math.max(
+      0,
+      cb.formats.findIndex((format) => format.id === cb.selectedId),
+    );
+
+    cb.formats.forEach((fmt, index) => {
       const item = document.createElement('div');
       item.className = 'broloader-item';
       item.id = `broloader-item-${kind}-${fmt.id}`;
       item.setAttribute('role', 'option');
-      item.setAttribute('aria-selected', index === cb.selectedIndex ? 'true' : 'false');
+      item.setAttribute('aria-selected', index === selectedIndex ? 'true' : 'false');
 
       const check = document.createElement('span');
       check.className = 'broloader-check';
-      check.textContent = index === cb.selectedIndex ? '✓' : '';
+      check.textContent = index === selectedIndex ? '✓' : '';
 
       const label = document.createElement('span');
       label.className = 'broloader-item-label';
@@ -250,7 +266,7 @@ function createCombobox(kind, formats, initialIndex) {
       portal.appendChild(item);
     });
 
-    activeList = { combobox: cb, activeIndex: cb.selectedIndex };
+    activeList = { combobox: cb, activeIndex: selectedIndex };
     trigger.setAttribute('aria-expanded', 'true');
     setState('open');
     showPortal(trigger);
@@ -259,36 +275,51 @@ function createCombobox(kind, formats, initialIndex) {
 
   function cancel() {
     cb.jobToken += 1;
+    cb.starting = false;
     const jobId = cb.currentJobId;
     cb.currentJobId = null;
     if (jobId) sendToBackground(MESSAGE.CANCEL_JOB, { jobId }).catch(() => {});
-    setState('idle');
+    baseState();
   }
 
+  /**
+   * @param {{ id: string, label: string, kind: string, sizeBytes: number }} fmt
+   */
   function startJob(fmt) {
     const token = cb.jobToken + 1;
     cb.jobToken = token;
     cb.currentJobId = null;
+    cb.starting = true;
     setState('busy', { pct: 0 });
 
-    sendToBackground(MESSAGE.START_JOB, { kind, itag: fmt.id })
+    sendToBackground(MESSAGE.START_JOB, {
+      kind,
+      id: fmt.id,
+      videoId: mounted?.videoId ?? null,
+    }, { timeoutMs: 30000 })
       .then((response) => {
         if (token !== cb.jobToken) return;
+        cb.starting = false;
         cb.currentJobId = response?.jobId ?? null;
       })
       .catch((error) => {
         if (token !== cb.jobToken) return;
-        const reason = translate(errorMessageKey(error.code));
-        setState('error', { reason });
+        cb.starting = false;
+        setState('error', { reason: localizedError(error) });
       });
   }
 
   function onProgress(data) {
     if (!data || data.kind !== kind) return;
-    if (!cb.currentJobId || data.jobId !== cb.currentJobId) return;
+    const known = cb.currentJobId && data.jobId === cb.currentJobId;
+    // Первый прогресс может обогнать ответ START_JOB: принимаем его, пока ждём.
+    const starting = cb.starting && !cb.currentJobId;
+    if (!known && !starting) return;
+    if (!cb.currentJobId) cb.currentJobId = data.jobId ?? null;
 
     if (data.state === 'error' || data.error) {
       cb.currentJobId = null;
+      cb.starting = false;
       const reason = data.error?.code
         ? translate(errorMessageKey(data.error.code))
         : translate('errorUnknown');
@@ -296,18 +327,56 @@ function createCombobox(kind, formats, initialIndex) {
       return;
     }
 
+    if (data.state === 'cancelled') {
+      cb.currentJobId = null;
+      cb.starting = false;
+      baseState();
+      return;
+    }
+
     const pct = Math.max(0, Math.min(100, Math.round(data.progress ?? 0)));
     if (data.state === 'done' || pct >= 100) {
       cb.currentJobId = null;
+      cb.starting = false;
       setState('done');
       clearTimeout(cb.doneTimer);
       cb.doneTimer = setTimeout(() => {
-        if (trigger.dataset.state === 'done') setState('idle');
+        if (trigger.dataset.state === 'done') baseState();
       }, 4000);
       return;
     }
 
     setState('busy', { pct });
+  }
+
+  // Восстанавливает активную задачу после перезагрузки/SPA-перехода.
+  function restoreJob(job) {
+    if (!job || job.kind !== kind || !job.jobId) return false;
+    cb.currentJobId = job.jobId;
+    cb.starting = false;
+    setState('busy', { pct: job.progress ?? 0 });
+    return true;
+  }
+
+  /**
+   * Заполняет список из ответа фона.
+   * @param {{ id: string, label: string, sizeBytes: number }[]} list
+   */
+  function setFormats(list) {
+    cb.formats = Array.isArray(list) ? list : [];
+    const preferred = kind === 'audio'
+      ? cb.formats.find((format) => format.id === DEFAULT_AUDIO_ID) ?? cb.formats[0]
+      : cb.formats[0];
+    cb.selectedId = preferred?.id ?? null;
+
+    const state = trigger.dataset.state;
+    if (cb.formats.length === 0) {
+      if (state !== 'busy' && state !== 'open' && state !== 'done') {
+        setState('unavailable', { reason: translate('errorNoFormats') });
+      }
+    } else if (state === 'loading' || state === 'idle' || state === 'unavailable') {
+      setState('idle');
+    }
   }
 
   // Возвращает true, если событие обработано и его надо погасить,
@@ -317,16 +386,22 @@ function createCombobox(kind, formats, initialIndex) {
       if (activeList && activeList.combobox === cb) closeList({ restoreFocus: false });
       return false;
     }
-    // Недоступный контрол ничего не делает, но не отдаёт Space видео:
+    const state = trigger.dataset.state;
+    // Недоступный/загружающийся контрол ничего не делает, но не отдаёт Space видео:
     // иначе фокус на нём снова ставил бы ролик на паузу.
-    if (trigger.dataset.state === 'unavailable') {
-      return ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'].includes(event.key);
+    if (state === 'unavailable' || state === 'loading') {
+      const keys = ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'];
+      if (event.key === 'Enter' && state === 'unavailable' && cb.onRetry) {
+        cb.onRetry();
+        return true;
+      }
+      return keys.includes(event.key);
     }
 
     switch (event.key) {
       case 'Enter':
       case ' ':
-        if (trigger.dataset.state === 'busy') {
+        if (state === 'busy') {
           cancel();
         } else if (activeList && activeList.combobox === cb) {
           selectAt(activeList.activeIndex);
@@ -336,7 +411,7 @@ function createCombobox(kind, formats, initialIndex) {
         return true;
       case 'ArrowDown':
         if (activeList && activeList.combobox === cb) {
-          activeList.activeIndex = Math.min(formats.length - 1, activeList.activeIndex + 1);
+          activeList.activeIndex = Math.min(cb.formats.length - 1, activeList.activeIndex + 1);
           updateActiveItem();
         } else {
           openList();
@@ -357,7 +432,7 @@ function createCombobox(kind, formats, initialIndex) {
         return true;
       case 'End':
         if (!activeList || activeList.combobox !== cb) return false;
-        activeList.activeIndex = formats.length - 1;
+        activeList.activeIndex = cb.formats.length - 1;
         updateActiveItem();
         return true;
       case 'Escape':
@@ -373,30 +448,39 @@ function createCombobox(kind, formats, initialIndex) {
     clearTimeout(cb.doneTimer);
     cb.jobToken += 1;
     cb.currentJobId = null;
+    cb.starting = false;
     if (activeList && activeList.combobox === cb) closeList({ restoreFocus: false });
   }
 
   trigger.addEventListener('click', () => {
-    if (trigger.dataset.state === 'busy') {
+    const state = trigger.dataset.state;
+    if (state === 'busy') {
       cancel();
       return;
     }
-    if (trigger.dataset.state === 'open') {
+    if (state === 'open') {
       closeList();
       return;
     }
-    if (trigger.dataset.state !== 'unavailable') openList();
+    if (state === 'unavailable') {
+      cb.onRetry?.();
+      return;
+    }
+    if (state !== 'loading') openList();
   });
 
   cb.setState = setState;
+  cb.baseState = baseState;
   cb.openList = openList;
   cb.closeList = closeList;
   cb.handleKey = handleKey;
   cb.onProgress = onProgress;
+  cb.restoreJob = restoreJob;
+  cb.setFormats = setFormats;
   cb.cancel = cancel;
   cb.destroy = destroy;
 
-  setState('idle');
+  setState('loading');
   return cb;
 }
 
@@ -476,13 +560,55 @@ function onPageHide() {
   removePortal();
 }
 
+// Запрашивает пункты и активные задачи фона. Форматы и задачи приходят
+// независимо: активную загрузку надо показать даже при сбое списка.
+async function loadFormats(videoId, comboboxes, token) {
+  const isCurrent = () => Boolean(mounted) && mounted.token === token;
+  const [video, audio] = comboboxes;
+
+  if (!videoId) {
+    const reason = translate('errorNoVideo');
+    video.setState('unavailable', { reason });
+    audio.setState('unavailable', { reason });
+    return;
+  }
+
+  const [formats, jobs] = await Promise.allSettled([
+    sendToBackground(MESSAGE.GET_FORMATS, { videoId }, { timeoutMs: 30000 }),
+    sendToBackground(MESSAGE.GET_JOBS, { videoId }),
+  ]);
+  if (!isCurrent()) return;
+
+  if (formats.status === 'fulfilled') {
+    video.setFormats(formats.value?.video ?? []);
+    audio.setFormats(formats.value?.audio ?? []);
+  } else {
+    const reason = localizedError(formats.reason);
+    video.setState('unavailable', { reason });
+    audio.setState('unavailable', { reason });
+  }
+
+  if (jobs.status === 'fulfilled') {
+    for (const job of jobs.value ?? []) {
+      if (job?.kind === 'video') video.restoreJob(job);
+      else if (job?.kind === 'audio') audio.restoreJob(job);
+    }
+  }
+}
+
 /**
- * Монтирует контролы в блок. Повторный вызов для того же блока ничего не делает.
+ * Монтирует контролы в блок. Повторный вызов для того же блока и видео ничего не делает.
  * @param {HTMLElement} block
+ * @param {string|null} videoId
  */
-export function mountControls(block) {
+export function mountControls(block, videoId = null) {
   if (!block) return;
-  if (mounted && mounted.block === block && block.querySelectorAll('.broloader-trigger').length === 2) {
+  if (
+    mounted &&
+    mounted.block === block &&
+    mounted.videoId === videoId &&
+    block.querySelectorAll('.broloader-trigger').length === 2
+  ) {
     // После SPA-перехода якорь мог быть заменён: перепривязываем наблюдатель.
     observeLayout(block);
     return;
@@ -490,8 +616,8 @@ export function mountControls(block) {
 
   unmountControls();
 
-  const video = createCombobox('video', VIDEO_FORMATS, DEFAULT_INDEX.video);
-  const audio = createCombobox('audio', AUDIO_FORMATS, DEFAULT_INDEX.audio);
+  const video = createCombobox('video');
+  const audio = createCombobox('audio');
   // replaceChildren заодно убирает контролы от предыдущего монтирования.
   block.replaceChildren(video.container, audio.container);
 
@@ -511,9 +637,22 @@ export function mountControls(block) {
   window.addEventListener('pagehide', onPageHide);
   document.addEventListener('broloader:resize', onLayout);
 
-  mounted = { block, comboboxes: [video, audio], onMessage };
+  const token = {};
+  mounted = { block, videoId, comboboxes: [video, audio], onMessage, token };
+
+  const reload = () => {
+    if (!mounted || mounted.block !== block) return;
+    mounted.token = {};
+    video.setState('loading');
+    audio.setState('loading');
+    void loadFormats(videoId, [video, audio], mounted.token);
+  };
+  video.onRetry = reload;
+  audio.onRetry = reload;
+
   observeLayout(block);
   recalculateModeForBlock(block);
+  void loadFormats(videoId, [video, audio], token);
 
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {

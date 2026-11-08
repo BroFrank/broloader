@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildFormatOptions,
+  findOption,
+  isTooBig,
+  pickAudioSource,
+  publicOptions,
+  streamBytes,
+} from '../src/background/picker.js';
+
+const DURATION_MS = 234200;
+
+function videoFormat(itag, height, codec, contentLength) {
+  return {
+    itag,
+    kind: 'video',
+    container: 'mp4',
+    codecs: [codec],
+    codec,
+    mimeType: `video/mp4; codecs="${codec}"`,
+    height,
+    width: Math.round((height * 16) / 9),
+    fps: 30,
+    bitrate: 0,
+    contentLength,
+    approxDurationMs: DURATION_MS,
+    qualityLabel: `${height}p`,
+    audioQuality: '',
+    url: `https://example.test/video/${itag}`,
+    initRange: null,
+    indexRange: null,
+  };
+}
+
+function audioFormat(itag, container, codec, bitrate, contentLength) {
+  return {
+    itag,
+    kind: 'audio',
+    container,
+    codecs: [codec],
+    codec,
+    mimeType: `${container === 'webm' ? 'audio/webm' : 'audio/mp4'}; codecs="${codec}"`,
+    height: null,
+    width: null,
+    fps: null,
+    bitrate,
+    contentLength,
+    approxDurationMs: DURATION_MS,
+    qualityLabel: '',
+    audioQuality: 'AUDIO_QUALITY_MEDIUM',
+    url: `https://example.test/audio/${itag}`,
+    initRange: null,
+    indexRange: null,
+  };
+}
+
+function muxedFormat(itag, height, contentLength) {
+  const codec = 'avc1.4d4015';
+  return {
+    itag,
+    kind: 'muxed',
+    container: 'mp4',
+    codecs: [codec, 'mp4a.40.2'],
+    codec,
+    mimeType: 'video/mp4; codecs="avc1.4d4015, mp4a.40.2"',
+    height,
+    width: Math.round((height * 16) / 9),
+    fps: 30,
+    bitrate: 0,
+    contentLength,
+    approxDurationMs: DURATION_MS,
+    qualityLabel: `${height}p`,
+    audioQuality: 'AUDIO_QUALITY_MEDIUM',
+    url: `https://example.test/muxed/${itag}`,
+    initRange: null,
+    indexRange: null,
+  };
+}
+
+const VIDEO_LENGTH = 100000000;
+const AUDIO_LENGTH = 3747200;
+
+function makePlayer(overrides = {}) {
+  return {
+    videoId: 'dcKxYScvUsU',
+    title: 'HANABIE. - Spicy Queen',
+    durationMs: DURATION_MS,
+    client: 'ANDROID',
+    resolvedAt: 0,
+    formats: [
+      videoFormat(137, 1080, 'avc1.640028', VIDEO_LENGTH),
+      videoFormat(136, 720, 'av01.0.05M.08', 50000000),
+      videoFormat(135, 480, 'avc1.4d401f', 30000000),
+      videoFormat(133, 240, 'avc1.4d4015', 6000000),
+      muxedFormat(18, 360, 20000000),
+      audioFormat(140, 'mp4', 'mp4a.40.2', 128000, AUDIO_LENGTH),
+      audioFormat(251, 'webm', 'opus', 160000, 4500000),
+    ],
+    ...overrides,
+  };
+}
+
+test('buildFormatOptions: видео 240p–1080p по убыванию, muxed выигрывает на своей высоте', () => {
+  const { video } = buildFormatOptions(makePlayer());
+  assert.deepEqual(video.map((option) => option.id), ['1080p', '720p', '480p', '360p', '240p']);
+  assert.equal(video.find((option) => option.id === '360p').muxed, true);
+  assert.equal(video.find((option) => option.id === '1080p').muxed, false);
+});
+
+test('buildFormatOptions: размер видео = видео + аудио, muxed — только свой поток', () => {
+  const { video } = buildFormatOptions(makePlayer());
+  const full = video.find((option) => option.id === '1080p');
+  const muxed = video.find((option) => option.id === '360p');
+  assert.equal(full.sizeBytes, VIDEO_LENGTH + AUDIO_LENGTH);
+  assert.equal(muxed.sizeBytes, 20000000);
+});
+
+test('buildFormatOptions: три варианта MP3 с размером по битрейту и длительности', () => {
+  const { audio } = buildFormatOptions(makePlayer());
+  assert.deepEqual(audio.map((option) => option.label), ['MP3 128', 'MP3 192', 'MP3 320']);
+  assert.equal(audio[0].sizeBytes, Math.round((128 * 1000 * 234.2) / 8));
+  assert.equal(audio[1].sizeBytes, Math.round((192 * 1000 * 234.2) / 8));
+  assert.equal(audio[2].sizeBytes, Math.round((320 * 1000 * 234.2) / 8));
+  assert.equal(audio[1].audio.itag, 140);
+});
+
+test('buildFormatOptions: без AAC-потока остаются только muxed-варианты и резерв Opus', () => {
+  const player = makePlayer();
+  player.formats = player.formats.filter((format) => !(format.kind === 'audio' && format.container === 'mp4'));
+  const { video, audio } = buildFormatOptions(player);
+  assert.deepEqual(video.map((option) => option.id), ['360p']);
+  assert.equal(audio.length, 3);
+  assert.equal(audio[0].audio.itag, 251);
+});
+
+test('buildFormatOptions: без потоков звука аудио-пунктов нет', () => {
+  const player = makePlayer();
+  player.formats = player.formats.filter((format) => format.kind !== 'audio');
+  const { video, audio } = buildFormatOptions(player);
+  assert.deepEqual(video.map((option) => option.id), ['360p']);
+  assert.deepEqual(audio, []);
+});
+
+test('buildFormatOptions: высоты выше 1080 и не-mp4 отбрасываются', () => {
+  const player = makePlayer();
+  player.formats.push(videoFormat(999, 2160, 'avc1.640033', 300000000));
+  player.formats.push({
+    ...videoFormat(998, 720, 'vp9', 40000000),
+    container: 'webm',
+    mimeType: 'video/webm; codecs="vp9"',
+  });
+  const { video } = buildFormatOptions(player);
+  assert.deepEqual(video.map((option) => option.id), ['1080p', '720p', '480p', '360p', '240p']);
+});
+
+test('pickAudioSource: mp4a приоритетнее opus', () => {
+  const player = makePlayer();
+  const source = pickAudioSource(player.formats);
+  assert.equal(source.itag, 140);
+});
+
+test('streamBytes: fallback на битрейт × длительность', () => {
+  assert.equal(
+    streamBytes({ contentLength: null, bitrate: 128000, approxDurationMs: 10000 }),
+    160000,
+  );
+  assert.equal(streamBytes(null), 0);
+});
+
+test('publicOptions: ссылки и служебные поля не уходят в content script', () => {
+  const { video } = buildFormatOptions(makePlayer());
+  const publicVideo = publicOptions(video);
+  assert.deepEqual(Object.keys(publicVideo[0]).sort(), ['id', 'kind', 'label', 'sizeBytes']);
+  assert.equal(publicVideo[0].url, undefined);
+});
+
+test('findOption и isTooBig', () => {
+  const { video } = buildFormatOptions(makePlayer());
+  assert.equal(findOption(video, '720p')?.label, '720p');
+  assert.equal(findOption(video, '1440p'), null);
+  assert.equal(isTooBig(601 * 1024 * 1024), true);
+  assert.equal(isTooBig(10 * 1024 * 1024), false);
+});

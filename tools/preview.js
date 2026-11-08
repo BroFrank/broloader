@@ -81,9 +81,32 @@ const previewHtml = `<!DOCTYPE html>
       lastError: null,
       sendMessage: (message, callback) => {
         const reply = (data) => callback?.({ ok: true, data });
+        if (message.type === 'get_formats') {
+          reply({
+            title: 'HANABIE. - Spicy Queen',
+            durationMs: 234200,
+            video: [
+              { id: '1080p', label: '1080p', kind: 'video', sizeBytes: 119550750 + 3791401 },
+              { id: '720p', label: '720p', kind: 'video', sizeBytes: 50437025 + 3791401 },
+              { id: '480p', label: '480p', kind: 'video', sizeBytes: 30586155 + 3791401 },
+              { id: '360p', label: '360p', kind: 'video', sizeBytes: 20 * 1024 * 1024 },
+              { id: '240p', label: '240p', kind: 'video', sizeBytes: 6868906 + 3791401 },
+            ],
+            audio: [
+              { id: 'mp3_128', label: 'MP3 128', kind: 'audio', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
+              { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
+              { id: 'mp3_320', label: 'MP3 320', kind: 'audio', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
+            ],
+          });
+          return;
+        }
+        if (message.type === 'get_jobs') {
+          reply([]);
+          return;
+        }
         if (message.type === 'start_job') {
-          const { kind, itag } = message.payload || {};
-          const jobId = kind + '-' + itag + '-' + Date.now();
+          const { kind, id } = message.payload || {};
+          const jobId = kind + '-' + id + '-' + Date.now();
           let progress = 0;
           const interval = setInterval(() => {
             progress = Math.min(100, progress + 7);
@@ -159,7 +182,8 @@ const server = http.createServer(async (req, res) => {
   const name = requestUrl.pathname;
 
   try {
-    if (name === '/' || name === '/preview.html') {
+    // Страница отдаётся по пути /watch, чтобы parseVideoId видел реальный videoId.
+    if (name === '/' || name === '/preview.html' || name === '/watch') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(previewHtml);
       return;
@@ -180,10 +204,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 await new Promise((resolve) => server.listen(PORT, resolve));
-console.log(`[preview] http://localhost:${PORT}/preview.html`);
+console.log(`[preview] http://localhost:${PORT}/watch?v=dcKxYScvUsU`);
 
 try {
-  execSync(`xdg-open http://localhost:${PORT}/preview.html`, { stdio: 'ignore' });
+  execSync(`xdg-open 'http://localhost:${PORT}/watch?v=dcKxYScvUsU'`, { stdio: 'ignore' });
 } catch {
   console.log('[preview] xdg-open недоступен — откройте адрес вручную');
 }

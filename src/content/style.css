@@ -88,6 +88,11 @@ html[dark] {
   cursor: default;
 }
 
+.broloader-trigger[data-state="loading"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* В busy/done/error статус важнее экономии места: показываем его и в compact. */
 .broloader-trigger[data-state="busy"] .broloader-meta,
 .broloader-trigger[data-state="done"] .broloader-meta,
