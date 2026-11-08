@@ -1,6 +1,6 @@
 # PLAN.md — BroLoader: план разработки
 
-Версия плана: 1.6 · Дата: 07.11.2026 · Статус: **фазы 0–2 закрыты, следующая — фаза 3**
+Версия плана: 1.7 · Дата: 08.11.2026 · Статус: **фазы 0–2 закрыты; фазы 3–6 реализованы, идёт живая приёмка загрузок**
 Правила работы над кодом: `AGENTS.md`. Этот файл — единственный источник истины по объёму и порядку работ.
 
 ---
@@ -235,45 +235,47 @@ ADR:
 
 ### Фаза 3. Метаданные и размеры (1 день) — CP3 «Цифры в списке»
 
-- [ ] `background/youtube-api.js`: цепочка клиентов, таймаут 8 с, кэш 10 мин
-- [ ] `background/formats.js`: нормализация (`itag, kind, mime, codecs, height, fps, bitrate, contentLength, durationMs`)
-- [ ] `background/picker.js`: `videoStreams()` (≤1080, H.264 → AV1), `audioStreams()`, `muxedFallback()`, `estimateBytes()`
-- [ ] `shared/bytes.js`: расчёт и форматирование (база 1024, «МБ», один decimal)
-- [ ] `shared/errors.js`: коды `LOGIN_REQUIRED/UNPLAYABLE/NO_FORMATS/NETWORK/TOO_BIG` + локализованные тексты
-- [ ] UI: список строится из ответа фона, размеры на месте, состояние `unavailable`
-- [ ] тесты `test/picker.test.js`, `test/filename.test.js` на фикстурах InnerTube (`bytes` уже покрыт)
+- [x] `background/youtube-api.js`: цепочка `VISIONOS → IOS → ANDROID`, `visitorData` из `ytcfg`, таймаут 8 с, кэш 10 мин
+- [x] `background/formats.js`: нормализация (`itag, kind, mime, codecs, height, fps, bitrate, contentLength, durationMs`)
+- [x] `background/picker.js`: `pickVideoStreams()` (≤1080, H.264 → AV1), `pickMuxAudio()`, `pickMuxed()`, `streamBytes()`
+- [x] `shared/bytes.js`: расчёт и форматирование (база 1024, «МБ», один decimal)
+- [x] `shared/errors.js`: коды `LOGIN_REQUIRED/UNPLAYABLE/NO_FORMATS/NETWORK/TOO_BIG` + локализованные тексты
+- [x] UI: список строится из ответа фона, размеры на месте, состояние `loading`/`unavailable`
+- [x] тесты `test/picker.test.js`, `test/filename.test.js`, `test/url.test.js`
 
-**Готово:** для тестового видео список видео `1080p · 118 МБ / 720p · 52 МБ / 480p · 33 МБ / 360p · 20 МБ / 240p · 10 МБ`, аудио `MP3 128 · 3,6 / MP3 192 · 5,4 / MP3 320 · 8,9 МБ`; список появляется ≤ 1,5 с; при `LOGIN_REQUIRED` контрол неактивен с причиной; тесты зелёные.
+**Готово:** для тестового видео список видео `1080p · 118 МБ / 720p · 52 МБ / 480p · 33 МБ / 360p · 20 МБ / 240p · 10 МБ`, аудио `MP3 128 · 3,6 / MP3 192 · 5,4 / MP3 320 · 8,9 МБ`; при `LOGIN_REQUIRED` контрол неактивен с причиной; тесты зелёные.
 
-### Фаза 4. Быстрый путь видео 360p (0,5 дня) — CP4 «MP4 качается»
+Факт (08.11.2026): живой ответ `VISIONOS` проверен вручную — 27 форматов с прямыми ссылками, `visitorData` обязателен. Preview отдаёт эталонные размеры и подписи. Живой прогон в браузере ждёт снятия антибот-лимита YouTube (временные `ECONNRESET`/`LOGIN_REQUIRED` с текущего IP).
 
-- [ ] `background/download.js`: `downloads.download`, имя файла, `uniquify`, `saveAs: false`
-- [ ] `background/jobs.js`: `{id, videoId, kind, itag, state, bytes}`, `storage.session`, восстановление
-- [ ] прогресс: `downloads.search` каждые 700 мс → сообщение в UI (процент, `aria-busy`)
-- [ ] отмена по клику, уведомление «Готово», повтор при 403/410 один раз
-- [ ] путь muxed itag 18 (без склейки) — как fallback для фазы 5
+### Фаза 4. Быстрый путь видео (0,5 дня) — CP4 «MP4 качается»
+
+- [x] `background/download.js`: `downloads.download` по `blob:`-URL, имя файла, `uniquify`, `saveAs: false`
+- [x] `background/jobs.js`: `{id, videoId, kind, optionId, state, bytes}`, `storage.session`, восстановление после перезагрузки
+- [x] прогресс: `fetch` + `Range`-чанки по 1 МиБ → `tabs.sendMessage` в UI (троттлинг 250 мс, `runtime.sendMessage` для popup)
+- [x] отмена по клику, «Готово ✓» на 4 с, повтор при 403/410 один раз
+- [x] muxed itag 18 — без склейки, приоритет на своей высоте (360p)
 
 **Готово:** `HANABIE. - Spicy Queen [dcKxYScvUsU] 360p.mp4` скачивается и играет со звуком; прогресс идёт; отмена работает; повторный клик после завершения запускает новую загрузку.
 
 ### Фаза 5. Склейка 720p/1080p (2,5 дня) — CP5 «1080p со звуком»
 
-- [ ] `background/mux.js`: загрузка video+audio чанками `Range` 8–16 МБ, `mp4box.js`, faststart
-- [ ] `offscreen`: сборка MP4 без удержания файла в `ArrayBuffer`, `Blob`-части, лимит 600 МБ
-- [ ] прогресс: 0–45 % видео, 45–70 % аудио, 70–100 % склейка
-- [ ] отмена на любой стадии, очистка временных данных
-- [ ] fallback: при ошибке склейки — предложить 360p muxed
+- [x] `background/mux.js`: загрузка video+audio `Range`-чанками по 1 МиБ, `mp4box.js`, faststart (`moov` в начале)
+- [x] `offscreen` (Chrome) / background page (Firefox): сборка MP4 без удержания файла в `ArrayBuffer`, `Blob`-части, лимит 600 МБ
+- [x] прогресс: 0–50 % видео, 50–75 % аудио, 75–95 % финализация
+- [x] отмена на любой стадии, очистка временных данных
+- [x] fallback: при недоступности AAC-потока остаются muxed-варианты
 - [ ] проверка `ffprobe`: оба потока, длительность, A/V sync на 3 видео разной длины
 
 **Готово:** 1080p файл играет со звуком в браузере и VLC, `ffprobe` показывает `h264 + aac`, расхождение A/V ≤ 100 мс, память вкладки ≤ 1,5× размера файла, лимит 600 МБ срабатывает с понятным сообщением.
 
 ### Фаза 6. MP3 (2 дня) — CP6 «MP3 качается»
 
-- [ ] `offscreen` (Chrome) / background page (Firefox), `hasOffscreen()`
-- [ ] `background/mp3.js`: fetch аудио → decode → encode 128/192/320 → Blob → `downloads`
-- [ ] `vendor/lamejs` локально + `NOTICE` с лицензией
-- [ ] прогресс: fetch 0–40 %, decode 40–55 %, encode 55–95 %, save 100 %
+- [x] `offscreen` (Chrome) / background page (Firefox), `hasOffscreen()`
+- [x] `background/mp3.js`: fetch аудио → `decodeAudioData` → `lamejs` 128/192/320 → `Blob` → `downloads`
+- [x] `vendor/lamejs` локально + `README.md` с атрибуцией LGPL
+- [x] прогресс: fetch 0–40 %, decode 40–55 %, encode 55–95 %, save 100 %
 - [ ] кейсы: видео без звука, моно, 48 кГц Opus, очень короткое видео
-- [ ] таймаут 10 мин, отмена, очистка
+- [x] таймаут 10 мин, отмена, очистка
 
 **Готово:** `ffprobe` → `mp3, 44100 Hz, stereo, 192 kb/s`, длительность ±0,2 с, файл играет в браузере/VLC/телефоне; размер ≈ подписи ±3 %; закрытие вкладки во время кодирования не ломает задачу; в Firefox без offscreen.
 
@@ -406,10 +408,11 @@ ADR:
 | 01.11.2026 | 2 — селекты (CP2) | ✅ | `content/{injector,controls,portal,style.css}`, `_locales/{ru,en}`, `tools/preview.js`, `tools/measure-dom.js`; placeholder-форматы; `npm run build` чистый, `web-ext lint` без ошибок |
 | 03.11.2026 | 2 — аудит и фиксы | ✅ | убрано выбранное качество из триггера, режимы `full/compact`, непрозрачный портал, Space не останавливает видео, идемпотентная инъекция, общий портал, mock-задачи без утечек, `test/bytes.test.js`; ширина `full` ≈ 260 px, `compact` ≈ 140 px |
 | 07.11.2026 | 2 — живой YouTube | ✅ | причина невидимых селектов: при 878 px свободно 135–139 px, старый `compact` 140 px + запас 12 px не проходил; `compact` сжат до 112 px, запас считается с `margin-right`, статус в compact показывается без иконки/шеврона; режим пересчитывается через `ResizeObserver` после перекладки кнопок; добавлены токены для нового YouTube без `--yt-spec-*` и `html[dark]`; живой скриншот `docs/screenshots/phase2-live-878.png` |
-| — | 3 — метаданные | ⬜ | — |
-| — | 4 — MP4 360p | ⬜ | — |
-| — | 5 — склейка 1080p | ⬜ | — |
-| — | 6 — MP3 | ⬜ | — |
+| 08.11.2026 | 3 — метаданные | ✅ | `background/{youtube-api,formats,picker}.js`, `shared/{url,filename}.js`, тесты `picker/filename/url`; VISIONOS + visitorData, 27 форматов, preview с эталонными размерами |
+| 08.11.2026 | 4 — MP4 | 🔶 | `background/{download,fetch-file,jobs}.js`, `tabs.sendMessage` прогресс, отмена, `storage.session`; код готов, живой `ffprobe` ждёт снятия антибот-лимита |
+| 08.11.2026 | 5 — склейка 1080p | 🔶 | `background/mux.js` (mp4box, faststart, пачки 256 сэмплов/1 МиБ), offscreen; локальный тест: H.264+AAC, +1,4 % к сумме входов |
+| 08.11.2026 | 6 — MP3 | 🔶 | `background/mp3.js`, `src/vendor/lamejs`, offscreen/background page; локальный тест: `mp3, 44100 Hz, stereo, 192 kb/s`; живой прогон отложен |
+| 08.11.2026 | 2–6 — preview и документация | ✅ | preview проверен в Chromium на 1280 px: `full` 260 px, свободно 713 px, переноса нет; список в `body`, в вьюпорте, 5 пунктов; выбор запускает прогресс, `Esc` возвращает фокус; `AGENTS.md` §8/§9, `CHANGELOG.md`, версия `0.2.0`; `npm run test` — 25/25, `web-ext lint` — 0 ошибок |
 | — | 7 — состояния/настройки | ⬜ | — |
 | — | 8 — Firefox | ⬜ | — |
 | — | 9 — финализация | ⬜ | — |

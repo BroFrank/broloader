@@ -55,6 +55,16 @@ npm run preview         # tools/preview.js — макет контролов в 
 - Бюджет пакета: **< 2 МБ** (mp4box.js + lamejs укладываются). Новые тяжёлые зависимости — только после обсуждения.
 - Коммиты — по правилам §14.
 
+### 3.1 Версионирование
+
+Версия хранится только в `package.json` и подставляется в манифесты при сборке.
+
+- **Новая функциональность** (новый пункт, режим, сценарий) — минорная версия: `0.2.0` → `0.3.0`.
+- **Исправление ошибки**, не меняющее поведение фич, — патч: `0.2.0` → `0.2.1`.
+- **Ломающие изменения** структуры данных/сообщений — минорная версия до `1.0.0`, дальше — по SemVer.
+- Версию поднимает тот же коммит, который вносит изменение; отдельный `chore(build): bump version` не нужен.
+- `package-lock.json` обновляется вместе с `package.json`, если менялись зависимости.
+
 ---
 
 ## 4. Структура репозитория
@@ -208,20 +218,22 @@ return 'hidden';                          // в баре ничего, упра�
 - `ytInitialPlayerResponse` отдаёт `adaptiveFormats` **без** ссылок (только SABR) — WEB-клиент не годится.
 - Рабочий путь — InnerTube `POST https://www.youtube.com/youtubei/v1/player?key=…&prettyPrint=false`, `credentials: 'omit'`.
 
-| client | статус | форматов с прямой ссылкой |
-|---|---|---|
-| `ANDROID` 20.10.38 | OK | 30 (вкл. muxed itag 18, до 2160p) |
-| `IOS` 20.10.4 | OK | 19 |
-| `ANDROID_VR` | LOGIN_REQUIRED | 0 |
-| `TVHTML5_SIMPLY_EMBEDDED_PLAYER` | ERROR | 0 |
+| client | статус | форматов с прямой ссылкой | Range после первого запроса |
+|---|---|---|---|
+| `VISIONOS` 1.02 | OK (нужен `visitorData`) | 27 (1080p `avc1`, 720p, 480p, 360p, 240p, muxed, audio 140) | 206 на любой диапазон |
+| `IOS` 21.26.4 | OK | 19 | 206 |
+| `ANDROID` 20.10.38 | OK | 30 (вкл. muxed itag 18, до 2160p) | **403** на повторные запросы |
+| `ANDROID_VR` / `TVHTML5_SIMPLY_EMBEDDED_PLAYER` | LOGIN_REQUIRED / ERROR | 0 | — |
 
 Правила:
 
-1. Цепочка `ANDROID → IOS → (резерв) TVHTML5`; первый успешный ответ кэшировать 10 мин в `storage.session` по `videoId`.
+1. Цепочка `VISIONOS → IOS → ANDROID`; первый успешный ответ кэшировать 10 мин в `storage.session` по `videoId`.
 2. Обязательные поля: `context.client`, `videoId`, `contentCheckOk: true`, `racyCheckOk: true`.
-3. URL не модифицировать. При 403/410 — один повторный резолв, затем ошибка.
-4. Медиа-запросы (Range, чанки) — из контекста расширения (host_permissions снимает CORS). Content script медиа не качает.
-5. Резерв при провале InnerTube — пассивный `webRequest.onBeforeRequest` на `*://*.googlevideo.com/videoplayback*` (в MVP не включать).
+3. `VISIONOS` без `visitorData` отвечает `LOGIN_REQUIRED`. `visitorData` и `INNERTUBE_API_KEY` берутся из `ytcfg` на `https://www.youtube.com/` (`credentials: 'omit'`, кэш 10 мин), cookies не используются.
+4. Заголовки для `VISIONOS`: `X-YouTube-Client-Name: 101`, `X-YouTube-Client-Version: 1.02`, `X-Goog-Visitor-Id: <visitorData>`, `X-Goog-Api-Format-Version: 2`. Заголовки `User-Agent`/`Origin` браузер игнорирует, они не нужны.
+5. URL не модифицировать. При 403/410 — один повторный резолв, затем ошибка.
+6. Медиа-запросы (Range, чанки по 1 МиБ) — из контекста расширения (host_permissions снимает CORS). Content script медиа не качает. `ANDROID` из-за 403 годится только как последний резерв.
+7. Резерв при провале InnerTube — пассивный `webRequest.onBeforeRequest` на `*://*.googlevideo.com/videoplayback*` (в MVP не включать).
 
 ---
 
@@ -234,7 +246,7 @@ return 'hidden';                          // в баре ничего, упра�
 - Склейка: `mp4box.js` в offscreen, **без перекодирования**, faststart (`moov` в начале).
 - Быстрый путь/fallback: muxed itag 18 (360p) — один файл, без склейки, если видео-поток не найден.
 - Размер = `video.contentLength + audio.contentLength` (склейка не меняет размер) либо `bitrate × approxDurationMs / 8`, если `contentLength` нет.
-- Лимит файла: 600 МБ (предупреждение и отказ выше). Не держать весь файл в `ArrayBuffer`: чанки по 8–16 МБ + `Blob`-части.
+- Лимит файла: 600 МБ (предупреждение и отказ выше). Не держать весь файл в `ArrayBuffer`: `Range`-чанки по 1 МиБ + `Blob`-части.
 
 ### 9.2 Аудио (MP3 128/192/320, по умолчанию 192)
 
