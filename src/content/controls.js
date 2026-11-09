@@ -574,7 +574,8 @@ async function loadFormats(videoId, comboboxes, token) {
   }
 
   const [formats, jobs] = await Promise.allSettled([
-    sendToBackground(MESSAGE.GET_FORMATS, { videoId }, { timeoutMs: 30000 }),
+    // Внутри — запрос к InnerTube со страницы: цепочка клиентов до 8 с каждый.
+    sendToBackground(MESSAGE.GET_FORMATS, { videoId }, { timeoutMs: 60000 }),
     sendToBackground(MESSAGE.GET_JOBS, { videoId }),
   ]);
   if (!isCurrent()) return;

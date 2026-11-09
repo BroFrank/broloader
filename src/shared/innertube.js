@@ -1,0 +1,212 @@
+// InnerTube из контекста страницы (AGENTS.md §8).
+// Запросы к /youtubei/v1/player из service worker YouTube отклоняет с 403 "Sorry…":
+// у расширения другой origin. Content script выполняет их same-origin и возвращает
+// сырой ответ, а выбор форматов и кэш остаются в фоне.
+import { PLAYER_CACHE_TTL_MS } from './constants.js';
+import { BroLoaderError, ERROR_CODES } from './errors.js';
+
+const REQUEST_TIMEOUT_MS = 8000;
+const WEB_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
+
+const CLIENTS = [
+  {
+    name: 'VISIONOS',
+    id: 101,
+    version: '1.02',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+    context: {
+      clientName: 'VISIONOS',
+      clientVersion: '1.02',
+      deviceMake: 'Apple',
+      deviceModel: 'RealityDevice17,1',
+      osName: 'visionOS',
+      osVersion: '26.5.23O471',
+    },
+  },
+  {
+    name: 'IOS',
+    id: 5,
+    version: '21.26.4',
+    context: {
+      clientName: 'IOS',
+      clientVersion: '21.26.4',
+      deviceMake: 'Apple',
+      deviceModel: 'iPhone16,2',
+      osName: 'iPhone',
+      osVersion: '18.3.2.22D82',
+    },
+  },
+  {
+    name: 'ANDROID',
+    id: 3,
+    version: '20.10.38',
+    context: {
+      clientName: 'ANDROID',
+      clientVersion: '20.10.38',
+      androidSdkVersion: 30,
+      osName: 'Android',
+      osVersion: '11',
+    },
+  },
+];
+
+let visitorCache = null; // { at, visitorData, apiKey }
+const responseCache = new Map();
+
+// WEB-клиент отдаёт adaptiveFormats без url (SABR): для скачивания не годится.
+function hasDirectFormats(data) {
+  const streaming = data?.streamingData ?? {};
+  return [...(streaming.formats ?? []), ...(streaming.adaptiveFormats ?? [])].some(
+    (format) => typeof format?.url === 'string' && format.url,
+  );
+}
+
+function mapStatus(status) {
+  if (status === 'LOGIN_REQUIRED' || status === 'AGE_VERIFICATION_REQUIRED') {
+    return ERROR_CODES.LOGIN_REQUIRED;
+  }
+  return ERROR_CODES.UNPLAYABLE;
+}
+
+// ytcfg — обычный JSON внутри инлайн-скрипта; читаем два нужных поля
+// точечными регулярками, чтобы не парсить мегабайт HTML целиком.
+export function parseYtcfg(html) {
+  const visitor = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(html);
+  const key = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(html);
+  return {
+    visitorData: visitor?.[1] ?? '',
+    apiKey: key?.[1] ?? '',
+  };
+}
+
+/**
+ * Visitor data нужен VISIONOS, иначе YouTube отвечает LOGIN_REQUIRED.
+ * Страница запрашивается без cookies: токен привязан к IP, а не к сессии.
+ */
+async function resolveVisitor() {
+  if (visitorCache && Date.now() - visitorCache.at <= PLAYER_CACHE_TTL_MS) {
+    return visitorCache;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch('https://www.youtube.com/', {
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const html = await response.text();
+    const parsed = parseYtcfg(html);
+    if (!parsed.visitorData) return null;
+    visitorCache = { at: Date.now(), ...parsed };
+    return visitorCache;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestClient(videoId, client, visitor) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const key = visitor?.apiKey || WEB_KEY;
+  const url = `https://www.youtube.com/youtubei/v1/player?key=${key}&prettyPrint=false`;
+
+  const clientContext = { ...client.context };
+  if (client.userAgent) clientContext.userAgent = client.userAgent;
+  if (visitor?.visitorData) clientContext.visitorData = visitor.visitorData;
+
+  const body = {
+    context: { client: clientContext },
+    videoId,
+    contentCheckOk: true,
+    racyCheckOk: true,
+  };
+  if (visitor?.visitorData) body.visitorData = visitor.visitorData;
+
+  const headers = {
+    'content-type': 'application/json',
+    'X-YouTube-Client-Name': String(client.id),
+    'X-YouTube-Client-Version': client.version,
+    'X-Goog-Api-Format-Version': '2',
+  };
+  if (visitor?.visitorData) headers['X-Goog-Visitor-Id'] = visitor.visitorData;
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new BroLoaderError(
+        response.status === 403 || response.status === 410 ? ERROR_CODES.FORBIDDEN : ERROR_CODES.NETWORK,
+        `InnerTube ${client.name}: HTTP ${response.status}`,
+        { status: response.status },
+      );
+    }
+
+    const data = await response.json();
+    const status = data?.playabilityStatus?.status;
+    if (status !== 'OK') {
+      throw new BroLoaderError(
+        mapStatus(status),
+        `InnerTube ${client.name}: ${status} ${data?.playabilityStatus?.reason ?? ''}`.trim(),
+      );
+    }
+    if (data?.videoDetails?.isLive) {
+      throw new BroLoaderError(ERROR_CODES.UNPLAYABLE, 'прямой эфир не скачивается');
+    }
+    if (!hasDirectFormats(data)) {
+      throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `InnerTube ${client.name}: только SABR`);
+    }
+    return data;
+  } catch (error) {
+    if (error instanceof BroLoaderError) throw error;
+    if (error?.name === 'AbortError') {
+      throw new BroLoaderError(ERROR_CODES.TIMEOUT, `InnerTube ${client.name}: таймаут`);
+    }
+    throw new BroLoaderError(ERROR_CODES.NETWORK, `InnerTube ${client.name}: ${error?.message ?? error}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Запрашивает player из контекста страницы. Цепочка VISIONOS → IOS → ANDROID,
+ * первый успешный ответ кэшируется на 10 минут.
+ * @param {string} videoId
+ * @param {{ force?: boolean }} [options]
+ * @returns {Promise<{ client: string, data: Record<string, any> }>}
+ */
+export async function fetchPlayerResponse(videoId, { force = false } = {}) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(String(videoId ?? ''))) {
+    throw new BroLoaderError(ERROR_CODES.NO_VIDEO, 'некорректный videoId');
+  }
+
+  if (!force) {
+    const cached = responseCache.get(videoId);
+    if (cached && Date.now() - cached.at <= PLAYER_CACHE_TTL_MS) return cached.result;
+  }
+
+  const visitor = await resolveVisitor();
+  let lastError = null;
+  for (const client of CLIENTS) {
+    // Без visitor data VISIONOS предсказуемо получит LOGIN_REQUIRED: не тратим запрос.
+    if (client.name === 'VISIONOS' && !visitor?.visitorData) continue;
+    try {
+      const data = await requestClient(videoId, client, visitor);
+      const result = { client: client.name, data };
+      responseCache.set(videoId, { at: Date.now(), result });
+      return result;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError ?? new BroLoaderError(ERROR_CODES.NETWORK, 'InnerTube недоступен');
+}

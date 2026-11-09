@@ -39,6 +39,51 @@
   "popupUnknownVersion": {
     "message": "?"
   },
+  "popupVideoLabel": {
+    "message": "Видео"
+  },
+  "popupAudioLabel": {
+    "message": "Аудио"
+  },
+  "popupChooseOption": {
+    "message": "Выберите качество"
+  },
+  "popupLoadingFormats": {
+    "message": "Загружаю форматы…"
+  },
+  "popupFormatsError": {
+    "message": "Не удалось получить форматы: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupNotWatchPage": {
+    "message": "Откройте страницу просмотра YouTube, чтобы скачать видео или MP3."
+  },
+  "popupDownloadStarting": {
+    "message": "Запускаю загрузку…"
+  },
+  "popupDownloadStarted": {
+    "message": "Загрузка началась. Прогресс виден здесь и на странице."
+  },
+  "popupDownloadProgress": {
+    "message": "Загрузка: $PERCENT$ %",
+    "placeholders": {
+      "percent": { "content": "$1" }
+    }
+  },
+  "popupDownloadDone": {
+    "message": "Готово ✓"
+  },
+  "popupDownloadError": {
+    "message": "Ошибка: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupDownloadCancelled": {
+    "message": "Загрузка отменена"
+  },
   "errorUnknown": {
     "message": "неизвестная ошибка"
   },
@@ -50,6 +95,9 @@
   },
   "errorNoReceiver": {
     "message": "фон расширения недоступен"
+  },
+  "errorPageUnavailable": {
+    "message": "страница YouTube не отвечает"
   },
   "errorLoginRequired": {
     "message": "нужен вход в аккаунт"

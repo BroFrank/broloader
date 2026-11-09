@@ -39,6 +39,51 @@
   "popupUnknownVersion": {
     "message": "?"
   },
+  "popupVideoLabel": {
+    "message": "Video"
+  },
+  "popupAudioLabel": {
+    "message": "Audio"
+  },
+  "popupChooseOption": {
+    "message": "Choose quality"
+  },
+  "popupLoadingFormats": {
+    "message": "Loading formats…"
+  },
+  "popupFormatsError": {
+    "message": "Could not load formats: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupNotWatchPage": {
+    "message": "Open a YouTube watch page to download video or MP3."
+  },
+  "popupDownloadStarting": {
+    "message": "Starting download…"
+  },
+  "popupDownloadStarted": {
+    "message": "Download started. Progress is shown here and on the page."
+  },
+  "popupDownloadProgress": {
+    "message": "Downloading: $PERCENT$ %",
+    "placeholders": {
+      "percent": { "content": "$1" }
+    }
+  },
+  "popupDownloadDone": {
+    "message": "Done ✓"
+  },
+  "popupDownloadError": {
+    "message": "Error: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupDownloadCancelled": {
+    "message": "Download cancelled"
+  },
   "errorUnknown": {
     "message": "unknown error"
   },
@@ -50,6 +95,9 @@
   },
   "errorNoReceiver": {
     "message": "extension background is unavailable"
+  },
+  "errorPageUnavailable": {
+    "message": "YouTube page is not responding"
   },
   "errorLoginRequired": {
     "message": "sign-in required"

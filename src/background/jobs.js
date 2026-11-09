@@ -47,6 +47,7 @@ function snapshot(job) {
   return {
     id: job.id,
     videoId: job.videoId,
+    title: job.title ?? '',
     kind: job.kind,
     optionId: job.optionId,
     label: job.label,
@@ -55,6 +56,7 @@ function snapshot(job) {
     bytes: job.bytes,
     error: job.error ?? null,
     createdAt: job.createdAt,
+    tabId: job.tabId ?? null,
     downloadId: job.downloadId ?? null,
     blobUrl: job.blobUrl ?? null,
   };
@@ -229,12 +231,12 @@ async function produce(job, type, payload, direct) {
   return startOffscreen(type, payload, job);
 }
 
-function jobFilename(player, option) {
-  const isAudio = option.kind === 'audio';
+function jobFilename(job) {
+  const isAudio = job.kind === 'audio';
   return buildFilename({
-    title: player.title,
-    videoId: player.videoId,
-    quality: isAudio ? `MP3 ${option.bitrateKbps}` : option.label,
+    title: job.title,
+    videoId: job.videoId,
+    quality: job.label,
     ext: isAudio ? 'mp3' : 'mp4',
   });
 }
@@ -257,22 +259,22 @@ function revokeBlob(job) {
 }
 
 async function retryPlan(job, option) {
-  const player = await resolvePlayer(job.videoId, { force: true });
+  const player = await resolvePlayer(job.videoId, { force: true, tabId: job.tabId });
   const options = buildFormatOptions(player);
   const list = job.kind === 'video' ? options.video : options.audio;
   const fresh = findOption(list, job.optionId);
   if (!fresh) throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'формат исчез после повтора');
+  job.title = player.title;
   return { player, option: fresh };
 }
 
-async function runJob(job, player, option) {
+async function runJob(job, option) {
   const controller = new AbortController();
   job.controller = controller;
 
   updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
 
   try {
-    let currentPlayer = player;
     let currentOption = option;
     let output = null;
 
@@ -328,7 +330,6 @@ async function runJob(job, player, option) {
         if (!retryable || attempt > 0 || controller.signal.aborted) throw error;
         // Ссылка googlevideo истекла: один повторный резолв (AGENTS.md §8.3).
         const fresh = await retryPlan(job, currentOption);
-        currentPlayer = fresh.player;
         currentOption = fresh.option;
         updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
       }
@@ -343,7 +344,7 @@ async function runJob(job, player, option) {
 
     await saveFile({
       url: output.blobUrl,
-      filename: jobFilename(currentPlayer, currentOption),
+      filename: jobFilename(job),
       signal: controller.signal,
       onStarted: (downloadId) => {
         job.downloadId = downloadId;
@@ -378,9 +379,9 @@ async function runJob(job, player, option) {
 }
 
 /**
- * @param {{ videoId: string, kind: 'video'|'audio', id: string }} request
+ * @param {{ videoId: string, kind: 'video'|'audio', id: string, tabId?: number|null }} request
  */
-export async function startJob({ videoId, kind, id }) {
+export async function startJob({ videoId, kind, id, tabId = null }) {
   await loadJobs();
   if (kind !== 'video' && kind !== 'audio') {
     throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип: ${kind}`);
@@ -391,7 +392,7 @@ export async function startJob({ videoId, kind, id }) {
     }
   }
 
-  const player = await resolvePlayer(videoId);
+  const player = await resolvePlayer(videoId, { tabId });
   const options = buildFormatOptions(player);
   const list = kind === 'video' ? options.video : options.audio;
   const option = findOption(list, id);
@@ -408,6 +409,7 @@ export async function startJob({ videoId, kind, id }) {
   const job = {
     id: `job-${Date.now()}-${sequence}`,
     videoId,
+    title: player.title,
     kind,
     optionId: option.id,
     label: option.label,
@@ -415,6 +417,7 @@ export async function startJob({ videoId, kind, id }) {
     progress: 0,
     bytes: option.sizeBytes,
     createdAt: Date.now(),
+    tabId: Number.isInteger(tabId) ? tabId : null,
     controller: null,
     downloadId: null,
     blobUrl: null,
@@ -424,14 +427,14 @@ export async function startJob({ videoId, kind, id }) {
 
   // Даём ответу START_JOB уйти в content script раньше первого прогресса.
   setTimeout(() => {
-    void runJob(job, player, option);
+    void runJob(job, option);
   }, 0);
 
   return { jobId: job.id, bytes: option.sizeBytes };
 }
 
-export async function resolveFormats(videoId) {
-  const player = await resolvePlayer(videoId);
+export async function resolveFormats(videoId, tabId = null) {
+  const player = await resolvePlayer(videoId, { tabId });
   const options = buildFormatOptions(player);
   return {
     title: player.title,
@@ -448,6 +451,8 @@ export async function getJobs(videoId) {
     .map((job) => ({
       jobId: job.id,
       kind: job.kind,
+      optionId: job.optionId,
+      label: job.label,
       state: job.state,
       progress: Math.round(job.progress ?? 0),
       bytes: job.bytes ?? 0,
@@ -511,14 +516,9 @@ export async function handleOffscreenDone(payload) {
   job.controller = controller;
   updateJob(job, { state: 'saving', progress: 96 });
   try {
-    const player = await resolvePlayer(job.videoId);
-    const options = buildFormatOptions(player);
-    const list = job.kind === 'video' ? options.video : options.audio;
-    const option = findOption(list, job.optionId);
-    if (!option) throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'формат исчез');
     await saveFile({
       url: payload.blobUrl,
-      filename: jobFilename(player, option),
+      filename: jobFilename(job),
       signal: controller.signal,
       onStarted: (downloadId) => {
         job.downloadId = downloadId;

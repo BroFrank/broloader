@@ -56,6 +56,32 @@ export async function sendToBackground(type, payload = {}, { timeoutMs = DEFAULT
 }
 
 /**
+ * Отправляет запрос в content script конкретной вкладки и разворачивает
+ * конверт { ok, data | error }. Нужен фоновому резолву InnerTube со страницы.
+ * @param {number} tabId
+ * @param {string} type
+ * @param {Record<string, unknown>} [payload]
+ * @param {{ timeoutMs?: number }} [options]
+ */
+export async function sendToTab(tabId, type, payload = {}, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (!tabsSendMessage) {
+    throw new BroLoaderError(ERROR_CODES.NO_RECEIVER, 'tabs API недоступен');
+  }
+  let response;
+  try {
+    response = await withTimeout(tabsSendMessage(tabId, { type, payload }), timeoutMs);
+  } catch (error) {
+    if (error instanceof BroLoaderError) throw error;
+    throw new BroLoaderError(ERROR_CODES.NO_RECEIVER, error?.message ?? 'вкладка недоступна');
+  }
+  if (!response || typeof response !== 'object') {
+    throw new BroLoaderError(ERROR_CODES.NO_RECEIVER, 'вкладка вернула пустой ответ');
+  }
+  if (response.ok !== true) throw fromErrorPayload(response.error);
+  return response.data;
+}
+
+/**
  * Рассылает сообщение во все вкладки YouTube. В отличие от runtime.sendMessage,
  * tabs.sendMessage гарантированно доходит до content script и в Firefox.
  * @param {{ type: string, payload?: Record<string, unknown> }} message

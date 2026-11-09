@@ -4,6 +4,7 @@
 export const MESSAGE = Object.freeze({
   PING: 'ping',
   GET_FORMATS: 'get_formats',
+  PLAYER_FETCH: 'player_fetch',
   GET_JOBS: 'get_jobs',
   START_JOB: 'start_job',
   JOB_PROGRESS: 'job_progress',
