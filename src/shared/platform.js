@@ -2,8 +2,9 @@
 export const api = globalThis.browser ?? globalThis.chrome;
 
 // В Firefox browser.* сразу возвращает promise, в Chrome — только callback.
-// Стиль выбирается по namespace, а не по версии браузера.
-export const isFirefox = typeof globalThis.browser !== 'undefined';
+// Проверяем схему URL: Chromium 156 тоже выставляет globalThis.browser,
+// поэтому наличие namespace больше не признак браузера.
+export const isFirefox = api.runtime.getURL('').startsWith('moz-extension://');
 
 // Обёртка над callback-API Chrome. Firefox получает вызов без callback.
 export function promisify(fn) {
