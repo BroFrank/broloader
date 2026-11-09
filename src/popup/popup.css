@@ -38,6 +38,51 @@ body {
   color: var(--muted);
 }
 
+.popup__downloads {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.popup__downloads[hidden] {
+  display: none;
+}
+
+.popup__field {
+  display: grid;
+  gap: 4px;
+}
+
+.popup__label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.popup__select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.popup__select:focus-visible {
+  outline: 2px solid #3ea6ff;
+  outline-offset: 2px;
+}
+
+.popup__select:disabled {
+  opacity: 0.6;
+}
+
+.popup__download-status {
+  margin: 0;
+}
+
 .popup__button {
   width: 100%;
   padding: 8px 12px;

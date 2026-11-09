@@ -10,6 +10,20 @@
     <main class="popup">
       <h1 class="popup__title">BroLoader</h1>
       <p class="popup__hint" id="hint"></p>
+
+      <section class="popup__downloads" id="downloads" hidden>
+        <label class="popup__field">
+          <span class="popup__label" data-i18n="popupVideoLabel"></span>
+          <select class="popup__select" id="video-quality"></select>
+        </label>
+        <label class="popup__field">
+          <span class="popup__label" data-i18n="popupAudioLabel"></span>
+          <select class="popup__select" id="audio-quality"></select>
+        </label>
+        <p class="popup__status popup__download-status" id="download-status" role="status" aria-live="polite"></p>
+      </section>
+
+      <p class="popup__status" id="page-status" role="status" aria-live="polite"></p>
       <button class="popup__button" id="ping" type="button" data-i18n="popupPing"></button>
       <p class="popup__status" id="status" role="status" aria-live="polite"></p>
       <dl class="popup__meta">

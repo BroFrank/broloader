@@ -7,21 +7,26 @@ const ANCHOR_ID = 'top-level-buttons-computed';
 const FALLBACK_1 = 'actions-inner';
 const FALLBACK_2 = 'actions';
 const BLOCK_ID = 'broloader-actions';
+const WATCH_METADATA = 'ytd-watch-metadata, yt-watch-metadata';
 
-// Якорь — контейнер, в который вставляется блок. Проверяет, что это ytd-menu-renderer
-// внутри ytd-watch-metadata (под плеером). На странице может быть несколько
-// #top-level-buttons-computed (engagement panel, primary info) — берём только правильный.
+// Якорь — контейнер, в который вставляется блок. Ищем только внутри метаданных
+// видео: на странице бывают другие #top-level-buttons-computed (панели, плейлисты).
+// Меню может быть обёрнуто, поэтому поднимаемся до ytd-menu-renderer, а не
+// проверяем прямой parentElement.
 function findAnchor() {
-  const watchMetadata = document.querySelector('ytd-watch-metadata');
-  if (watchMetadata) {
-    const topButtons = watchMetadata.querySelector('#' + ANCHOR_ID);
-    if (topButtons) {
-      const parent = topButtons.parentElement;
-      if (parent && parent.tagName === 'YTD-MENU-RENDERER') return parent;
-    }
+  const watchMetadata = document.querySelector(WATCH_METADATA);
+  const root = watchMetadata ?? document;
+
+  const topButtons = root.querySelector('#' + ANCHOR_ID);
+  if (topButtons) {
+    const menu = topButtons.closest('ytd-menu-renderer, yt-menu-renderer');
+    if (menu) return menu;
+    const parent = topButtons.parentElement;
+    if (parent) return parent;
   }
+
   for (const id of [FALLBACK_1, FALLBACK_2]) {
-    const el = document.getElementById(id);
+    const el = root.querySelector('#' + id);
     if (el) return el;
   }
   return null;
@@ -132,6 +137,11 @@ export function initInjector() {
   }
 
   window.addEventListener('resize', onResize);
+  // Назад/вперёд из bfcache: content script заново не запускается,
+  // а pagehide успел снять контролы.
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) inject();
+  });
   startObserver();
 
   // YouTube SPA: document_idle может сработать до готовности кастомных элементов.
