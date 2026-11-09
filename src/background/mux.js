@@ -31,6 +31,22 @@ function findDescriptionBox(sampleEntry) {
   return boxes.find((box) => ['av1C', 'hvcC', 'vpcC'].includes(box?.type)) ?? null;
 }
 
+// mp4box.addTrack кладёт options.language и в числовой mdhd, и в строковый elng.
+// Число в elng ломает размер бокса (NaN → 0), поэтому язык ставим вручную после.
+function addOutputTrack(out, options, sourceTrak) {
+  const trackId = out.addTrack({ ...options, language: 'und' });
+  const trak = out.getTrackById(trackId);
+  if (!trak) return trackId;
+
+  const language = sourceTrak?.mdia?.mdhd?.language;
+  if (typeof language === 'number') trak.mdia.mdhd.language = language;
+
+  const languageString = sourceTrak?.mdia?.mdhd?.languageString;
+  trak.mdia.elng.extended_language =
+    typeof languageString === 'string' && languageString ? languageString : 'und';
+  return trackId;
+}
+
 function addVideoTrack(out, input, track) {
   const trak = input.getTrackById(track.id);
   const sampleEntry = trak.mdia.minf.stbl.stsd.entries[0];
@@ -42,7 +58,6 @@ function addVideoTrack(out, input, track) {
     height: track.video?.height ?? sampleEntry.height,
     type: sampleEntry.type,
     duration: trak.mdia.mdhd.duration,
-    language: trak.mdia.mdhd.language || 'und',
     name: 'BroLoader video',
   };
 
@@ -52,7 +67,7 @@ function addVideoTrack(out, input, track) {
     const description = findDescriptionBox(sampleEntry);
     if (description) options.description = description;
   }
-  return out.addTrack(options);
+  return addOutputTrack(out, options, trak);
 }
 
 function addAudioTrack(out, input, track) {
@@ -68,11 +83,10 @@ function addAudioTrack(out, input, track) {
     samplerate: sampleEntry.samplerate,
     samplesize: sampleEntry.samplesize,
     duration: trak.mdia.mdhd.duration,
-    language: trak.mdia.mdhd.language || 'und',
     name: 'BroLoader audio',
   };
   if (esds) options.description = esds;
-  return out.addTrack(options);
+  return addOutputTrack(out, options, trak);
 }
 
 // Копит выборки и пишет их пачками: один moof на 256 кадров вместо moof на кадр.
