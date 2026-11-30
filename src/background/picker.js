@@ -170,6 +170,47 @@ export function buildFormatOptions(player) {
 }
 
 /**
+ * Краткая сводка форматов для журнала: без URL, только itag/высоты/кодеки.
+ * @param {import('./formats.js').Player} player
+ */
+export function describeFormats(player) {
+  const formats = Array.isArray(player?.formats) ? player.formats : [];
+  const byKind = { video: 0, audio: 0, muxed: 0 };
+  const containers = {};
+  const heights = new Set();
+
+  for (const format of formats) {
+    if (format.kind in byKind) byKind[format.kind] += 1;
+    const container = format.container || 'unknown';
+    containers[container] = (containers[container] ?? 0) + 1;
+    if (format.height) heights.add(format.height);
+  }
+
+  const audioSource = pickAudioSource(formats);
+  const muxAudio = pickMuxAudio(formats);
+  const muxed = pickMuxed(formats);
+
+  return {
+    total: formats.length,
+    byKind,
+    containers,
+    heights: [...heights].sort((a, b) => b - a),
+    hasAudioSource: Boolean(audioSource),
+    audioItag: audioSource?.itag ?? null,
+    hasMuxAudio: Boolean(muxAudio),
+    muxAudioItag: muxAudio?.itag ?? null,
+    hasMuxed: Boolean(muxed),
+    muxedItag: muxed?.itag ?? null,
+    video: pickVideoStreams(formats).map((format) => ({
+      itag: format.itag,
+      height: format.height,
+      codec: format.codec,
+      contentLength: format.contentLength,
+    })),
+  };
+}
+
+/**
  * Убирает из пунктов ссылки и служебные поля: в content script они не нужны.
  * @param {Array<Record<string, unknown>>} options
  */

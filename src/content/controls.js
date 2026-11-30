@@ -5,6 +5,7 @@ import { MESSAGE } from '../shared/constants.js';
 import { sendToBackground } from '../shared/messaging.js';
 import { formatMegabytes } from '../shared/bytes.js';
 import { errorMessageKey } from '../shared/errors.js';
+import { logDebug, logInfo, logWarn } from '../shared/log.js';
 import { createPortal, hidePortal, positionPortal, removePortal, showPortal } from './portal.js';
 
 // По умолчанию видео — 1080p (первый пункт), аудио — MP3 192 (AGENTS.md §9.2).
@@ -17,8 +18,15 @@ const VIDEO_PATH = 'M3 6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1.5l3-1.8a.8.8 0 0 1 1.2.
 const AUDIO_PATH = 'M14 2v8.5a3 3 0 1 1-2-2.8V3l-6 1v9a3 3 0 1 1 2-2.8V4Z';
 const CHEVRON_PATH = 'M8 11.5L3.5 7a.75.75 0 0 1 1-1L8 9.5l3.5-3.5a.75.75 0 0 1 1 1Z';
 
+const missingKeys = new Set();
+
 function translate(key, substitutions) {
-  return api.i18n.getMessage(key, substitutions) || key;
+  const value = api.i18n.getMessage(key, substitutions);
+  if (!value && !missingKeys.has(key)) {
+    missingKeys.add(key);
+    logWarn('i18n', 'missing_key', { key });
+  }
+  return value || key;
 }
 
 function isRussian() {
@@ -104,6 +112,8 @@ function createCombobox(kind) {
     jobToken: 0,
     doneTimer: null,
     onRetry: null,
+    lastState: null,
+    lastReason: '',
   };
 
   function selectedFormat() {
@@ -171,6 +181,11 @@ function createCombobox(kind) {
       trigger.setAttribute('aria-label', baseLabel());
     }
 
+    const changed = previous !== state
+      || ((state === 'error' || state === 'unavailable') && reason !== cb.lastReason);
+    cb.lastState = state;
+    cb.lastReason = reason;
+
     // В компактном режиме статус (процент/готово/ошибка) важнее размера,
     // поэтому при смене состояния пересчитываем режим заново.
     if (previous !== state && mounted) {
@@ -184,6 +199,17 @@ function createCombobox(kind) {
         meta.textContent = '!';
         recalculateModeForBlock(mounted.block);
       }
+    }
+
+    if (changed) {
+      logInfo('ui', 'state', {
+        kind,
+        from: previous ?? null,
+        to: state,
+        reason: reason || null,
+        mode: trigger.dataset.mode,
+        pct: state === 'busy' ? Math.round(pct) : null,
+      });
     }
   }
 
@@ -220,6 +246,7 @@ function createCombobox(kind) {
     const fmt = cb.formats[index];
     if (!fmt) return;
     cb.selectedId = fmt.id;
+    logInfo('ui', 'select', { kind, id: fmt.id, label: fmt.label, sizeBytes: fmt.sizeBytes });
     closeList({ restoreFocus: false });
     startJob(fmt);
   }
@@ -268,6 +295,7 @@ function createCombobox(kind) {
 
     activeList = { combobox: cb, activeIndex: selectedIndex };
     trigger.setAttribute('aria-expanded', 'true');
+    logDebug('ui', 'list_open', { kind, count: cb.formats.length, selectedIndex });
     setState('open');
     showPortal(trigger);
     updateActiveItem();
@@ -278,6 +306,7 @@ function createCombobox(kind) {
     cb.starting = false;
     const jobId = cb.currentJobId;
     cb.currentJobId = null;
+    logInfo('ui', 'cancel', { kind, jobId: jobId ?? null });
     if (jobId) sendToBackground(MESSAGE.CANCEL_JOB, { jobId }).catch(() => {});
     baseState();
   }
@@ -291,6 +320,13 @@ function createCombobox(kind) {
     cb.currentJobId = null;
     cb.starting = true;
     setState('busy', { pct: 0 });
+    logInfo('ui', 'start', {
+      kind,
+      id: fmt.id,
+      label: fmt.label,
+      sizeBytes: fmt.sizeBytes,
+      videoId: mounted?.videoId ?? null,
+    });
 
     sendToBackground(MESSAGE.START_JOB, {
       kind,
@@ -301,10 +337,17 @@ function createCombobox(kind) {
         if (token !== cb.jobToken) return;
         cb.starting = false;
         cb.currentJobId = response?.jobId ?? null;
+        logDebug('ui', 'job_started', { kind, jobId: cb.currentJobId });
       })
       .catch((error) => {
         if (token !== cb.jobToken) return;
         cb.starting = false;
+        logWarn('ui', 'start_error', {
+          kind,
+          id: fmt.id,
+          code: error?.code ?? null,
+          message: error?.message ?? String(error),
+        });
         setState('error', { reason: localizedError(error) });
       });
   }
@@ -323,6 +366,13 @@ function createCombobox(kind) {
       const reason = data.error?.code
         ? translate(errorMessageKey(data.error.code))
         : translate('errorUnknown');
+      logWarn('ui', 'job_error', {
+        kind,
+        jobId: data.jobId ?? null,
+        code: data.error?.code ?? null,
+        message: data.error?.message ?? null,
+        progress: data.progress ?? null,
+      });
       setState('error', { reason });
       return;
     }
@@ -330,6 +380,7 @@ function createCombobox(kind) {
     if (data.state === 'cancelled') {
       cb.currentJobId = null;
       cb.starting = false;
+      logInfo('ui', 'job_cancelled', { kind, jobId: data.jobId ?? null });
       baseState();
       return;
     }
@@ -338,6 +389,7 @@ function createCombobox(kind) {
     if (data.state === 'done' || pct >= 100) {
       cb.currentJobId = null;
       cb.starting = false;
+      logInfo('ui', 'job_done', { kind, jobId: data.jobId ?? null, progress: pct });
       setState('done');
       clearTimeout(cb.doneTimer);
       cb.doneTimer = setTimeout(() => {
@@ -354,6 +406,7 @@ function createCombobox(kind) {
     if (!job || job.kind !== kind || !job.jobId) return false;
     cb.currentJobId = job.jobId;
     cb.starting = false;
+    logInfo('ui', 'job_restore', { kind, jobId: job.jobId, progress: job.progress ?? 0 });
     setState('busy', { pct: job.progress ?? 0 });
     return true;
   }
@@ -368,6 +421,14 @@ function createCombobox(kind) {
       ? cb.formats.find((format) => format.id === DEFAULT_AUDIO_ID) ?? cb.formats[0]
       : cb.formats[0];
     cb.selectedId = preferred?.id ?? null;
+
+    logInfo('ui', 'formats', {
+      kind,
+      count: cb.formats.length,
+      selectedId: cb.selectedId,
+      ids: cb.formats.map((format) => format.id),
+      sizes: cb.formats.map((format) => format.sizeBytes),
+    });
 
     const state = trigger.dataset.state;
     if (cb.formats.length === 0) {
@@ -556,7 +617,7 @@ function observeLayout(block) {
 }
 
 function onPageHide() {
-  unmountControls();
+  unmountControls('pagehide');
   removePortal();
 }
 
@@ -568,6 +629,7 @@ async function loadFormats(videoId, comboboxes, token) {
 
   if (!videoId) {
     const reason = translate('errorNoVideo');
+    logWarn('ui', 'formats_no_video', { page: `${location.origin}${location.pathname}` });
     video.setState('unavailable', { reason });
     audio.setState('unavailable', { reason });
     return;
@@ -583,8 +645,19 @@ async function loadFormats(videoId, comboboxes, token) {
   if (formats.status === 'fulfilled') {
     video.setFormats(formats.value?.video ?? []);
     audio.setFormats(formats.value?.audio ?? []);
+    logInfo('ui', 'formats_loaded', {
+      videoId,
+      videoCount: video.formats.length,
+      audioCount: audio.formats.length,
+      jobs: jobs.status === 'fulfilled' ? (jobs.value?.length ?? 0) : null,
+    });
   } else {
     const reason = localizedError(formats.reason);
+    logWarn('ui', 'formats_error', {
+      videoId,
+      code: formats.reason?.code ?? null,
+      message: formats.reason?.message ?? String(formats.reason ?? ''),
+    });
     video.setState('unavailable', { reason });
     audio.setState('unavailable', { reason });
   }
@@ -594,6 +667,8 @@ async function loadFormats(videoId, comboboxes, token) {
       if (job?.kind === 'video') video.restoreJob(job);
       else if (job?.kind === 'audio') audio.restoreJob(job);
     }
+  } else {
+    logDebug('ui', 'jobs_error', { videoId, message: String(jobs.reason ?? '') });
   }
 }
 
@@ -615,7 +690,7 @@ export function mountControls(block, videoId = null) {
     return;
   }
 
-  unmountControls();
+  unmountControls('remount');
 
   const video = createCombobox('video');
   const audio = createCombobox('audio');
@@ -653,6 +728,13 @@ export function mountControls(block, videoId = null) {
 
   observeLayout(block);
   recalculateModeForBlock(block);
+  logInfo('ui', 'mounted', {
+    videoId,
+    triggers: block.querySelectorAll('.broloader-trigger').length,
+    mode: block.dataset.mode,
+    parentId: block.parentElement?.id || null,
+    parentTag: block.parentElement?.tagName?.toLowerCase() ?? null,
+  });
   void loadFormats(videoId, [video, audio], token);
 
   clearTimeout(settleTimer);
@@ -664,7 +746,7 @@ export function mountControls(block, videoId = null) {
 /**
  * Снимает контролы и все слушатели. Вызывается перед удалением блока.
  */
-export function unmountControls() {
+export function unmountControls(reason = 'manual') {
   clearTimeout(settleTimer);
   if (layoutFrame) {
     cancelAnimationFrame(layoutFrame);
@@ -690,6 +772,7 @@ export function unmountControls() {
   window.removeEventListener('pagehide', onPageHide);
   document.removeEventListener('broloader:resize', onLayout);
 
+  logInfo('ui', 'unmounted', { reason, videoId: mounted.videoId });
   mounted = null;
   removePortal();
 }
@@ -697,8 +780,15 @@ export function unmountControls() {
 // Пересчёт режимов: сравниваем свободное место слева от кнопок с шириной блока
 // (AGENTS.md §7.1). Порогов по ширине окна нет.
 function recalculateModeForBlock(block) {
+  const previous = block.dataset.mode;
   const anchor = block.parentElement;
-  if (!anchor) return 'hidden';
+  if (!anchor) {
+    applyModeForBlock(block, 'hidden');
+    if (previous !== 'hidden') {
+      logInfo('ui', 'mode', { mode: 'hidden', previous, reason: 'no-anchor' });
+    }
+    return 'hidden';
+  }
 
   const topButtons = anchor.querySelector('#top-level-buttons-computed');
   const anchorRect = anchor.getBoundingClientRect();
@@ -709,12 +799,29 @@ function recalculateModeForBlock(block) {
   // между блоком и кнопками YouTube меньше 12 px и flex-wrap может сработать.
   const marginRight = Number.parseFloat(getComputedStyle(block).marginRight) || 0;
 
+  let selected = 'hidden';
   for (const mode of MODES) {
     applyModeForBlock(block, mode);
-    if (free - block.scrollWidth - marginRight >= 12) return mode;
+    if (free - block.scrollWidth - marginRight >= 12) {
+      selected = mode;
+      break;
+    }
   }
-  applyModeForBlock(block, 'hidden');
-  return 'hidden';
+  if (selected === 'hidden') applyModeForBlock(block, 'hidden');
+
+  if (selected !== previous) {
+    logInfo('ui', 'mode', {
+      mode: selected,
+      previous: previous ?? null,
+      free: Math.round(free),
+      blockWidth: block.scrollWidth,
+      margin: marginRight,
+      viewport: window.innerWidth,
+      anchorHeight: Math.round(anchorRect.height),
+      hasTopButtons: Boolean(topButtons),
+    });
+  }
+  return selected;
 }
 
 function applyModeForBlock(block, mode) {

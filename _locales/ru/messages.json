@@ -190,5 +190,85 @@
     "placeholders": {
       "reason": { "content": "$1" }
     }
+  },
+  "popupDiagnosticsTitle": {
+    "message": "Диагностика"
+  },
+  "popupDiagnosticsHint": {
+    "message": "Журнал хранится локально. Если что-то пошло не так, скачайте отчёт и отправьте его агенту."
+  },
+  "popupVerbose": {
+    "message": "Подробный журнал (debug)"
+  },
+  "popupVerboseOn": {
+    "message": "Подробный журнал включён."
+  },
+  "popupVerboseOff": {
+    "message": "Подробный журнал выключен."
+  },
+  "popupVerboseFail": {
+    "message": "Не удалось переключить подробный журнал."
+  },
+  "popupProbe": {
+    "message": "Проверить страницу"
+  },
+  "popupProbePending": {
+    "message": "Проверяю страницу…"
+  },
+  "popupProbeNoPage": {
+    "message": "Откройте страницу просмотра YouTube."
+  },
+  "popupProbeOk": {
+    "message": "Content script отвечает. videoId: $VIDEOID$, маркер: $MARKER$.",
+    "placeholders": {
+      "videoid": { "content": "$1" },
+      "marker": { "content": "$2" }
+    }
+  },
+  "popupProbeFail": {
+    "message": "Content script не отвечает: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupDownloadReport": {
+    "message": "Скачать отчёт"
+  },
+  "popupCopyReport": {
+    "message": "Копировать отчёт"
+  },
+  "popupClearLogs": {
+    "message": "Очистить журнал"
+  },
+  "popupReportBuilding": {
+    "message": "Собираю отчёт…"
+  },
+  "popupReportEmpty": {
+    "message": "Журнал пока пуст — отчёт сохранён."
+  },
+  "popupReportSaved": {
+    "message": "Отчёт сохранён: событий $COUNT$, ошибок $ERRORS$.",
+    "placeholders": {
+      "count": { "content": "$1" },
+      "errors": { "content": "$2" }
+    }
+  },
+  "popupReportFailed": {
+    "message": "Не удалось собрать отчёт: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupLogCopied": {
+    "message": "Отчёт скопирован в буфер обмена."
+  },
+  "popupLogCopyFail": {
+    "message": "Не удалось скопировать отчёт."
+  },
+  "popupLogCleared": {
+    "message": "Журнал очищен."
+  },
+  "popupLogClearFail": {
+    "message": "Не удалось очистить журнал."
   }
 }

@@ -1,6 +1,6 @@
 # PLAN.md — BroLoader: план разработки
 
-Версия плана: 1.7 · Дата: 08.11.2026 · Статус: **фазы 0–2 закрыты; фазы 3–6 реализованы, идёт живая приёмка загрузок**
+Версия плана: 1.8 · Дата: 30.11.2026 · Статус: **фазы 0–6 закрыты; добавлен диагностический журнал («чёрный ящик»), идёт живая приёмка**
 Правила работы над кодом: `AGENTS.md`. Этот файл — единственный источник истины по объёму и порядку работ.
 
 ---
@@ -420,6 +420,7 @@ ADR:
 | 08.11.2026 | 6 — MP3 | ✅ | `background/mp3.js`, `src/vendor/lamejs`, offscreen/background page; 09.11 живой прогон: 5,62 МБ, `ffprobe` mp3 44100 Hz stereo 192 kb/s |
 | 09.11.2026 | 2–6 — фикс живой проверки | ✅ | причина «Недоступно»: InnerTube из service worker → 403; запрос перенесён в content script (`shared/innertube.js`). Причина неработающих загрузок: Chromium 156 выставляет `globalThis.browser` → ложный `isFirefox`, offscreen не создавался. Причина битого MP4: числовой язык в `elng` → `NaN` в размерах боксов. Popup получил селекты и запуск для режима `hidden`. Проверено в Brave 156 (headed): 1080p/720p/360p/MP3, `ffprobe`, портал, ширины 1440–1920 |
 | 08.11.2026 | 2–6 — preview и документация | ✅ | preview проверен в Chromium на 1280 px: `full` 260 px, свободно 713 px, переноса нет; список в `body`, в вьюпорте, 5 пунктов; выбор запускает прогресс, `Esc` возвращает фокус; `AGENTS.md` §8/§9, `CHANGELOG.md`, версия `0.2.0`; `npm run test` — 25/25, `web-ext lint` — 0 ошибок |
+| 30.11.2026 | диагностика | ✅ | `shared/{log,log-redact,log-report,log-storage,log-env}.js`, `background/log-store.js`; журнал в `storage.local` (800 событий / 256 КБ / 100 ошибок), отчёт Markdown + JSONL в popup, кнопки «Скачать/Копировать/Очистить», probe content script, флаг debug; сторожа `ui.anchor_missing`/`ui.retry_exhausted`, `job.stalled` (25 с), `save.interrupted`; инструментированы content/injector/controls, InnerTube, jobs, downloads, mux, mp3, offscreen; версия `0.3.0`, `test/log.test.js` (34 теста) |
 | — | 7 — состояния/настройки | ⬜ | — |
 | — | 8 — Firefox | ⬜ | — |
 | — | 9 — финализация | ⬜ | — |

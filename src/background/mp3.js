@@ -1,6 +1,7 @@
 // MP3 без ffmpeg: decodeAudioData → lamejs → Blob (AGENTS.md §9.2, PLAN.md фаза 6).
 // Работает в offscreen (Chrome) или background page (Firefox), где есть Web Audio.
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
+import { logInfo } from '../shared/log.js';
 import { lamejs } from '../vendor/lamejs/lame.all.js';
 import { collectStream, fetchStream } from './fetch-file.js';
 
@@ -130,8 +131,13 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
   const audio = payload?.audio;
   if (!audio?.url) throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'нет аудио-потока');
   const bitrateKbps = Number(payload.bitrateKbps) || 192;
+  const startedAt = Date.now();
 
   onProgress?.(0);
+  logInfo('mp3', 'start', {
+    bitrateKbps,
+    contentLength: audio.contentLength ?? null,
+  });
   const source = await collectStream(
     fetchStream({
       url: audio.url,
@@ -155,6 +161,13 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
     throw new BroLoaderError(ERROR_CODES.MP3_FAILED, `decodeAudioData: ${error?.message ?? error}`);
   }
   onProgress?.(55);
+  logInfo('mp3', 'decoded', {
+    sourceBytes: source.byteLength,
+    sampleRate: buffer.sampleRate,
+    channels: buffer.numberOfChannels,
+    durationSec: Math.round(buffer.duration * 10) / 10,
+    ms: Date.now() - startedAt,
+  });
 
   const chunks = await encodeMp3(buffer, bitrateKbps, onProgress, signal);
   onProgress?.(95);
@@ -162,5 +175,11 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
   const blob = new Blob(chunks, { type: 'audio/mpeg' });
   const blobUrl = URL.createObjectURL(blob);
   onProgress?.(100);
+  logInfo('mp3', 'done', {
+    bitrateKbps,
+    sizeBytes: blob.size,
+    chunks: chunks.length,
+    ms: Date.now() - startedAt,
+  });
   return { blobUrl, sizeBytes: blob.size };
 }

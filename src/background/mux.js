@@ -2,6 +2,7 @@
 // с moov в начале (faststart). Работает в offscreen (Chrome) и background page (Firefox).
 import { createFile, DataStream } from 'mp4box';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
+import { logInfo } from '../shared/log.js';
 import { fetchStream } from './fetch-file.js';
 
 const BATCH_SAMPLES = 256;
@@ -284,6 +285,11 @@ export async function runMux(payload, { signal, onProgress } = {}) {
 
   const out = createFile();
   onProgress?.(0);
+  const startedAt = Date.now();
+  logInfo('mux', 'start', {
+    videoBytes: payload.video.contentLength ?? null,
+    audioBytes: payload.audio.contentLength ?? null,
+  });
 
   const video = await ingestStream({
     url: payload.video.url,
@@ -295,6 +301,13 @@ export async function runMux(payload, { signal, onProgress } = {}) {
     onBytes: progressMapper(onProgress, 0, 50, payload.video.contentLength),
   });
   onProgress?.(50);
+  logInfo('mux', 'stream_done', {
+    kind: 'video',
+    expected: payload.video.contentLength ?? null,
+    received: video.bytesReceived,
+    parts: video.parts.length,
+    ms: Date.now() - startedAt,
+  });
 
   const audio = await ingestStream({
     url: payload.audio.url,
@@ -306,6 +319,13 @@ export async function runMux(payload, { signal, onProgress } = {}) {
     onBytes: progressMapper(onProgress, 50, 75, payload.audio.contentLength),
   });
   onProgress?.(75);
+  logInfo('mux', 'stream_done', {
+    kind: 'audio',
+    expected: payload.audio.contentLength ?? null,
+    received: audio.bytesReceived,
+    parts: audio.parts.length,
+    ms: Date.now() - startedAt,
+  });
 
   const header = serializeHeader(out);
   const parts = [header, ...video.parts, ...audio.parts];
@@ -314,6 +334,12 @@ export async function runMux(payload, { signal, onProgress } = {}) {
   const blob = new Blob(parts, { type: 'video/mp4' });
   const blobUrl = URL.createObjectURL(blob);
   onProgress?.(100);
+  logInfo('mux', 'done', {
+    sizeBytes: blob.size,
+    headerBytes: header.byteLength,
+    parts: parts.length,
+    ms: Date.now() - startedAt,
+  });
   return { blobUrl, sizeBytes: blob.size };
 }
 
@@ -327,6 +353,8 @@ export async function runFetch(payload, { signal, onProgress } = {}) {
   if (!payload?.url) throw new BroLoaderError(ERROR_CODES.NETWORK, 'нет ссылки на поток');
   const parts = [];
   const expectedBytes = payload.contentLength;
+  const startedAt = Date.now();
+  logInfo('fetch', 'start', { expectedBytes: expectedBytes ?? null });
   const stream = fetchStream({
     url: payload.url,
     expectedBytes,
@@ -343,5 +371,11 @@ export async function runFetch(payload, { signal, onProgress } = {}) {
   const blob = new Blob(parts, { type: 'video/mp4' });
   const blobUrl = URL.createObjectURL(blob);
   onProgress?.(100);
+  logInfo('fetch', 'done', {
+    sizeBytes: blob.size,
+    expectedBytes: expectedBytes ?? null,
+    parts: parts.length,
+    ms: Date.now() - startedAt,
+  });
   return { blobUrl, sizeBytes: blob.size };
 }

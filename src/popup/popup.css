@@ -134,6 +134,55 @@ body {
   }
 }
 
+.popup__diagnostics {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.popup__section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.popup__hint--small {
+  margin: 0;
+  font-size: 12px;
+}
+
+.popup__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.popup__toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #3ea6ff;
+}
+
+.popup__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.popup__actions .popup__button {
+  padding: 8px;
+  font-size: 13px;
+}
+
+.popup__status--tight {
+  margin: 0;
+}
+
 .popup__meta {
   display: flex;
   gap: 8px;

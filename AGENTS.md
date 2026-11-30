@@ -278,9 +278,18 @@ return 'hidden';                          // в баре ничего, упра�
 - Файлы `kebab-case`, функции `camelCase`, константы `SCREAMING_SNAKE`; комментарии по-русски и только «почему».
 - Чистые функции (выбор формата, расчёт размера, имя файла, парсинг длительности) — с тестами в `test/`.
 - Имя файла: `{title} [{videoId}] {quality}.{ext}` (например `HANABIE. - Spicy Queen [dcKxYScvUsU] 1080p.mp4`), санитайз `\/:*?"<>|` и управляющих, ≤ 180 символов, `conflictAction: 'uniquify'`.
-- Логи — только через `shared/log.js` с флагом `debug` в `storage.local`; в обычном режиме тишина.
 - Все строки интерфейса — в `_locales`, в коде только ключи.
 - Состояние задач — в `storage.session`, чтобы пережить сон service worker.
+
+### 10.1 Диагностический журнал («чёрный ящик»)
+
+- Все записи — только через `shared/log.js`: `logInfo`, `logWarn`, `logError`, `logErrorFrom`, `logDebug`. `warn`/`error` и ключевые переходы пишутся **всегда**, `debug` — только при флаге `debug` в `storage.local`. В обычном режиме консоль молчит.
+- Журнал локальный: кольцевой буфер в `storage.local` (`log:head`, `log:chunk:<n>`, `log:errors`), примерно 800 событий / 256 КБ / 100 ошибок. Никакой телеметрии и внешних отправок.
+- Пишет только фон (`background/log-store.js`). Content/offscreen/popup присылают записи сообщением `LOG_APPEND`; popup для отчёта может читать storage напрямую.
+- В журнал не попадают query-параметры медиа-URL, токены, `visitorData`, API-ключи, cookies и полные названия видео. Чистка — `shared/log-redact.js`, тесты — `test/log.test.js`.
+- Отчёт Markdown + JSONL собирает `shared/log-report.js`; в popup кнопки «Скачать отчёт», «Копировать отчёт», «Очистить журнал», «Проверить страницу» и флаг подробного журнала.
+- Сторожевые события: `ui.anchor_missing` и `ui.retry_exhausted` (блок не появляется), `job.stalled` (25 с без прогресса), `popup.probe`/`popup.probe_failed` (content script не отвечает), `save.interrupted` (сбой downloads API).
+- События именуются `<scope>.<event>`: `ui.inject`, `ui.state`, `formats.options`, `player.resolved`, `innertube.client_fail`, `job.error`, `mux.*`, `mp3.*`, `save.*`.
 
 ---
 
@@ -320,6 +329,7 @@ const a = document.getElementById('broloader-actions');
 6. Видео без звука, live, приватное — понятные состояния, без падений.
 7. Перезагрузка страницы во время кодирования MP3.
 8. Firefox: те же пункты + выдача host-permission.
+9. Диагностика: при долгом отсутствии селектов в журнале есть `ui.anchor_missing`; кнопка «Проверить страницу» показывает ответ content script; отчёт скачивается и не содержит URL с query, токенов и названий видео.
 
 ### 11.4 Доказательства
 

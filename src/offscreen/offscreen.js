@@ -3,9 +3,12 @@
 // за ответы на запросы content script.
 import { MESSAGE } from '../shared/constants.js';
 import { toErrorPayload } from '../shared/errors.js';
+import { initLogging, logError, logErrorFrom, logInfo } from '../shared/log.js';
 import { api } from '../shared/platform.js';
 import { runMp3 } from '../background/mp3.js';
 import { runFetch, runMux } from '../background/mux.js';
+
+initLogging({ context: 'offscreen' });
 
 const tasks = new Map();
 
@@ -40,6 +43,8 @@ function startTask(type, payload) {
       ? runMp3
       : runFetch;
 
+  logInfo('offscreen', 'task', { type, jobId });
+
   const runner = (async () => {
     try {
       const result = await task(payload, {
@@ -56,6 +61,7 @@ function startTask(type, payload) {
         payload: { jobId, blobUrl: result.blobUrl, sizeBytes: result.sizeBytes },
       });
     } catch (error) {
+      logErrorFrom('offscreen', 'task_failed', error, { type, jobId });
       sendExtensionMessage({
         type: MESSAGE.OFFSCREEN_FAILED,
         payload: { jobId, error: toErrorPayload(error) },
@@ -96,6 +102,13 @@ async function handle(message) {
       return { ignored: true };
   }
 }
+
+globalThis.addEventListener?.('unhandledrejection', (event) => {
+  logError('offscreen', 'unhandled_rejection', event?.reason ?? 'unknown');
+});
+globalThis.addEventListener?.('error', (event) => {
+  logError('offscreen', 'unhandled_error', event?.error ?? event?.message ?? 'unknown');
+});
 
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !OFFSCREEN_TYPES.has(message.type)) return undefined;

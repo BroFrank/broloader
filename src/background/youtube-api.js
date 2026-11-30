@@ -3,6 +3,7 @@
 // отвечает 403 "Sorry…", а same-origin запрос со страницы проходит.
 import { MESSAGE, PLAYER_CACHE_PREFIX, PLAYER_CACHE_TTL_MS } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
+import { logInfo, logWarn } from '../shared/log.js';
 import { sendToTab } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
 import { normalizePlayer } from './formats.js';
@@ -57,6 +58,13 @@ async function requestPlayerFromTab(tabId, videoId) {
     }
     return response;
   } catch (error) {
+    const code = error instanceof BroLoaderError ? error.code : null;
+    logWarn('player', 'tab_failed', {
+      videoId,
+      tabId,
+      code,
+      message: error?.message ?? String(error),
+    });
     if (error instanceof BroLoaderError && error.code !== ERROR_CODES.NO_RECEIVER) throw error;
     throw new BroLoaderError(
       ERROR_CODES.PAGE_UNAVAILABLE,
@@ -79,24 +87,40 @@ export async function resolvePlayer(videoId, { force = false, tabId = null } = {
 
   if (!force) {
     const cached = memoryCache.get(videoId);
-    if (cached && Date.now() - cached.at <= PLAYER_CACHE_TTL_MS) return cached.player;
+    if (cached && Date.now() - cached.at <= PLAYER_CACHE_TTL_MS) {
+      logInfo('player', 'cache_hit', { videoId, source: 'memory', client: cached.player.client });
+      return cached.player;
+    }
     const stored = await readSessionCache(videoId);
     if (stored) {
       memoryCache.set(videoId, { at: Date.now(), player: stored });
+      logInfo('player', 'cache_hit', { videoId, source: 'session', client: stored.client });
       return stored;
     }
+  } else {
+    logInfo('player', 'cache_skip', { videoId, reason: 'force' });
   }
 
   if (!Number.isInteger(tabId)) {
+    logWarn('player', 'no_tab', { videoId });
     throw new BroLoaderError(ERROR_CODES.PAGE_UNAVAILABLE, 'нет активной вкладки YouTube');
   }
 
   const response = await requestPlayerFromTab(tabId, videoId);
   const player = normalizePlayer(response.data, response.client ?? 'PAGE');
   if (player.formats.length === 0) {
+    logWarn('player', 'empty', { videoId, tabId, client: player.client });
     throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `InnerTube ${player.client}: нет ссылок`);
   }
 
+  logInfo('player', 'resolved', {
+    videoId,
+    tabId,
+    client: player.client,
+    formats: player.formats.length,
+    durationMs: player.durationMs,
+    titleLength: String(player.title ?? '').length,
+  });
   memoryCache.set(videoId, { at: Date.now(), player });
   await writeSessionCache(videoId, player);
   return player;

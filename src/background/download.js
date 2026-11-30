@@ -1,5 +1,6 @@
 // Сохранение файла стандартным downloads API: прогресс, отмена, uniquify (AGENTS.md §9).
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
+import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
 import { api, promisify } from '../shared/platform.js';
 
 const POLL_INTERVAL_MS = 700;
@@ -50,11 +51,17 @@ export async function saveFile({ url, filename, signal, onStarted, onProgress })
       saveAs: false,
     });
   } catch (error) {
+    logErrorFrom('save', 'start_failed', error);
     throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, `downloads.download: ${error?.message ?? error}`);
   }
   if (!Number.isFinite(downloadId)) {
+    logErrorFrom('save', 'no_id', new Error('downloads.download не вернул id'));
     throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, 'downloads.download не вернул id');
   }
+  logInfo('save', 'start', {
+    downloadId,
+    filenameLength: String(filename ?? '').length,
+  });
   onStarted?.(downloadId);
 
   for (;;) {
@@ -68,6 +75,7 @@ export async function saveFile({ url, filename, signal, onStarted, onProgress })
       const items = await downloadsSearch({ id: downloadId });
       item = Array.isArray(items) ? items[0] : null;
     } catch (error) {
+      logErrorFrom('save', 'search_failed', error, { downloadId });
       throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, `downloads.search: ${error?.message ?? error}`);
     }
 
@@ -76,8 +84,18 @@ export async function saveFile({ url, filename, signal, onStarted, onProgress })
       const received = Number(item.bytesReceived) || 0;
       onProgress?.({ received, total });
 
-      if (item.state === 'complete') return item;
+      if (item.state === 'complete') {
+        logInfo('save', 'complete', { downloadId, received, total });
+        return item;
+      }
       if (item.state === 'interrupted') {
+        logWarn('save', 'interrupted', {
+          downloadId,
+          error: item.error ?? null,
+          received,
+          total,
+          pct: total > 0 ? Math.round((received / total) * 100) : null,
+        });
         if (signal?.aborted || item.error === 'USER_CANCELED') throw abortError();
         throw new BroLoaderError(
           ERROR_CODES.DOWNLOAD_FAILED,

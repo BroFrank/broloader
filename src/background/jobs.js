@@ -3,15 +3,18 @@
 import { MAX_FILE_BYTES, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES, fromErrorPayload, toErrorPayload } from '../shared/errors.js';
 import { buildFilename } from '../shared/filename.js';
+import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
 import { broadcastToTabs, sendToBackground } from '../shared/messaging.js';
 import { api, isFirefox } from '../shared/platform.js';
 import { cancelDownload, saveFile } from './download.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
-import { buildFormatOptions, findOption, isTooBig, publicOptions } from './picker.js';
+import { buildFormatOptions, describeFormats, findOption, isTooBig, publicOptions } from './picker.js';
 import { resolvePlayer } from './youtube-api.js';
 
 const ACTIVE_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
+const STALL_MS = 25000;
+const STALL_CHECK_MS = 10000;
 
 const jobs = new Map();
 const pendingTasks = new Map();
@@ -21,6 +24,7 @@ let loadPromise = null;
 let saveTimer = null;
 let closeTimer = null;
 let offscreenPromise = null;
+let stallTimer = null;
 let sequence = 0;
 
 function abortError() {
@@ -54,11 +58,41 @@ function snapshot(job) {
     state: job.state,
     progress: job.progress,
     bytes: job.bytes,
+    stage: job.stage ?? null,
     error: job.error ?? null,
     createdAt: job.createdAt,
     tabId: job.tabId ?? null,
     downloadId: job.downloadId ?? null,
     blobUrl: job.blobUrl ?? null,
+  };
+}
+
+// В журнал не попадают ссылки: только itag, кодек и размеры.
+function optionLog(option) {
+  if (!option) return null;
+  return {
+    id: option.id,
+    label: option.label,
+    muxed: Boolean(option.muxed),
+    sizeBytes: option.sizeBytes ?? null,
+    bitrateKbps: option.bitrateKbps ?? null,
+    video: option.video
+      ? {
+          itag: option.video.itag,
+          height: option.video.height,
+          codec: option.video.codec,
+          container: option.video.container,
+          contentLength: option.video.contentLength,
+        }
+      : null,
+    audio: option.audio
+      ? {
+          itag: option.audio.itag,
+          codec: option.audio.codec,
+          container: option.audio.container,
+          contentLength: option.audio.contentLength,
+        }
+      : null,
   };
 }
 
@@ -119,7 +153,22 @@ async function loadJobs() {
       const stored = await sessionGet({ [STORAGE_KEYS.JOBS]: [] });
       for (const raw of stored?.[STORAGE_KEYS.JOBS] ?? []) {
         if (!raw?.id || !ACTIVE_STATES.has(raw.state)) continue;
-        jobs.set(raw.id, { ...raw, controller: null });
+        jobs.set(raw.id, {
+          ...raw,
+          controller: null,
+          // После сна service worker реальное время последнего прогресса неизвестно:
+          // отсчёт сторожа начинается заново, чтобы не дать ложную тревогу.
+          lastProgressAt: Date.now(),
+          lastProgressValue: raw.progress ?? 0,
+          stalledKey: null,
+        });
+        logInfo('job', 'resumed', {
+          jobId: raw.id,
+          kind: raw.kind,
+          state: raw.state,
+          progress: raw.progress ?? 0,
+          stage: raw.stage ?? null,
+        });
       }
     } catch {
       // пустое хранилище — нормальный старт
@@ -129,10 +178,69 @@ async function loadJobs() {
 }
 
 function updateJob(job, patch, { save = true, emit = true } = {}) {
+  const previousState = job.state;
+  const previousProgress = job.progress ?? 0;
   Object.assign(job, patch);
   if (job.state === 'done') job.progress = 100;
+
+  if (previousState !== job.state) {
+    job.lastProgressAt = Date.now();
+    job.lastProgressValue = job.progress ?? 0;
+    job.stalledKey = null;
+    logInfo('job', 'state', {
+      jobId: job.id,
+      kind: job.kind,
+      videoId: job.videoId,
+      from: previousState ?? null,
+      to: job.state,
+      progress: Math.round(job.progress ?? 0),
+      stage: job.stage ?? null,
+      code: job.error?.code ?? null,
+    });
+  } else if ((job.progress ?? 0) > previousProgress) {
+    job.lastProgressAt = Date.now();
+    job.lastProgressValue = job.progress ?? 0;
+    job.stalledKey = null;
+  }
+
   if (save) scheduleSave();
   if (emit) broadcast(job);
+  if (ACTIVE_STATES.has(job.state)) scheduleStallCheck();
+}
+
+// Сторож зависшей задачи: 25 с без роста прогресса при активном состоянии.
+// Это ловит сон service worker, зависший Range-запрос и молчащий offscreen.
+function checkStalled() {
+  const now = Date.now();
+  for (const job of jobs.values()) {
+    if (!ACTIVE_STATES.has(job.state)) continue;
+    const lastAt = job.lastProgressAt ?? job.createdAt ?? now;
+    const silentMs = now - lastAt;
+    if (silentMs < STALL_MS) continue;
+    const key = `${job.state}:${job.stage ?? ''}:${Math.round(job.progress ?? 0)}`;
+    if (job.stalledKey === key) continue;
+    job.stalledKey = key;
+    logWarn('job', 'stalled', {
+      jobId: job.id,
+      kind: job.kind,
+      videoId: job.videoId,
+      state: job.state,
+      stage: job.stage ?? null,
+      progress: Math.round(job.progress ?? 0),
+      silentMs: Math.round(silentMs / 1000) * 1000,
+      bytes: job.bytes ?? null,
+      downloadId: job.downloadId ?? null,
+    });
+  }
+  if (activeCount() > 0) scheduleStallCheck();
+}
+
+function scheduleStallCheck() {
+  if (stallTimer) return;
+  stallTimer = setTimeout(() => {
+    stallTimer = null;
+    checkStalled();
+  }, STALL_CHECK_MS);
 }
 
 function activeCount() {
@@ -271,7 +379,15 @@ async function retryPlan(job, option) {
 async function runJob(job, option) {
   const controller = new AbortController();
   job.controller = controller;
+  job.stage = 'prepare';
 
+  logInfo('job', 'run', {
+    jobId: job.id,
+    kind: job.kind,
+    videoId: job.videoId,
+    option: optionLog(option),
+    tabId: job.tabId,
+  });
   updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
 
   try {
@@ -282,6 +398,7 @@ async function runJob(job, option) {
       try {
         if (job.kind === 'video') {
           if (currentOption.muxed) {
+            job.stage = 'fetch';
             output = await produce(
               job,
               MESSAGE.OFFSCREEN_FETCH,
@@ -293,6 +410,7 @@ async function runJob(job, option) {
               runFetch,
             );
           } else {
+            job.stage = 'mux';
             output = await produce(
               job,
               MESSAGE.OFFSCREEN_MUX,
@@ -311,6 +429,7 @@ async function runJob(job, option) {
             );
           }
         } else {
+          job.stage = 'mp3';
           output = await produce(
             job,
             MESSAGE.OFFSCREEN_MP3,
@@ -329,8 +448,18 @@ async function runJob(job, option) {
         const retryable = error?.code === ERROR_CODES.FORBIDDEN;
         if (!retryable || attempt > 0 || controller.signal.aborted) throw error;
         // Ссылка googlevideo истекла: один повторный резолв (AGENTS.md §8.3).
+        logWarn('job', 'retry', {
+          jobId: job.id,
+          kind: job.kind,
+          stage: job.stage,
+          attempt,
+          code: error?.code ?? null,
+          progress: Math.round(job.progress ?? 0),
+          option: optionLog(currentOption),
+        });
         const fresh = await retryPlan(job, currentOption);
         currentOption = fresh.option;
+        logInfo('job', 'retry_plan', { jobId: job.id, option: optionLog(currentOption) });
         updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
       }
     }
@@ -340,11 +469,18 @@ async function runJob(job, option) {
     }
 
     job.blobUrl = output.blobUrl;
+    job.stage = 'saving';
+    logInfo('job', 'blob_ready', {
+      jobId: job.id,
+      kind: job.kind,
+      sizeBytes: output.sizeBytes ?? null,
+    });
     updateJob(job, { state: 'saving', progress: 96 });
 
     await saveFile({
       url: output.blobUrl,
       filename: jobFilename(job),
+      sizeBytes: output.sizeBytes,
       signal: controller.signal,
       onStarted: (downloadId) => {
         job.downloadId = downloadId;
@@ -360,8 +496,18 @@ async function runJob(job, option) {
     updateJob(job, { state: 'done', progress: 100 });
   } catch (error) {
     if (controller.signal.aborted || error?.code === ERROR_CODES.CANCELLED) {
+      logInfo('job', 'cancelled', { jobId: job.id, kind: job.kind, stage: job.stage });
       updateJob(job, { state: 'cancelled', progress: 0, error: null });
     } else {
+      logErrorFrom('job', 'error', error, {
+        jobId: job.id,
+        kind: job.kind,
+        videoId: job.videoId,
+        optionId: job.optionId,
+        stage: job.stage ?? null,
+        progress: Math.round(job.progress ?? 0),
+        bytes: job.bytes ?? null,
+      });
       updateJob(job, { state: 'error', error: toErrorPayload(error) });
     }
   } finally {
@@ -384,24 +530,40 @@ async function runJob(job, option) {
 export async function startJob({ videoId, kind, id, tabId = null }) {
   await loadJobs();
   if (kind !== 'video' && kind !== 'audio') {
+    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.UNKNOWN });
     throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип: ${kind}`);
   }
   for (const job of jobs.values()) {
     if (ACTIVE_STATES.has(job.state) && job.videoId === videoId && job.kind === kind) {
+      logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.BUSY, busyJobId: job.id });
       throw new BroLoaderError(ERROR_CODES.BUSY, 'этот контрол уже занят загрузкой');
     }
   }
 
-  const player = await resolvePlayer(videoId, { tabId });
+  let player;
+  try {
+    player = await resolvePlayer(videoId, { tabId });
+  } catch (error) {
+    logErrorFrom('job', 'resolve_error', error, { videoId, kind, id, tabId });
+    throw error;
+  }
   const options = buildFormatOptions(player);
   const list = kind === 'video' ? options.video : options.audio;
   const option = findOption(list, id);
-  if (!option) throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `нет пункта ${id}`);
-  if (isTooBig(option.sizeBytes)) throw new BroLoaderError(ERROR_CODES.TOO_BIG, 'файл больше 600 МБ');
+  if (!option) {
+    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.NO_FORMATS });
+    throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `нет пункта ${id}`);
+  }
+  if (isTooBig(option.sizeBytes)) {
+    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_BIG, sizeBytes: option.sizeBytes });
+    throw new BroLoaderError(ERROR_CODES.TOO_BIG, 'файл больше 600 МБ');
+  }
   if (kind === 'video' && !option.muxed && (!option.video?.url || !option.audio?.url)) {
+    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.NO_FORMATS, reason: 'no-mux-pair' });
     throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'нет пары потоков для склейки');
   }
   if (kind === 'audio' && !option.audio?.url) {
+    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.NO_AUDIO });
     throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'в видео нет звука');
   }
 
@@ -421,9 +583,25 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
     controller: null,
     downloadId: null,
     blobUrl: null,
+    stage: 'prepare',
+    lastProgressAt: Date.now(),
+    lastProgressValue: 0,
+    stalledKey: null,
   };
+  logInfo('job', 'start', {
+    jobId: job.id,
+    videoId,
+    kind,
+    optionId: option.id,
+    label: option.label,
+    sizeBytes: option.sizeBytes,
+    tabId: job.tabId,
+    client: player.client,
+    option: optionLog(option),
+  });
   jobs.set(job.id, job);
   scheduleSave();
+  scheduleStallCheck();
 
   // Даём ответу START_JOB уйти в content script раньше первого прогресса.
   setTimeout(() => {
@@ -434,14 +612,28 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
 }
 
 export async function resolveFormats(videoId, tabId = null) {
-  const player = await resolvePlayer(videoId, { tabId });
-  const options = buildFormatOptions(player);
-  return {
-    title: player.title,
-    durationMs: player.durationMs,
-    video: publicOptions(options.video),
-    audio: publicOptions(options.audio),
-  };
+  logInfo('formats', 'request', { videoId, tabId });
+  try {
+    const player = await resolvePlayer(videoId, { tabId });
+    const options = buildFormatOptions(player);
+    logInfo('formats', 'options', {
+      videoId,
+      client: player.client,
+      durationMs: player.durationMs,
+      player: describeFormats(player),
+      video: options.video.map(optionLog),
+      audio: options.audio.map(optionLog),
+    });
+    return {
+      title: player.title,
+      durationMs: player.durationMs,
+      video: publicOptions(options.video),
+      audio: publicOptions(options.audio),
+    };
+  } catch (error) {
+    logErrorFrom('formats', 'error', error, { videoId, tabId });
+    throw error;
+  }
 }
 
 export async function getJobs(videoId) {
@@ -514,6 +706,13 @@ export async function handleOffscreenDone(payload) {
   job.blobUrl = payload.blobUrl;
   const controller = new AbortController();
   job.controller = controller;
+  logInfo('job', 'offscreen_resume', {
+    jobId: job.id,
+    kind: job.kind,
+    stage: job.stage ?? null,
+    sizeBytes: payload.sizeBytes ?? null,
+  });
+  job.stage = 'saving';
   updateJob(job, { state: 'saving', progress: 96 });
   try {
     await saveFile({
@@ -531,6 +730,15 @@ export async function handleOffscreenDone(payload) {
     });
     updateJob(job, { state: 'done', progress: 100 });
   } catch (error) {
+    logErrorFrom('job', 'error', error, {
+      jobId: job.id,
+      kind: job.kind,
+      videoId: job.videoId,
+      optionId: job.optionId,
+      stage: job.stage ?? null,
+      progress: Math.round(job.progress ?? 0),
+      resumed: true,
+    });
     updateJob(job, { state: 'error', error: toErrorPayload(error) });
   } finally {
     revokeBlob(job);
@@ -552,7 +760,18 @@ export async function handleOffscreenFailed(payload) {
   }
   await loadJobs();
   const job = jobs.get(payload?.jobId);
-  if (job) updateJob(job, { state: 'error', error: toErrorPayload(error) });
+  if (job) {
+    logErrorFrom('job', 'error', error, {
+      jobId: job.id,
+      kind: job.kind,
+      videoId: job.videoId,
+      optionId: job.optionId,
+      stage: job.stage ?? null,
+      progress: Math.round(job.progress ?? 0),
+      via: 'offscreen',
+    });
+    updateJob(job, { state: 'error', error: toErrorPayload(error) });
+  }
   return { ignored: !job };
 }
 

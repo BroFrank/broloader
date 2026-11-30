@@ -1,7 +1,7 @@
 // Фон расширения. Chrome запускает его как service worker, Firefox — как event page.
 import { MESSAGE } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
-import { log } from '../shared/log.js';
+import { initLogging, logError, logInfo } from '../shared/log.js';
 import { onMessage } from '../shared/messaging.js';
 import { api } from '../shared/platform.js';
 import {
@@ -13,6 +13,9 @@ import {
   resolveFormats,
   startJob,
 } from './jobs.js';
+import { appendLogs, clearLogs, flushLogs, getLogReport } from './log-store.js';
+
+initLogging({ context: 'bg', sink: (entries) => appendLogs(entries) });
 
 onMessage(async (message, sender) => {
   const senderTabId = Number.isInteger(sender?.tab?.id) ? sender.tab.id : null;
@@ -47,9 +50,46 @@ onMessage(async (message, sender) => {
     case MESSAGE.OFFSCREEN_FAILED:
       return handleOffscreenFailed(message.payload ?? {});
 
+    case MESSAGE.LOG_APPEND:
+      return appendLogs(message.payload?.entries, { tabId: senderTabId });
+
+    case MESSAGE.LOG_FLUSH:
+      return flushLogs();
+
+    case MESSAGE.GET_LOG_REPORT:
+      return getLogReport({
+        page: typeof message.payload?.page === 'string' ? message.payload.page : null,
+        videoId: typeof message.payload?.videoId === 'string' ? message.payload.videoId : null,
+        viewport: message.payload?.viewport ?? null,
+      });
+
+    case MESSAGE.CLEAR_LOGS:
+      return clearLogs();
+
     default:
       throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип сообщения: ${message.type}`);
   }
 });
 
-log('bg', 'broloader ready');
+api.runtime.onInstalled?.addListener?.(() => {
+  logInfo('bg', 'installed', { version: api.runtime.getManifest().version });
+});
+api.runtime.onStartup?.addListener?.(() => {
+  logInfo('bg', 'startup', { version: api.runtime.getManifest().version });
+});
+// Перед выгрузкой service worker дописываем очередь в storage.local:
+// иначе последние warn/error могут потеряться между пробуждениями.
+api.runtime.onSuspend?.addListener?.(() => {
+  void flushLogs();
+});
+
+if (typeof globalThis.addEventListener === 'function') {
+  globalThis.addEventListener('unhandledrejection', (event) => {
+    logError('bg', 'unhandled_rejection', event?.reason ?? 'unknown');
+  });
+  globalThis.addEventListener('error', (event) => {
+    logError('bg', 'unhandled_error', event?.error ?? event?.message ?? 'unknown');
+  });
+}
+
+logInfo('bg', 'boot', { version: api.runtime.getManifest().version });

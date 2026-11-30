@@ -190,5 +190,85 @@
     "placeholders": {
       "reason": { "content": "$1" }
     }
+  },
+  "popupDiagnosticsTitle": {
+    "message": "Diagnostics"
+  },
+  "popupDiagnosticsHint": {
+    "message": "The log is stored locally. If something went wrong, download the report and send it to the agent."
+  },
+  "popupVerbose": {
+    "message": "Verbose log (debug)"
+  },
+  "popupVerboseOn": {
+    "message": "Verbose log is on."
+  },
+  "popupVerboseOff": {
+    "message": "Verbose log is off."
+  },
+  "popupVerboseFail": {
+    "message": "Could not toggle the verbose log."
+  },
+  "popupProbe": {
+    "message": "Check page"
+  },
+  "popupProbePending": {
+    "message": "Checking the page…"
+  },
+  "popupProbeNoPage": {
+    "message": "Open a YouTube watch page."
+  },
+  "popupProbeOk": {
+    "message": "Content script responds. videoId: $VIDEOID$, marker: $MARKER$.",
+    "placeholders": {
+      "videoid": { "content": "$1" },
+      "marker": { "content": "$2" }
+    }
+  },
+  "popupProbeFail": {
+    "message": "Content script is not responding: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupDownloadReport": {
+    "message": "Download report"
+  },
+  "popupCopyReport": {
+    "message": "Copy report"
+  },
+  "popupClearLogs": {
+    "message": "Clear log"
+  },
+  "popupReportBuilding": {
+    "message": "Building the report…"
+  },
+  "popupReportEmpty": {
+    "message": "The log is empty so far — the report was saved."
+  },
+  "popupReportSaved": {
+    "message": "Report saved: $COUNT$ events, $ERRORS$ errors.",
+    "placeholders": {
+      "count": { "content": "$1" },
+      "errors": { "content": "$2" }
+    }
+  },
+  "popupReportFailed": {
+    "message": "Could not build the report: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupLogCopied": {
+    "message": "Report copied to the clipboard."
+  },
+  "popupLogCopyFail": {
+    "message": "Could not copy the report."
+  },
+  "popupLogCleared": {
+    "message": "Log cleared."
+  },
+  "popupLogClearFail": {
+    "message": "Could not clear the log."
   }
 }

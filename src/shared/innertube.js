@@ -4,6 +4,7 @@
 // сырой ответ, а выбор форматов и кэш остаются в фоне.
 import { PLAYER_CACHE_TTL_MS } from './constants.js';
 import { BroLoaderError, ERROR_CODES } from './errors.js';
+import { logInfo, logWarn } from './log.js';
 
 const REQUEST_TIMEOUT_MS = 8000;
 const WEB_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
@@ -54,11 +55,24 @@ let visitorCache = null; // { at, visitorData, apiKey }
 const responseCache = new Map();
 
 // WEB-клиент отдаёт adaptiveFormats без url (SABR): для скачивания не годится.
-function hasDirectFormats(data) {
+function directFormatStats(data) {
   const streaming = data?.streamingData ?? {};
-  return [...(streaming.formats ?? []), ...(streaming.adaptiveFormats ?? [])].some(
+  const muxed = streaming.formats ?? [];
+  const adaptive = streaming.adaptiveFormats ?? [];
+  const withUrl = [...muxed, ...adaptive].filter(
     (format) => typeof format?.url === 'string' && format.url,
   );
+  return {
+    muxed: muxed.length,
+    adaptive: adaptive.length,
+    withUrl: withUrl.length,
+    heights: [...new Set(withUrl.map((format) => Number(format?.height)).filter(Boolean))]
+      .sort((a, b) => b - a),
+  };
+}
+
+function hasDirectFormats(data) {
+  return directFormatStats(data).withUrl > 0;
 }
 
 function mapStatus(status) {
@@ -95,13 +109,25 @@ async function resolveVisitor() {
       credentials: 'omit',
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      logWarn('innertube', 'visitor_failed', { status: response.status });
+      return null;
+    }
     const html = await response.text();
     const parsed = parseYtcfg(html);
-    if (!parsed.visitorData) return null;
+    if (!parsed.visitorData) {
+      logWarn('innertube', 'visitor_missing', { htmlBytes: html.length, hasApiKey: Boolean(parsed.apiKey) });
+      return null;
+    }
     visitorCache = { at: Date.now(), ...parsed };
+    logInfo('innertube', 'visitor', {
+      hasVisitor: true,
+      hasApiKey: Boolean(parsed.apiKey),
+      htmlBytes: html.length,
+    });
     return visitorCache;
-  } catch {
+  } catch (error) {
+    logWarn('innertube', 'visitor_error', { message: error?.message ?? String(error) });
     return null;
   } finally {
     clearTimeout(timer);
@@ -197,16 +223,41 @@ export async function fetchPlayerResponse(videoId, { force = false } = {}) {
   let lastError = null;
   for (const client of CLIENTS) {
     // Без visitor data VISIONOS предсказуемо получит LOGIN_REQUIRED: не тратим запрос.
-    if (client.name === 'VISIONOS' && !visitor?.visitorData) continue;
+    if (client.name === 'VISIONOS' && !visitor?.visitorData) {
+      logInfo('innertube', 'client_skip', { videoId, client: client.name, reason: 'no-visitor' });
+      continue;
+    }
+    const startedAt = Date.now();
     try {
       const data = await requestClient(videoId, client, visitor);
+      const stats = directFormatStats(data);
+      logInfo('innertube', 'client_ok', {
+        videoId,
+        client: client.name,
+        ms: Date.now() - startedAt,
+        ...stats,
+      });
       const result = { client: client.name, data };
       responseCache.set(videoId, { at: Date.now(), result });
       return result;
     } catch (error) {
       lastError = error;
+      logWarn('innertube', 'client_fail', {
+        videoId,
+        client: client.name,
+        ms: Date.now() - startedAt,
+        code: error?.code ?? null,
+        status: error?.details?.status ?? null,
+        message: error?.message ?? String(error),
+      });
     }
   }
 
+  logWarn('innertube', 'exhausted', {
+    videoId,
+    clients: CLIENTS.map((client) => client.name),
+    hasVisitor: Boolean(visitor?.visitorData),
+    code: lastError?.code ?? null,
+  });
   throw lastError ?? new BroLoaderError(ERROR_CODES.NETWORK, 'InnerTube недоступен');
 }

@@ -19,12 +19,22 @@ export const MESSAGE = Object.freeze({
   OFFSCREEN_PROGRESS: 'offscreen_progress',
   OFFSCREEN_DONE: 'offscreen_done',
   OFFSCREEN_FAILED: 'offscreen_failed',
+  // Диагностический журнал: контент/offscreen/popup присылают записи в фон,
+  // фон пишет их в storage.local кольцевым буфером.
+  LOG_APPEND: 'log_append',
+  LOG_FLUSH: 'log_flush',
+  GET_LOG_REPORT: 'get_log_report',
+  CLEAR_LOGS: 'clear_logs',
+  CONTENT_PING: 'content_ping',
 });
 
 // Ключи storage.local.
 export const STORAGE_KEYS = Object.freeze({
   DEBUG: 'debug',
   JOBS: 'jobs',
+  LOG_HEAD: 'log:head',
+  LOG_CHUNK_PREFIX: 'log:chunk:',
+  LOG_ERRORS: 'log:errors',
 });
 
 // Префикс ключа кэша ответа InnerTube в storage.session.

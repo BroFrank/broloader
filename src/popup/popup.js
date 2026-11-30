@@ -1,11 +1,23 @@
 import { formatMegabytes } from '../shared/bytes.js';
-import { MESSAGE } from '../shared/constants.js';
+import { MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { errorMessageKey } from '../shared/errors.js';
-import { sendToBackground } from '../shared/messaging.js';
+import { collectLogEnvironment } from '../shared/log-env.js';
+import { buildReport } from '../shared/log-report.js';
+import { readLogSnapshot, clearLogSnapshot } from '../shared/log-storage.js';
+import { initLogging, logInfo, logWarn } from '../shared/log.js';
+import { sendToBackground, sendToTab } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
 import { parseVideoId } from '../shared/url.js';
 
+initLogging({ context: 'popup' });
+
 const tabsQuery = api.tabs ? promisify((...args) => api.tabs.query(...args)) : null;
+const localGet = api.storage?.local
+  ? promisify((...args) => api.storage.local.get(...args))
+  : null;
+const localSet = api.storage?.local
+  ? promisify((...args) => api.storage.local.set(...args))
+  : null;
 
 // Все строки интерфейса берутся из _locales, в разметке лежат только ключи.
 function translate(key, substitutions) {
@@ -224,6 +236,11 @@ async function initDownloads() {
       // Список задач — подсказка, а не условие работы.
     }
   } catch (error) {
+    logWarn('popup', 'formats_failed', {
+      videoId,
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+    });
     setDownloadStatus(translate('popupFormatsError', [localizedError(error)]), 'error');
     videoSelect.disabled = true;
     audioSelect.disabled = true;
@@ -232,3 +249,203 @@ async function initDownloads() {
 
 document.documentElement.lang = isRussian() ? 'ru' : 'en';
 void initDownloads();
+
+// --- Диагностика: журнал, отчёт для агента, проверка content script ---
+
+const diagnosticsStatus = document.getElementById('diagnostics-status');
+const verboseToggle = document.getElementById('verbose');
+const probeButton = document.getElementById('probe');
+const reportButton = document.getElementById('report');
+const copyButton = document.getElementById('copy');
+const clearButton = document.getElementById('clear');
+
+function setDiagnosticsStatus(text, tone) {
+  if (!diagnosticsStatus) return;
+  diagnosticsStatus.textContent = text;
+  diagnosticsStatus.dataset.tone = tone;
+}
+
+async function findActiveTab() {
+  if (!tabsQuery) return null;
+  try {
+    const tabs = await tabsQuery({ active: true, currentWindow: true });
+    return Array.isArray(tabs) ? tabs[0] ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+function reportFilename() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  return `broloader-log-${stamp}.md`;
+}
+
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+async function buildDiagnosticsReport() {
+  const tab = await findActiveTab();
+  const page = tab?.url ?? null;
+  const videoId = parseVideoId(page ?? '');
+  const viewport = {
+    width: window.innerWidth,
+    height: window.innerHeight,
+    dpr: window.devicePixelRatio,
+  };
+
+  try {
+    const report = await sendToBackground(
+      MESSAGE.GET_LOG_REPORT,
+      { page, videoId, viewport },
+      { timeoutMs: 8000 },
+    );
+    if (report && typeof report.markdown === 'string') return report;
+  } catch (error) {
+    // Фон мог не ответить: читаем storage.local напрямую тем же кольцевым API.
+    logWarn('popup', 'report_bg_failed', {
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+    });
+  }
+
+  const snapshot = await readLogSnapshot();
+  const meta = await collectLogEnvironment({ page, videoId, viewport });
+  return buildReport({ ...snapshot, meta });
+}
+
+probeButton?.addEventListener('click', async () => {
+  probeButton.disabled = true;
+  setDiagnosticsStatus(translate('popupProbePending'), 'pending');
+  const tab = await findActiveTab();
+  const videoId = parseVideoId(tab?.url ?? '');
+  if (!tab || !videoId) {
+    setDiagnosticsStatus(translate('popupProbeNoPage'), 'muted');
+    probeButton.disabled = false;
+    return;
+  }
+  try {
+    const data = await sendToTab(tab.id, MESSAGE.CONTENT_PING, {}, { timeoutMs: 3000 });
+    logInfo('popup', 'probe', {
+      videoId,
+      tabId: tab.id,
+      active: data?.active === true,
+      marker: data?.marker === true,
+    });
+    setDiagnosticsStatus(
+      translate('popupProbeOk', [data?.videoId ?? videoId, data?.marker ? '✓' : '—']),
+      data?.active ? 'ok' : 'error',
+    );
+  } catch (error) {
+    logWarn('popup', 'probe_failed', {
+      videoId,
+      tabId: tab.id,
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+    });
+    setDiagnosticsStatus(translate('popupProbeFail', [localizedError(error)]), 'error');
+  } finally {
+    probeButton.disabled = false;
+  }
+});
+
+reportButton?.addEventListener('click', async () => {
+  reportButton.disabled = true;
+  setDiagnosticsStatus(translate('popupReportBuilding'), 'pending');
+  try {
+    const report = await buildDiagnosticsReport();
+    downloadText(reportFilename(), report.markdown);
+    const count = Array.isArray(report.entries) ? report.entries.length : 0;
+    const errors = Array.isArray(report.errors) ? report.errors.length : 0;
+    logInfo('popup', 'report_downloaded', { entries: count, errors });
+    if (count === 0) setDiagnosticsStatus(translate('popupReportEmpty'), 'muted');
+    else setDiagnosticsStatus(translate('popupReportSaved', [String(count), String(errors)]), 'ok');
+  } catch (error) {
+    logWarn('popup', 'report_failed', {
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+    });
+    setDiagnosticsStatus(translate('popupReportFailed', [localizedError(error)]), 'error');
+  } finally {
+    reportButton.disabled = false;
+  }
+});
+
+copyButton?.addEventListener('click', async () => {
+  copyButton.disabled = true;
+  setDiagnosticsStatus(translate('popupReportBuilding'), 'pending');
+  try {
+    const report = await buildDiagnosticsReport();
+    await navigator.clipboard.writeText(report.markdown);
+    logInfo('popup', 'report_copied', {
+      entries: Array.isArray(report.entries) ? report.entries.length : 0,
+    });
+    setDiagnosticsStatus(translate('popupLogCopied'), 'ok');
+  } catch (error) {
+    logWarn('popup', 'copy_failed', {
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+    });
+    setDiagnosticsStatus(translate('popupLogCopyFail'), 'error');
+  } finally {
+    copyButton.disabled = false;
+  }
+});
+
+clearButton?.addEventListener('click', async () => {
+  clearButton.disabled = true;
+  try {
+    try {
+      await sendToBackground(MESSAGE.CLEAR_LOGS, {}, { timeoutMs: 3000 });
+    } catch {
+      // Фон недоступен: чистим те же ключи напрямую.
+      await clearLogSnapshot();
+    }
+    logInfo('popup', 'logs_cleared', {});
+    setDiagnosticsStatus(translate('popupLogCleared'), 'ok');
+  } catch (error) {
+    logWarn('popup', 'clear_failed', {
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+    });
+    setDiagnosticsStatus(translate('popupLogClearFail'), 'error');
+  } finally {
+    clearButton.disabled = false;
+  }
+});
+
+async function initDiagnostics() {
+  if (verboseToggle && localGet) {
+    try {
+      const stored = await localGet({ [STORAGE_KEYS.DEBUG]: false });
+      verboseToggle.checked = stored?.[STORAGE_KEYS.DEBUG] === true;
+    } catch {
+      verboseToggle.checked = false;
+    }
+  }
+  verboseToggle?.addEventListener('change', async () => {
+    const enabled = verboseToggle.checked;
+    try {
+      await localSet?.({ [STORAGE_KEYS.DEBUG]: enabled });
+      logInfo('popup', 'verbose', { enabled });
+      setDiagnosticsStatus(translate(enabled ? 'popupVerboseOn' : 'popupVerboseOff'), 'muted');
+    } catch (error) {
+      logWarn('popup', 'verbose_failed', {
+        enabled,
+        message: error?.message ?? String(error),
+      });
+      setDiagnosticsStatus(translate('popupVerboseFail'), 'error');
+    }
+  });
+}
+
+void initDiagnostics();
