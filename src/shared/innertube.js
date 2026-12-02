@@ -7,6 +7,11 @@ import { BroLoaderError, ERROR_CODES } from './errors.js';
 import { logInfo, logWarn } from './log.js';
 
 const REQUEST_TIMEOUT_MS = 8000;
+
+// Публичный INNERTUBE_API_KEY веб-клиента: тот же ключ YouTube отдаёт в ytcfg
+// каждому посетителю, он не привязан к аккаунту и не является секретом.
+// Нужен только как резерв, если страница не отдала ключ (см. resolveVisitor);
+// в журнал не попадает (AGENTS.md §10.1) — пишется лишь факт его наличия.
 const WEB_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
 
 const CLIENTS = [
