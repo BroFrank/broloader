@@ -107,7 +107,7 @@ docs/screenshots/
 ### 6.1 Анатомия
 
 ```
-#broloader-actions                     div, display:flex, gap:8px, margin-right:8px, order:-1, flex:0 0 auto
+#broloader-actions                     div, display:flex, gap:8px, margin-right:8px, order:-1, flex:0 0 auto, width:fit-content
 ├── [data-broloader="video"]           div (relative)
 │   └── button.broloader-trigger       role="combobox" aria-haspopup="listbox" aria-expanded
 │       ├── svg  (иконка видео, 20×20)
@@ -177,11 +177,11 @@ ytd-watch-metadata
 
 Правила инъекции:
 
-- Якорь: `#top-level-buttons-computed` → `parentElement`, проверить, что это `ytd-menu-renderer`; fallback — `#actions-inner`, `#actions`; если ничего нет — тихий выход.
+- Якорь: `#top-level-buttons-computed` → `parentElement`, проверить, что это `ytd-menu-renderer`; fallback — `#actions-inner`, `#actions`; если ничего нет — тихий выход. Якорь и fallback'и считаются валидными только если **видимы** (высота > 0): на главной и каналах `ytd-watch-metadata` существует как скрытый шаблон, его `#actions-inner` имеет высоту 0 — монтаж в него оставлял контролы невидимыми.
 - Наш блок — **первый ребёнок** контейнера, т.е. слева от `#top-level-buttons-computed`.
 - `margin-right: 8px`, `flex: 0 0 auto`, `order: -1`. `margin-right: auto` **не использовать** (на широких экранах образуется дыра до кнопок лайков).
 - Пересчёт при `yt-navigate-finish`, `yt-page-data-updated`, `yt-player-updated`, `resize` (debounce 150 мс), `MutationObserver` на `document.body` (childList/subtree) и `ResizeObserver` на якорь + `#top-level-buttons-computed` (ширина кнопок меняется после загрузки иконок и счётчиков).
-- Идемпотентность: существующий `#broloader-actions` не пересоздаётся; удаление — только на `yt-navigate-start`/`pagehide`. Контролы монтируются в блок повторно, если YouTube очистил его содержимое.
+- Идемпотентность: существующий `#broloader-actions` не пересоздаётся; удаление — только на `yt-navigate-start`/`pagehide`. Контролы монтируются в блок повторно, если YouTube очистил его содержимое. `MutationObserver` и polling перепроверяют якорь: если блок остался в худшем якоре (fallback вместо основного), он переносится в лучший (`action: 'moved'`) с пересчётом режима; polling не гаснет, пока блок смонтирован только во fallback.
 
 ### 7.1 Режимы — только по замеру
 

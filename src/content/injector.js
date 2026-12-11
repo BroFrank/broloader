@@ -1,7 +1,7 @@
 // Инъекция блока контролов в страницу YouTube (AGENTS.md §7).
 import { logDebug, logInfo, logWarn } from '../shared/log.js';
 import { parseVideoId } from '../shared/url.js';
-import { mountControls, unmountControls } from './controls.js';
+import { mountControls, recalculateModeForBlock, unmountControls } from './controls.js';
 import { removePortal } from './portal.js';
 
 const ANCHOR_ID = 'top-level-buttons-computed';
@@ -15,35 +15,47 @@ let missingLoggedAt = 0;
 let missingCount = 0;
 let lastInjectKey = null;
 
+// Якорь валиден, только если он видим (AGENTS.md §7): ytd-watch-metadata на
+// главной и каналах существует как скрытый шаблон, его #actions-inner имеет
+// высоту 0 — монтаж в такой шаблон оставлял контролы невидимыми до перезагрузки.
+function isVisible(element) {
+  return Boolean(element) && element.getBoundingClientRect().height > 0;
+}
+
 // Якорь — контейнер, в который вставляется блок. Ищем только внутри метаданных
 // видео: на странице бывают другие #top-level-buttons-computed (панели, плейлисты).
+// primary — настоящий якорь с #top-level-buttons-computed; fallback-строка
+// без кнопок годится, но считать её окончательной нельзя (см. inject()).
 function findAnchor() {
   const watchMetadata = document.querySelector(WATCH_METADATA);
   const root = watchMetadata ?? document;
   const topButtons = root.querySelector('#' + ANCHOR_ID);
 
-  if (topButtons) {
+  if (isVisible(topButtons)) {
     const menu = topButtons.closest('ytd-menu-renderer, yt-menu-renderer');
-    if (menu) return { element: menu, selector: 'ytd-menu-renderer', topButtons };
+    if (menu) return { element: menu, selector: 'ytd-menu-renderer', topButtons, primary: true };
     const parent = topButtons.parentElement;
-    if (parent) return { element: parent, selector: 'top-buttons-parent', topButtons };
+    if (parent) return { element: parent, selector: 'top-buttons-parent', topButtons, primary: true };
   }
 
+  // Fallback'ы тоже только видимые: скрытый шаблон не считается якорем.
   for (const id of [FALLBACK_1, FALLBACK_2]) {
     const el = root.querySelector('#' + id);
-    if (el) return { element: el, selector: `#${id}`, topButtons };
+    if (isVisible(el)) return { element: el, selector: `#${id}`, topButtons, primary: false };
   }
-  return { element: null, selector: null, topButtons };
+  return { element: null, selector: null, topButtons, primary: false };
 }
 
 function domSnapshot(anchorInfo = null) {
   const watchMetadata = document.querySelector(WATCH_METADATA);
   const root = watchMetadata ?? document;
+  const topButtons = root.querySelector('#' + ANCHOR_ID);
   return {
     page: `${location.origin}${location.pathname}`,
     videoId: parseVideoId(location.href),
     watchMetadata: Boolean(watchMetadata),
     topButtons: root.querySelectorAll('#' + ANCHOR_ID).length,
+    topButtonsVisible: isVisible(topButtons),
     menuRenderers: root.querySelectorAll('ytd-menu-renderer, yt-menu-renderer').length,
     actionsInner: Boolean(root.querySelector('#actions-inner')),
     actions: Boolean(root.querySelector('#actions')),
@@ -72,8 +84,10 @@ function createContainer() {
   const container = document.createElement('div');
   container.id = BLOCK_ID;
   // flex: 0 0 auto, order: -1 (первый ребёнок), margin-right: 8px.
+  // width: fit-content — в блочном fallback-контейнере блок иначе растягивается
+  // на всю ширину, и замер режима («влезает ли он») всегда даёт hidden.
   // display/gap задаются в style.css, чтобы режим hidden мог скрыть блок.
-  container.style.cssText = 'margin-right:8px;order:-1;flex:0 0 auto;';
+  container.style.cssText = 'margin-right:8px;order:-1;flex:0 0 auto;width:fit-content;';
   return container;
 }
 
@@ -110,6 +124,8 @@ function inject() {
     action = 'moved';
     anchor.insertBefore(block, anchor.firstChild);
     mountControls(block, videoId);
+    // Старый якорь мог быть скрытым шаблоном: режим пересчитываем по новому.
+    recalculateModeForBlock(block);
   } else {
     block = createContainer();
     anchor.insertBefore(block, anchor.firstChild);
@@ -131,7 +147,10 @@ function inject() {
   } else {
     logDebug('ui', 'inject', { videoId, selector: anchorInfo.selector, action });
   }
-  return true;
+  // Монтаж только во fallback — временный успех: настоящий якорь
+  // (#top-level-buttons-computed) может появиться позже. Polling при этом
+  // не гасим, иначе он останавливается ровно в неправильный момент.
+  return anchorInfo.primary;
 }
 
 // Debounce для resize: пересчёт режимов не чаще 150 мс.
@@ -176,19 +195,11 @@ function startObserver() {
     observerScheduled = true;
     requestAnimationFrame(() => {
       observerScheduled = false;
-      const block = document.getElementById(BLOCK_ID);
-      if (!block) {
-        if (findAnchor().element) {
-          logDebug('ui', 'observer_remount', domSnapshot());
-          inject();
-        }
-        return;
-      }
-      // Блок есть, но контролы потерялись (например, YouTube очистил children).
-      if (block.querySelectorAll('.broloader-trigger').length !== 2) {
-        logDebug('ui', 'observer_controls_lost', domSnapshot());
-        mountControls(block, parseVideoId(location.href));
-      }
+      // inject() идемпотентен: перемонтирует блок, если YouTube его очистил,
+      // и переносит в лучший якорь (например, fallback → #top-level-buttons-computed),
+      // когда настоящий якорь появился позже. Раньше здесь обрабатывался только
+      // случай «блока совсем нет», поэтому блок оставался в скрытом шаблоне.
+      inject();
     });
   });
   observer.observe(document.body, { childList: true, subtree: true });

@@ -778,8 +778,9 @@ export function unmountControls(reason = 'manual') {
 }
 
 // Пересчёт режимов: сравниваем свободное место слева от кнопок с шириной блока
-// (AGENTS.md §7.1). Порогов по ширине окна нет.
-function recalculateModeForBlock(block) {
+// (AGENTS.md §7.1). Порогов по ширине окна нет. Экспортируется: injector
+// вызывает его после переноса блока в другой якорь.
+export function recalculateModeForBlock(block) {
   const previous = block.dataset.mode;
   const anchor = block.parentElement;
   if (!anchor) {
