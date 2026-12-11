@@ -104,12 +104,18 @@ test('buildReport: собирает итог, таймлайн и не проп�
       lvl: 'error',
       scope: 'job',
       event: 'error',
+      // Формат logErrorFrom: сообщение лежит в data.error.message.
       data: {
         jobId: 'job-1',
+        kind: 'video',
+        optionId: '1080p',
         title: 'Секретное название',
-        code: 'DOWNLOAD_FAILED',
-        message: 'downloads: NETWORK_FAILED',
         progress: 52,
+        error: {
+          name: 'BroLoaderError',
+          message: 'downloads: NETWORK_FAILED',
+          code: 'DOWNLOAD_FAILED',
+        },
       },
     },
   ];
@@ -135,7 +141,11 @@ test('buildReport: собирает итог, таймлайн и не проп�
   assert.match(report.markdown, /Версия: 0\.3\.0/);
   assert.match(report.markdown, /Инъекция: якорь не найден/);
   assert.match(report.markdown, /видео=dcKxYScvUsU, причина=no_top_buttons/);
-  assert.match(report.markdown, /Последняя ошибка: error/);
+  // Сообщение читается из data.error.message, событие — как <scope>.<event>,
+  // время печатается явно.
+  assert.match(report.markdown, /Последняя ошибка: job\.error — downloads: NETWORK_FAILED \(22:13:22\.000 UTC\)/);
+  // Строка задачи: человекочитаемый статус, optionId вместо «—».
+  assert.match(report.markdown, /Последняя задача: video 1080p — ошибка, код=DOWNLOAD_FAILED, прогресс=52 %, 22:13:22\.000 UTC\./);
   assert.match(report.markdown, /DOWNLOAD_FAILED/);
   assert.ok(!report.markdown.includes('Секретное название'));
   assert.equal(report.entries.length, 3);
@@ -197,6 +207,110 @@ test('buildReport: свежая инъекция важнее старого с�
   assert.match(report.markdown, /Инъекция: блок смонтирован через ytd-menu-renderer/);
   assert.ok(!report.markdown.includes('Инъекция: якорь не найден'));
   assert.ok(!report.markdown.includes('на странице нет видео'));
+});
+
+test('buildReport: завершённая задача — «задача завершена», стадия не печатается', () => {
+  const entries = [
+    {
+      t: 1_700_000_000_000,
+      seq: 1,
+      sid: 'session-1',
+      ctx: 'bg',
+      lvl: 'info',
+      scope: 'job',
+      event: 'state',
+      // После фикса стадия сбрасывается при done; раньше строка выглядела
+      // как «state audio —, стадия=saving, прогресс=100 %».
+      data: {
+        jobId: 'job-2',
+        kind: 'audio',
+        optionId: 'mp3_320',
+        videoId: 'dcKxYScvUsU',
+        from: 'saving',
+        to: 'done',
+        progress: 100,
+        stage: null,
+        code: null,
+      },
+    },
+    {
+      // Более поздняя ошибка той же задачи важнее старого state.
+      t: 1_700_000_004_000,
+      seq: 2,
+      sid: 'session-1',
+      ctx: 'bg',
+      lvl: 'error',
+      scope: 'job',
+      event: 'error',
+      data: {
+        jobId: 'job-2',
+        kind: 'audio',
+        optionId: 'mp3_320',
+        error: { name: 'BroLoaderError', message: 'кодирование упал', code: 'MP3_FAILED' },
+      },
+    },
+    {
+      // …и новая успешная задача ещё свежее: в «Итог» идёт она.
+      t: 1_700_000_009_000,
+      seq: 3,
+      sid: 'session-1',
+      ctx: 'bg',
+      lvl: 'info',
+      scope: 'job',
+      event: 'state',
+      data: {
+        jobId: 'job-3',
+        kind: 'video',
+        optionId: '720p',
+        videoId: 'dcKxYScvUsU',
+        from: 'saving',
+        to: 'done',
+        progress: 100,
+        stage: null,
+        code: null,
+      },
+    },
+  ];
+
+  const report = buildReport({ entries, errors: [entries[1]], meta: {} });
+  assert.match(report.markdown, /Последняя задача: video 720p — задача завершена, прогресс=100 %, 22:13:29\.000 UTC\./);
+  assert.ok(!/Последняя задача: audio mp3_320 — задача завершена/.test(report.markdown));
+});
+
+test('buildReport: ошибка берётся из окна кольца, хвост буфера — с временем', () => {
+  const ringError = {
+    t: 1_700_000_008_000,
+    seq: 2,
+    sid: 'session-1',
+    ctx: 'bg',
+    lvl: 'error',
+    scope: 'job',
+    event: 'error',
+    data: { error: { message: 'свежая из кольца' } },
+  };
+  const entries = [
+    { t: 1_700_000_000_000, seq: 1, sid: 'session-1', ctx: 'content', lvl: 'info', scope: 'ui', event: 'inject', data: { videoId: 'dcKxYScvUsU', selector: '#actions' } },
+    ringError,
+  ];
+  const stale = {
+    t: 1_700_000_001_000,
+    seq: 1,
+    sid: 'session-0',
+    ctx: 'bg',
+    lvl: 'error',
+    scope: 'save',
+    event: 'interrupted',
+    data: { error: { message: 'старая вне окна' } },
+  };
+
+  // В кольце ошибка есть — буферный хвост (старее окна) не используется.
+  const inWindow = buildReport({ entries, errors: [stale, ringError], meta: {} });
+  assert.match(inWindow.markdown, /Последняя ошибка: job\.error — свежая из кольца \(22:13:28\.000 UTC\)/);
+  assert.ok(!/Последняя ошибка: save\.interrupted/.test(inWindow.markdown));
+
+  // В кольце ошибок нет — печатаем хвост буфера, явно указывая время.
+  const onlyBuffer = buildReport({ entries: [entries[0]], errors: [stale], meta: {} });
+  assert.match(onlyBuffer.markdown, /Последняя ошибка: save\.interrupted — старая вне окна \(22:13:21\.000 UTC\)/);
 });
 
 test('createDebugLimiter: пропускает первое и отсекает дубли внутри окна', () => {

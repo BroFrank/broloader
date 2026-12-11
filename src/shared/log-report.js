@@ -80,11 +80,19 @@ function buildSummary(entries, errors) {
   const state = lastEvent(entries, 'ui.state');
   const formats = lastEvent(entries, 'formats.options') ?? lastEvent(entries, 'ui.formats_loaded');
   const player = lastEvent(entries, 'player.resolved');
-  const job = lastEvent(entries, 'job.error')
-    ?? lastEvent(entries, 'job.state');
+  // Свежее из двух: за ошибкой могла следовать новая задача с успешным
+  // состоянием — в «Итог» должен попадать более позднее событие (report.md §5).
+  const jobError = lastEvent(entries, 'job.error');
+  const jobState = lastEvent(entries, 'job.state');
+  const job = jobError && jobState
+    ? (jobState.t >= jobError.t ? jobState : jobError)
+    : (jobError ?? jobState);
   const probe = lastEvent(entries, 'popup.probe');
   const probeFailed = lastEvent(entries, 'popup.probe_failed');
-  const lastError = errors[errors.length - 1] ?? lastLevel(entries, 'error');
+  // Ошибку берём из окна кольца (того же, что таймлайн); хвост буфера —
+  // только резерв: он может содержать записи старше окна, поэтому время
+  // ошибки печатается явно (report.md §5).
+  const lastError = lastLevel(entries, 'error') ?? errors[errors.length - 1] ?? null;
   const lastWarn = lastLevel(entries, 'warn');
 
   if (probe || probeFailed) {
@@ -158,16 +166,38 @@ function buildSummary(entries, errors) {
 
   if (job) {
     const data = dataOf(job);
+    // Статус человеческим языком: сырое имя события («state») и застрявшая
+    // стадия давали строку «state audio —, стадия=saving, прогресс=100 %»
+    // у завершённой задачи (report.md §5). optionId теперь есть и в
+    // payload события job.state.
+    let status;
+    if (job.event === 'error') {
+      const code = data.error?.code ?? data.code;
+      status = `ошибка${code ? `, код=${short(code)}` : ''}`;
+    } else if (data.to === 'done') {
+      status = 'задача завершена';
+    } else if (data.to) {
+      status = `состояние ${short(data.from)} → ${short(data.to)}`;
+    } else {
+      status = short(eventKey(job));
+    }
     lines.push(
-      `Последняя задача: ${short(job.event)} ${short(data.kind)} ${short(data.optionId ?? data.id)}`
+      `Последняя задача: ${short(data.kind)} ${short(data.optionId ?? data.id)} — ${status}`
       + (data.stage ? `, стадия=${short(data.stage)}` : '')
       + (data.progress !== undefined ? `, прогресс=${short(data.progress)} %` : '')
-      + (data.code ? `, код=${short(data.code)}` : '') + '.',
+      + `, ${clockOf(job.t)} UTC.`,
     );
   }
 
   if (lastError) {
-    lines.push(`Последняя ошибка: ${short(lastError.event)} — ${short(dataOf(lastError).message ?? dataOf(lastError).reason)}.`);
+    const data = dataOf(lastError);
+    // Сообщение пишет logErrorFrom в data.error.message; плоские
+    // data.message / data.reason остаются для записей старого формата.
+    const message = data.error?.message ?? data.message ?? data.reason;
+    lines.push(
+      `Последняя ошибка: ${eventKey(lastError)} — ${short(message ?? 'без сообщения')}`
+      + ` (${clockOf(lastError.t)} UTC).`,
+    );
   } else if (lastWarn) {
     lines.push(`Последнее предупреждение: ${short(lastWarn.event)}.`);
   } else {

@@ -187,7 +187,12 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
   const previousState = job.state;
   const previousProgress = job.progress ?? 0;
   Object.assign(job, patch);
-  if (job.state === 'done') job.progress = 100;
+  if (job.state === 'done') {
+    job.progress = 100;
+    // После завершения стадия больше не имеет смысла: «done, стадия=saving»
+    // путало отчёт и подсказку в storage.session (report.md §5).
+    job.stage = null;
+  }
 
   if (previousState !== job.state) {
     job.lastProgressAt = Date.now();
@@ -196,6 +201,7 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
     logInfo('job', 'state', {
       jobId: job.id,
       kind: job.kind,
+      optionId: job.optionId ?? null,
       videoId: job.videoId,
       from: previousState ?? null,
       to: job.state,
