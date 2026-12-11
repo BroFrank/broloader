@@ -45,12 +45,14 @@ async function writeSessionCache(videoId, player) {
   }
 }
 
-async function requestPlayerFromTab(tabId, videoId) {
+async function requestPlayerFromTab(tabId, videoId, force = false) {
   try {
+    // force доходит до страницы: без него контент-скрипт вернул бы устаревший
+    // кэш player, и повторный резолв после 403 получил бы те же ссылки.
     const response = await sendToTab(
       tabId,
       MESSAGE.PLAYER_FETCH,
-      { videoId },
+      { videoId, force },
       { timeoutMs: PAGE_REQUEST_TIMEOUT_MS },
     );
     if (!response?.data) {
@@ -64,6 +66,9 @@ async function requestPlayerFromTab(tabId, videoId) {
       tabId,
       code,
       message: error?.message ?? String(error),
+      // Состав цепочки клиентов доезжает в error.details; события
+      // content-скрипта могли уже вытесниться из кольца журнала.
+      failures: error?.details?.failures ?? null,
     });
     if (error instanceof BroLoaderError && error.code !== ERROR_CODES.NO_RECEIVER) throw error;
     throw new BroLoaderError(
@@ -106,7 +111,7 @@ export async function resolvePlayer(videoId, { force = false, tabId = null } = {
     throw new BroLoaderError(ERROR_CODES.PAGE_UNAVAILABLE, 'нет активной вкладки YouTube');
   }
 
-  const response = await requestPlayerFromTab(tabId, videoId);
+  const response = await requestPlayerFromTab(tabId, videoId, force);
   const player = normalizePlayer(response.data, response.client ?? 'PAGE');
   if (player.formats.length === 0) {
     logWarn('player', 'empty', { videoId, tabId, client: player.client });

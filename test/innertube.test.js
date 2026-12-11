@@ -143,3 +143,74 @@ test('fetchPlayerResponse: muxed уже есть — добор не трати�
     stub.restore();
   }
 });
+
+// --- Негативный кэш и агрегированная ошибка (разбор лога 10.12, пункт 7) ---
+
+function loginRequired() {
+  return jsonResponse({
+    playabilityStatus: {
+      status: 'LOGIN_REQUIRED',
+      reason: 'This video may be inappropriate for some users.',
+    },
+  });
+}
+
+test('fetchPlayerResponse: провал цепочки — агрегированная ошибка со всеми клиентами', async () => {
+  const stub = installFetchStub({
+    VISIONOS: loginRequired,
+    IOS: loginRequired,
+    ANDROID: loginRequired,
+  });
+  try {
+    await assert.rejects(
+      () => fetchPlayerResponse('negagg00001'),
+      (error) => {
+        assert.equal(error.code, 'LOGIN_REQUIRED');
+        assert.equal(error.details.failures.length, 3);
+        assert.deepEqual(
+          error.details.failures.map((failure) => failure.client),
+          ['VISIONOS', 'IOS', 'ANDROID'],
+        );
+        assert.ok(
+          error.details.failures.every((failure) => failure.code === 'LOGIN_REQUIRED'),
+        );
+        // Агрегат виден в сообщении: раньше уходила ошибка только последнего клиента.
+        assert.match(error.message, /VISIONOS/);
+        assert.match(error.message, /IOS/);
+        assert.match(error.message, /ANDROID/);
+        return true;
+      },
+    );
+  } finally {
+    stub.restore();
+  }
+});
+
+test('fetchPlayerResponse: негативный кэш не повторяет цепочку, force обходит его', async () => {
+  const stub = installFetchStub({
+    VISIONOS: loginRequired,
+    IOS: loginRequired,
+    ANDROID: loginRequired,
+  });
+  try {
+    await assert.rejects(() => fetchPlayerResponse('negfail0001'));
+    assert.equal(stub.innertubeCalls(), 3);
+
+    // Повтор без force: цепочка не прогоняется, ошибка та же и с деталями цепочки.
+    await assert.rejects(
+      () => fetchPlayerResponse('negfail0001'),
+      (error) => {
+        assert.equal(error.code, 'LOGIN_REQUIRED');
+        assert.equal(error.details.failures.length, 3);
+        return true;
+      },
+    );
+    assert.equal(stub.innertubeCalls(), 3);
+
+    // force обходит негативный кэш и прогоняет цепочку заново.
+    await assert.rejects(() => fetchPlayerResponse('negfail0001', { force: true }));
+    assert.equal(stub.innertubeCalls(), 6);
+  } finally {
+    stub.restore();
+  }
+});

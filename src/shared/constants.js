@@ -41,6 +41,9 @@ export const STORAGE_KEYS = Object.freeze({
 export const PLAYER_CACHE_PREFIX = 'player:';
 
 export const PLAYER_CACHE_TTL_MS = 10 * 60 * 1000;
+// Негативный кэш провала цепочки InnerTube (report.md, пункт 7): повторные
+// попытки не прогоняют VISIONOS → IOS → ANDROID заново раньше, чем истечёт срок.
+export const PLAYER_FAIL_CACHE_TTL_MS = 3 * 60 * 1000;
 export const MAX_FILE_BYTES = 600 * 1024 * 1024;
 // MP3 декодируется целиком в память: Float32-стерео 44,1 кГц — ≈ 0,34 МБ в секунду.
 // Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData роняет offscreen (report.md, пункт 6).

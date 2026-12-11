@@ -24,9 +24,13 @@ logInfo('content', 'boot', {
 
 // InnerTube-запрос выполняет страница: из extension-origin YouTube отдаёт 403.
 // Фон просит player этим сообщением, сам решает, что качать, и кэширует ответ.
+// force пробрасывается в цепочку: повторный резолв после 403 обязан
+// обойти кэши страницы и получить свежие ссылки, а не те же устаревшие.
 onMessage(async (message) => {
   if (message.type === MESSAGE.PLAYER_FETCH) {
-    return fetchPlayerResponse(message.payload?.videoId);
+    return fetchPlayerResponse(message.payload?.videoId, {
+      force: message.payload?.force === true,
+    });
   }
   if (message.type === MESSAGE.CONTENT_PING) {
     return {

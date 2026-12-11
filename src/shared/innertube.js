@@ -2,7 +2,7 @@
 // Запросы к /youtubei/v1/player из service worker YouTube отклоняет с 403 "Sorry…":
 // у расширения другой origin. Content script выполняет их same-origin и возвращает
 // сырой ответ, а выбор форматов и кэш остаются в фоне.
-import { PLAYER_CACHE_TTL_MS } from './constants.js';
+import { PLAYER_CACHE_TTL_MS, PLAYER_FAIL_CACHE_TTL_MS } from './constants.js';
 import { BroLoaderError, ERROR_CODES } from './errors.js';
 import { logInfo, logWarn } from './log.js';
 
@@ -58,6 +58,10 @@ const CLIENTS = [
 
 let visitorCache = null; // { at, visitorData, apiKey }
 const responseCache = new Map();
+// Негативный кэш провала цепочки (report.md, пункт 7): одинаковые
+// LOGIN_REQUIRED повторялись по 4 раза за 22 с, каждый раз прогоняя
+// всю цепочку. Провал кэшируется на несколько минут; force его обходит.
+const failCache = new Map(); // videoId -> { at, error: BroLoaderError }
 
 // WEB-клиент отдаёт adaptiveFormats без url (SABR): для скачивания не годится.
 function directFormatStats(data) {
@@ -259,7 +263,9 @@ async function topUpMuxed(videoId, data, primaryName, visitor) {
 
 /**
  * Запрашивает player из контекста страницы. Цепочка VISIONOS → IOS → ANDROID,
- * первый успешный ответ кэшируется на 10 минут.
+ * первый успешный ответ кэшируется на 10 минут; провал всей цепочки —
+ * на 3 минуты (негативный кэш) и приходит агрегированной ошибкой со
+ * списком клиентов и кодов в details.failures (report.md, пункт 7).
  * @param {string} videoId
  * @param {{ force?: boolean }} [options]
  * @returns {Promise<{ client: string, data: Record<string, any> }>}
@@ -272,9 +278,23 @@ export async function fetchPlayerResponse(videoId, { force = false } = {}) {
   if (!force) {
     const cached = responseCache.get(videoId);
     if (cached && Date.now() - cached.at <= PLAYER_CACHE_TTL_MS) return cached.result;
+
+    const failed = failCache.get(videoId);
+    if (failed) {
+      if (Date.now() - failed.at <= PLAYER_FAIL_CACHE_TTL_MS) {
+        logInfo('innertube', 'fail_cache_hit', {
+          videoId,
+          ageMs: Date.now() - failed.at,
+          code: failed.error.code,
+        });
+        throw failed.error;
+      }
+      failCache.delete(videoId);
+    }
   }
 
   const visitor = await resolveVisitor();
+  const failures = [];
   let lastError = null;
   for (const client of CLIENTS) {
     // Без visitor data VISIONOS предсказуемо получит LOGIN_REQUIRED: не тратим запрос.
@@ -295,25 +315,44 @@ export async function fetchPlayerResponse(videoId, { force = false } = {}) {
       });
       const result = { client: client.name, data };
       responseCache.set(videoId, { at: Date.now(), result });
+      failCache.delete(videoId);
       return result;
     } catch (error) {
       lastError = error;
-      logWarn('innertube', 'client_fail', {
-        videoId,
+      const failure = {
         client: client.name,
-        ms: Date.now() - startedAt,
         code: error?.code ?? null,
         status: error?.details?.status ?? null,
+        ms: Date.now() - startedAt,
         message: error?.message ?? String(error),
-      });
+      };
+      failures.push(failure);
+      logWarn('innertube', 'client_fail', { videoId, ...failure });
     }
   }
+
+  // Агрегированная ошибка: UI показывает текст по коду, а полный состав
+  // цепочки живёт в details.failures и доезжает до журнала через error-записи.
+  const summary = failures.map((failure) => `${failure.client}: ${failure.code}`).join(', ');
+  const error = new BroLoaderError(
+    lastError?.code ?? ERROR_CODES.NETWORK,
+    failures.length > 0
+      ? `InnerTube: все клиенты отказали (${summary})`
+      : 'InnerTube недоступен',
+    { failures, hasVisitor: Boolean(visitor?.visitorData) },
+  );
+  failCache.set(videoId, { at: Date.now(), error });
 
   logWarn('innertube', 'exhausted', {
     videoId,
     clients: CLIENTS.map((client) => client.name),
     hasVisitor: Boolean(visitor?.visitorData),
-    code: lastError?.code ?? null,
+    code: error.code,
+    failures: failures.map((failure) => ({
+      client: failure.client,
+      code: failure.code,
+      status: failure.status,
+    })),
   });
-  throw lastError ?? new BroLoaderError(ERROR_CODES.NETWORK, 'InnerTube недоступен');
+  throw error;
 }
