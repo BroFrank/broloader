@@ -1,6 +1,6 @@
 // Выбор потоков и расчёт размеров (AGENTS.md §9, PLAN.md фаза 3).
 // Модуль чистый: на вход — нормализованный player, на выход — пункты списка.
-import { MAX_FILE_BYTES } from '../shared/constants.js';
+import { MAX_FILE_BYTES, MAX_MP3_DURATION_SEC } from '../shared/constants.js';
 
 export const MAX_VIDEO_HEIGHT = 1080;
 export const MIN_VIDEO_HEIGHT = 240;
@@ -126,7 +126,8 @@ export function pickLowerVideoOption(options, current) {
 
 /**
  * Строит пункты списка. В пункте видео лежит готовый план задачи,
- * в пункте аудио — исходный поток и битрейт MP3.
+ * в пункте аудио — исходный поток и битрейт MP3. Сверх лимитов пункт
+ * помечается tooBig/tooLong, но не скрывается (report.md, пункт 6).
  * @param {import('./formats.js').Player} player
  */
 export function buildFormatOptions(player) {
@@ -161,6 +162,7 @@ export function buildFormatOptions(player) {
         kind: 'video',
         height: stream.height,
         sizeBytes,
+        tooBig: isTooBig(sizeBytes),
         muxed: isMuxed,
         video: stream,
         audio: isMuxed ? null : audio,
@@ -171,14 +173,22 @@ export function buildFormatOptions(player) {
 
   const audioSource = pickAudioSource(formats);
   const audio = audioSource
-    ? AUDIO_BITRATES.map((bitrateKbps) => ({
-        id: `mp3_${bitrateKbps}`,
-        label: `MP3 ${bitrateKbps}`,
-        kind: 'audio',
-        bitrateKbps,
-        sizeBytes: Math.round((bitrateKbps * 1000 * durationSec) / 8),
-        audio: audioSource,
-      }))
+    ? AUDIO_BITRATES.map((bitrateKbps) => {
+        const sizeBytes = Math.round((bitrateKbps * 1000 * durationSec) / 8);
+        return {
+          id: `mp3_${bitrateKbps}`,
+          label: `MP3 ${bitrateKbps}`,
+          kind: 'audio',
+          bitrateKbps,
+          sizeBytes,
+          tooBig: isTooBig(sizeBytes),
+          // Лимит MP3 — по длительности источника: декодирование держит
+          // весь поток в памяти и роняет offscreen (report.md, пункт 6).
+          tooLong: durationSec > MAX_MP3_DURATION_SEC,
+          durationSec,
+          audio: audioSource,
+        };
+      })
     : [];
 
   return { video, audio };
@@ -227,10 +237,18 @@ export function describeFormats(player) {
 
 /**
  * Убирает из пунктов ссылки и служебные поля: в content script они не нужны.
+ * Флаги tooBig/tooLong уходят — по ним список помечает сверхлимитные пункты.
  * @param {Array<Record<string, unknown>>} options
  */
 export function publicOptions(options) {
-  return options.map(({ id, label, kind, sizeBytes }) => ({ id, label, kind, sizeBytes }));
+  return options.map(({ id, label, kind, sizeBytes, tooBig, tooLong }) => ({
+    id,
+    label,
+    kind,
+    sizeBytes,
+    tooBig: Boolean(tooBig),
+    tooLong: Boolean(tooLong),
+  }));
 }
 
 /**
@@ -246,4 +264,12 @@ export function findOption(options, id) {
  */
 export function isTooBig(sizeBytes) {
   return Number(sizeBytes) > MAX_FILE_BYTES;
+}
+
+/**
+ * Длительность сверх лимита MP3: декодирование целиком в памяти.
+ * @param {number} durationSec
+ */
+export function isMp3TooLong(durationSec) {
+  return Number(durationSec) > MAX_MP3_DURATION_SEC;
 }

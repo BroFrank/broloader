@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildFormatOptions,
   findOption,
+  isMp3TooLong,
   isTooBig,
   pickAudioSource,
   pickLowerVideoOption,
@@ -169,11 +170,36 @@ test('streamBytes: fallback на битрейт × длительность', ()
   assert.equal(streamBytes(null), 0);
 });
 
-test('publicOptions: ссылки и служебные поля не уходят в content script', () => {
+test('publicOptions: ссылки и служебные поля не уходят в content script, флаги лимитов — уходят', () => {
   const { video } = buildFormatOptions(makePlayer());
   const publicVideo = publicOptions(video);
-  assert.deepEqual(Object.keys(publicVideo[0]).sort(), ['id', 'kind', 'label', 'sizeBytes']);
+  assert.deepEqual(Object.keys(publicVideo[0]).sort(), ['id', 'kind', 'label', 'sizeBytes', 'tooBig', 'tooLong']);
   assert.equal(publicVideo[0].url, undefined);
+});
+
+// 4-часовое видео op5iFWp0H1k (report.md, пункт 6): 1080p = 4,4 ГБ — сверхлимит.
+test('buildFormatOptions: сверхлимитный размер помечается tooBig, пункт не скрывается', () => {
+  const player = makePlayer();
+  player.formats[0] = videoFormat(137, 1080, 'avc1.640028', 4700000000);
+  const { video } = buildFormatOptions(player);
+  const big = findOption(video, '1080p');
+  assert.equal(big.tooBig, true);
+  assert.equal(big.sizeBytes, 4700000000 + AUDIO_LENGTH);
+  assert.equal(video.find((option) => option.id === '720p').tooBig, false);
+});
+
+// MP3 320 на 4 часах = 610 760 000 Б — проходит лимит 600 МБ, но декодирование
+// держит весь поток в памяти: режет длительность, а не размер.
+test('buildFormatOptions: длинное видео помечает MP3 tooLong даже в пределах лимита', () => {
+  const player = makePlayer({ durationMs: 15269000 });
+  const { audio } = buildFormatOptions(player);
+  const top = findOption(audio, 'mp3_320');
+  assert.equal(top.sizeBytes, 610760000);
+  assert.equal(top.tooBig, false);
+  assert.equal(top.tooLong, true);
+  assert.equal(isMp3TooLong(15269), true);
+  assert.equal(isMp3TooLong(7200), false);
+  assert.equal(isMp3TooLong(7201), true);
 });
 
 test('findOption и isTooBig', () => {

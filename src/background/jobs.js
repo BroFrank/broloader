@@ -9,7 +9,7 @@ import { api, isFirefox } from '../shared/platform.js';
 import { cancelDownload, saveFile } from './download.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
-import { buildFormatOptions, describeFormats, findOption, isTooBig, pickLowerVideoOption, publicOptions } from './picker.js';
+import { buildFormatOptions, describeFormats, findOption, isMp3TooLong, isTooBig, pickLowerVideoOption, publicOptions } from './picker.js';
 import { resolvePlayer } from './youtube-api.js';
 
 const ACTIVE_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
@@ -81,6 +81,8 @@ function optionLog(option) {
     label: option.label,
     muxed: Boolean(option.muxed),
     sizeBytes: option.sizeBytes ?? null,
+    tooBig: Boolean(option.tooBig),
+    tooLong: Boolean(option.tooLong),
     bitrateKbps: option.bitrateKbps ?? null,
     video: option.video
       ? {
@@ -458,6 +460,7 @@ async function runJob(job, option, videoOptions = []) {
                 noRange: currentOption.audio.noRange === true,
               },
               bitrateKbps: currentOption.bitrateKbps,
+              durationSec: currentOption.durationSec ?? null,
             },
             runMp3,
           );
@@ -610,6 +613,12 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
   if (isTooBig(option.sizeBytes)) {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_BIG, sizeBytes: option.sizeBytes });
     throw new BroLoaderError(ERROR_CODES.TOO_BIG, 'файл больше 600 МБ');
+  }
+  // Защита, хотя список уже помечает сверхлимитные пункты: сюда можно
+  // попасть из popup или по устаревшему списку (report.md, пункт 6).
+  if (kind === 'audio' && isMp3TooLong(option.durationSec)) {
+    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_LONG, durationSec: option.durationSec });
+    throw new BroLoaderError(ERROR_CODES.TOO_LONG, 'длительность больше лимита MP3');
   }
   if (kind === 'video' && !option.muxed && (!option.video?.url || !option.audio?.url)) {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.NO_FORMATS, reason: 'no-mux-pair' });

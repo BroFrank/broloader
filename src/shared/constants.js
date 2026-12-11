@@ -42,4 +42,7 @@ export const PLAYER_CACHE_PREFIX = 'player:';
 
 export const PLAYER_CACHE_TTL_MS = 10 * 60 * 1000;
 export const MAX_FILE_BYTES = 600 * 1024 * 1024;
+// MP3 декодируется целиком в память: Float32-стерео 44,1 кГц — ≈ 0,34 МБ в секунду.
+// Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData роняет offscreen (report.md, пункт 6).
+export const MAX_MP3_DURATION_SEC = 2 * 60 * 60;
 export const LOG_PREFIX = 'broloader';

@@ -1,5 +1,6 @@
 // MP3 без ffmpeg: decodeAudioData → lamejs → Blob (AGENTS.md §9.2, PLAN.md фаза 6).
 // Работает в offscreen (Chrome) или background page (Firefox), где есть Web Audio.
+import { MAX_MP3_DURATION_SEC } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo } from '../shared/log.js';
 import { lamejs } from '../vendor/lamejs/lame.all.js';
@@ -130,6 +131,11 @@ export async function encodeMp3(buffer, bitrateKbps, onProgress, signal) {
 export async function runMp3(payload, { signal, onProgress } = {}) {
   const audio = payload?.audio;
   if (!audio?.url) throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'нет аудио-потока');
+  // Защита второго рубежа: startJob уже отсекает сверхлимитные задачи,
+  // но декодирование длинного потока роняет offscreen (report.md, пункт 6).
+  if (Number(payload.durationSec) > MAX_MP3_DURATION_SEC) {
+    throw new BroLoaderError(ERROR_CODES.TOO_LONG, `длительность больше ${MAX_MP3_DURATION_SEC / 3600} ч`);
+  }
   const bitrateKbps = Number(payload.bitrateKbps) || 192;
   const startedAt = Date.now();
 
