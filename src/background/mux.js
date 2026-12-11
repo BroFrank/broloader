@@ -262,11 +262,14 @@ function serializeHeader(out) {
   return new Uint8Array(stream.buffer, 0, stream.getPosition()).slice();
 }
 
-function progressMapper(onProgress, from, to, expectedBytes) {
-  return (received, total) => {
+// fetchStream/fetchWhole отдают прогресс одним объектом { received, total }.
+// Раньше mapper читал позиционные аргументы и получал NaN — весь прогресс
+// склейки был пустым (разбор лога 10.12, пункты 1 и 8).
+export function progressMapper(onProgress, from, to, expectedBytes) {
+  return ({ received, total }) => {
     const size = Number(total) || Number(expectedBytes) || 0;
     if (size <= 0) return;
-    const ratio = Math.max(0, Math.min(1, received / size));
+    const ratio = Math.max(0, Math.min(1, Number(received) / size));
     onProgress?.(from + (to - from) * ratio);
   };
 }
