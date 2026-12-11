@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildJsonl, buildReport } from '../src/shared/log-report.js';
+import { pruneStaleErrors } from '../src/shared/log-storage.js';
+import { createDebugLimiter } from '../src/shared/log-throttle.js';
 import {
   redactUrl,
   sanitizeData,
@@ -195,4 +197,34 @@ test('buildReport: свежая инъекция важнее старого с�
   assert.match(report.markdown, /Инъекция: блок смонтирован через ytd-menu-renderer/);
   assert.ok(!report.markdown.includes('Инъекция: якорь не найден'));
   assert.ok(!report.markdown.includes('на странице нет видео'));
+});
+
+test('createDebugLimiter: пропускает первое и отсекает дубли внутри окна', () => {
+  const allow = createDebugLimiter(1000);
+  assert.equal(allow('ui', 'inject', 0), true);
+  assert.equal(allow('ui', 'inject', 500), false);
+  assert.equal(allow('ui', 'inject', 999), false);
+  assert.equal(allow('ui', 'inject', 1000), true);
+  // Другое событие — независимый счётчик.
+  assert.equal(allow('ui', 'spa', 1001), true);
+});
+
+test('pruneStaleErrors: отсекает ошибки старше самой старой записи кольца', () => {
+  const errors = [
+    { t: 1_700_000_000_000, lvl: 'error', scope: 'job', event: 'old' },
+    { t: 1_700_000_500_000, lvl: 'error', scope: 'job', event: 'mid' },
+    { t: 1_700_000_900_000, lvl: 'error', scope: 'save', event: 'new' },
+  ];
+  const chunks = [{ firstT: 1_700_000_400_000 }, { firstT: 1_700_000_800_000 }];
+  assert.deepEqual(pruneStaleErrors(errors, chunks), [errors[1], errors[2]]);
+});
+
+test('pruneStaleErrors: пустое окно или пустой буфер — буфер без изменений', () => {
+  const errors = [{ t: 100, lvl: 'error' }];
+  // Кольцо пусто: окно неизвестно — ничего не отсекаем, тот же массив.
+  assert.equal(pruneStaleErrors(errors, []), errors);
+  assert.equal(pruneStaleErrors(errors, [{ firstT: 0 }]), errors);
+  // Нечего отсеивать — тоже тот же массив (важно для сравнения по ссылке).
+  assert.equal(pruneStaleErrors(errors, [{ firstT: 50 }]), errors);
+  assert.deepEqual(pruneStaleErrors([], [{ firstT: 200 }]), []);
 });

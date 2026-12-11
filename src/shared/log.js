@@ -5,12 +5,18 @@
 import { LOG_PREFIX, MESSAGE, STORAGE_KEYS } from './constants.js';
 import { api, promisify } from './platform.js';
 import { sanitizeData, serializeError } from './log-redact.js';
+import { createDebugLimiter } from './log-throttle.js';
 
 const FLUSH_DELAY_MS = 500;
 const FLUSH_BATCH = 20;
 const RETRY_DELAY_MS = 2000;
 const RETRY_LIMIT = 2;
 const QUEUE_LIMIT = 500;
+// Потолок debug-потока (report.md §4): одно и то же scope.event не чаще
+// раза в секунду. Всплески одинаковых записей выедали бюджет кольца за дни.
+// warn/error и ключевые переходы проходят без ограничений.
+const DEBUG_MIN_INTERVAL_MS = 1000;
+const allowDebug = createDebugLimiter(DEBUG_MIN_INTERVAL_MS);
 
 let context = typeof globalThis.window === 'undefined' ? 'bg' : 'page';
 let sink = null;
@@ -171,6 +177,7 @@ function record(level, scope, event, data) {
 }
 
 export function logDebug(scope, event, data) {
+  if (!allowDebug(scope, event)) return;
   if (debugEnabled === true) {
     record('debug', scope, event, data);
   } else if (debugEnabled === null) {

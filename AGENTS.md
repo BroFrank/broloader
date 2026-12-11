@@ -285,8 +285,8 @@ return 'hidden';                          // в баре ничего, упра�
 
 ### 10.1 Диагностический журнал («чёрный ящик»)
 
-- Все записи — только через `shared/log.js`: `logInfo`, `logWarn`, `logError`, `logErrorFrom`, `logDebug`. `warn`/`error` и ключевые переходы пишутся **всегда**, `debug` — только при флаге `debug` в `storage.local`. В обычном режиме консоль молчит.
-- Журнал локальный: кольцевой буфер в `storage.local` (`log:head`, `log:chunk:<n>`, `log:errors`), примерно 800 событий / 256 КБ / 100 ошибок. Никакой телеметрии и внешних отправок.
+- Все записи — только через `shared/log.js`: `logInfo`, `logWarn`, `logError`, `logErrorFrom`, `logDebug`. `warn`/`error` и ключевые переходы пишутся **всегда**, `debug` — только при флаге `debug` в `storage.local` и не чаще раза в секунду на одно `scope.event` (потолок потока, `shared/log-throttle.js`). В обычном режиме консоль молчит.
+- Журнал локальный: кольцевой буфер в `storage.local` (`log:head`, `log:chunk:<n>`, `log:errors`), примерно 800 событий / 256 КБ / 100 ошибок; буфер ошибок обрезается по окну кольца — записи старше самой старой записи кольца удаляются (`pruneStaleErrors`). Никакой телеметрии и внешних отправок.
 - Пишет только фон (`background/log-store.js`). Content/offscreen/popup присылают записи сообщением `LOG_APPEND`; popup для отчёта может читать storage напрямую.
 - В журнал не попадают query-параметры медиа-URL, токены, `visitorData`, API-ключи, cookies и полные названия видео. Чистка — `shared/log-redact.js`, тесты — `test/log.test.js`.
 - Отчёт Markdown + JSONL собирает `shared/log-report.js`; в popup кнопки «Скачать отчёт», «Копировать отчёт», «Очистить журнал», «Проверить страницу» и флаг подробного журнала.

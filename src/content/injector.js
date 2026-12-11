@@ -108,6 +108,8 @@ function cleanup() {
   removePortal();
   // Новое видео: polling должен иметь право стартовать заново.
   pollSucceeded = false;
+  // Пересозданный блок — новое событие: запись в журнал должна повториться.
+  lastInjectKey = null;
 }
 
 // Гарантирует, что блок есть в правильном якоре и контролы смонтированы.
@@ -152,19 +154,22 @@ function inject() {
   // Счётчик «попыток без якоря» обнуляем только при полном успехе:
   // иначе tries в сторожевых событиях врал бы после монтажа во fallback.
   if (anchorInfo.primary) missingCount = 0;
+  // Запись в журнал — только при смене состояния (report.md §4): повторный
+  // inject() с тем же ключом (всплеск observer, тик polling) молчит.
+  // Раньше каждая пачка мутаций писала debug-запись и выедала бюджет кольца.
   const key = `${videoId}|${action}|${anchorInfo.selector}`;
-  if (action !== 'reused' && key !== lastInjectKey) {
+  if (key !== lastInjectKey) {
     lastInjectKey = key;
-    logInfo('ui', 'inject', {
+    const payload = {
       videoId,
       selector: anchorInfo.selector,
       action,
       parentId: anchor.id || null,
       parentTag: anchor.tagName?.toLowerCase() ?? null,
       sinceLoadMs: Date.now() - STARTED_AT,
-    });
-  } else {
-    logDebug('ui', 'inject', { videoId, selector: anchorInfo.selector, action });
+    };
+    if (action === 'reused') logDebug('ui', 'inject', payload);
+    else logInfo('ui', 'inject', payload);
   }
   // Монтаж только во fallback — временный успех: настоящий якорь
   // (#top-level-buttons-computed) может появиться позже. Polling при этом
@@ -244,23 +249,33 @@ function onSpaEvent(event) {
   startPolling();
 }
 
-// MutationObserver: если блок или якорь перерисовались (A/B тесты, SPA).
+// MutationObserver: блок или якорь перерисовались (A/B тесты, SPA).
+// Коалесинг + троттлинг (report.md §4): всплеск мутаций на watch-странице
+// (20–30 за 1,5 с) раньше прогонял findAnchor()/inject() на каждом кадре,
+// и каждый прогон писал debug-запись. Теперь — не больше одного прохода за
+// OBSERVER_MIN_INTERVAL_MS; последняя мутация всплеска гарантированно
+// обрабатывается (отложенный проход), страницы без видео inject() не дёргают.
+const OBSERVER_MIN_INTERVAL_MS = 250;
 let observer = null;
 let observerScheduled = false;
+let lastObserverPass = 0;
+
+function scheduleObserverPass() {
+  if (observerScheduled) return;
+  const wait = Math.max(0, OBSERVER_MIN_INTERVAL_MS - (Date.now() - lastObserverPass));
+  observerScheduled = true;
+  setTimeout(() => {
+    observerScheduled = false;
+    lastObserverPass = Date.now();
+    // Главная, Shorts, поиск: видео нет, блок не монтируется — мутации не важны.
+    if (!parseVideoId(location.href)) return;
+    inject();
+  }, wait);
+}
+
 function startObserver() {
   if (observer) return;
-  observer = new MutationObserver(() => {
-    if (observerScheduled) return;
-    observerScheduled = true;
-    requestAnimationFrame(() => {
-      observerScheduled = false;
-      // inject() идемпотентен: перемонтирует блок, если YouTube его очистил,
-      // и переносит в лучший якорь (например, fallback → #top-level-buttons-computed),
-      // когда настоящий якорь появился позже. Раньше здесь обрабатывался только
-      // случай «блока совсем нет», поэтому блок оставался в скрытом шаблоне.
-      inject();
-    });
-  });
+  observer = new MutationObserver(() => scheduleObserverPass());
   observer.observe(document.body, { childList: true, subtree: true });
 }
 

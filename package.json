@@ -1,6 +1,6 @@
 {
   "name": "broloader",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "type": "module",
   "description": "Локальное расширение: скачивание видео и MP3 с YouTube прямо со страницы просмотра",

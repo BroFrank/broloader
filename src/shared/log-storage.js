@@ -92,6 +92,28 @@ export async function readLogSnapshot() {
 }
 
 /**
+ * Отсекает буфер ошибок по окну кольца (report.md §4): log:errors раньше
+ * подчинялся только лимиту записей (100), поэтому ошибки многодневной
+ * давности лежали рядом со свежими событиями отчёта.
+ * Ошибки старше самой старой записи кольца считаются протухшими.
+ * Если окно неизвестно (кольцо пусто или firstT не заполнен) — ничего
+ * не отсекаем; если ничего не отсеялось — возвращаем тот же массив.
+ * @param {Array<Record<string, unknown>>} errors
+ * @param {Array<{ firstT?: number }>} [chunks] — head.chunks
+ * @returns {Array<Record<string, unknown>>}
+ */
+export function pruneStaleErrors(errors, chunks) {
+  if (!Array.isArray(errors) || errors.length === 0) return Array.isArray(errors) ? errors : [];
+  const oldestT = (chunks ?? [])
+    .map((chunk) => Number(chunk?.firstT) || 0)
+    .filter((t) => t > 0)
+    .sort((a, b) => a - b)[0] ?? 0;
+  if (oldestT <= 0) return errors;
+  const kept = errors.filter((entry) => !Number.isFinite(entry?.t) || entry.t >= oldestT);
+  return kept.length === errors.length ? errors : kept;
+}
+
+/**
  * Удаляет все ключи журнала, включая осиротевшие чанки.
  */
 export async function clearLogSnapshot() {
