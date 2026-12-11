@@ -78,6 +78,7 @@ const previewHtml = `<!DOCTYPE html>
   globalThis.chrome = {
     runtime: {
       getManifest: () => ({ version: 'preview' }),
+      getURL: (path) => \`chrome-extension://preview/\${path ?? ''}\`,
       lastError: null,
       sendMessage: (message, callback) => {
         const reply = (data) => callback?.({ ok: true, data });
