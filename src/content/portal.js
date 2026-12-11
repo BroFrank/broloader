@@ -54,7 +54,9 @@ export function positionPortal(trigger) {
   const maxWidth = Math.max(120, viewportW - 8);
 
   // Ширина не меньше 200 px для читаемых пунктов, но не шире вьюпорта.
-  const width = Math.min(Math.max(Math.round(rect.width), 200), maxWidth);
+  // Минимум 260 px: пункт с подписью сверх лимита («MP3 320 · 244 МБ ·
+  // длиннее 2 ч») не должен обрезаться, но не шире вьюпорта.
+  const width = Math.min(Math.max(Math.round(rect.width), 260), maxWidth);
   portal.style.width = `${width}px`;
 
   // Высота считается после заполнения списка; CSS ограничивает её вьюпортом.

@@ -109,7 +109,16 @@
     "message": "no suitable formats found"
   },
   "errorTooBig": {
-    "message": "file exceeds the size limit"
+    "message": "file exceeds the 600 MB limit"
+  },
+  "errorTooLong": {
+    "message": "duration exceeds the MP3 limit"
+  },
+  "itemTooBig": {
+    "message": "over 600 MB"
+  },
+  "itemTooLong": {
+    "message": "over 2 h"
   },
   "errorCancelled": {
     "message": "download cancelled"

@@ -3,7 +3,7 @@
 import { api } from '../shared/platform.js';
 import { MESSAGE } from '../shared/constants.js';
 import { sendToBackground } from '../shared/messaging.js';
-import { formatMegabytes } from '../shared/bytes.js';
+import { formatDataSize } from '../shared/bytes.js';
 import { errorMessageKey } from '../shared/errors.js';
 import { logDebug, logInfo, logWarn } from '../shared/log.js';
 import { createPortal, hidePortal, positionPortal, removePortal, showPortal } from './portal.js';
@@ -33,10 +33,13 @@ function isRussian() {
   return api.i18n.getUILanguage().startsWith('ru');
 }
 
-// Один формат размера на весь интерфейс, но с локалью и подписью текущего языка.
+// Один формат размера на весь интерфейс, но с локалью и подписями текущего языка.
 function formatSize(bytes) {
   const ru = isRussian();
-  return formatMegabytes(bytes, { locale: ru ? 'ru-RU' : 'en-US', unit: ru ? 'МБ' : 'MB' });
+  return formatDataSize(bytes, {
+    locale: ru ? 'ru-RU' : 'en-US',
+    units: ru ? { mib: 'МБ', gib: 'ГБ' } : { mib: 'MB', gib: 'GB' },
+  });
 }
 
 function localizedError(error) {
@@ -284,6 +287,15 @@ function createCombobox(kind) {
       label.textContent = `${fmt.label} · ${formatSize(fmt.sizeBytes)}`;
 
       item.append(check, label);
+      // Сверхлимитный пункт не прячем и не блокируем: подпись объясняет,
+      // а клик получит понятную ошибку от фона (report.md, пункт 6).
+      if (fmt.tooBig || fmt.tooLong) {
+        item.classList.add('broloader-item-blocked');
+        const note = document.createElement('span');
+        note.className = 'broloader-item-note';
+        note.textContent = translate(fmt.tooLong ? 'itemTooLong' : 'itemTooBig');
+        item.appendChild(note);
+      }
       item.addEventListener('click', () => selectAt(index));
       item.addEventListener('mouseenter', () => {
         if (!activeList || activeList.combobox !== cb) return;
@@ -417,10 +429,14 @@ function createCombobox(kind) {
    */
   function setFormats(list) {
     cb.formats = Array.isArray(list) ? list : [];
+    // По умолчанию — первый пункт в пределах лимита: первое нажатие не
+    // должно сразу упираться в TOO_BIG (report.md, пункт 6).
+    const isBlocked = (format) => Boolean(format.tooBig || format.tooLong);
     const preferred = kind === 'audio'
-      ? cb.formats.find((format) => format.id === DEFAULT_AUDIO_ID) ?? cb.formats[0]
-      : cb.formats[0];
-    cb.selectedId = preferred?.id ?? null;
+      ? cb.formats.find((format) => format.id === DEFAULT_AUDIO_ID && !isBlocked(format))
+        ?? cb.formats.find((format) => !isBlocked(format))
+      : cb.formats.find((format) => !isBlocked(format));
+    cb.selectedId = (preferred ?? cb.formats[0])?.id ?? null;
 
     logInfo('ui', 'formats', {
       kind,

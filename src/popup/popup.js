@@ -1,4 +1,4 @@
-import { formatMegabytes } from '../shared/bytes.js';
+import { formatDataSize } from '../shared/bytes.js';
 import { MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { errorMessageKey } from '../shared/errors.js';
 import { collectLogEnvironment } from '../shared/log-env.js';
@@ -34,7 +34,10 @@ function isRussian() {
 
 function formatSize(bytes) {
   const ru = isRussian();
-  return formatMegabytes(bytes, { locale: ru ? 'ru-RU' : 'en-US', unit: ru ? 'МБ' : 'MB' });
+  return formatDataSize(bytes, {
+    locale: ru ? 'ru-RU' : 'en-US',
+    units: ru ? { mib: 'МБ', gib: 'ГБ' } : { mib: 'MB', gib: 'GB' },
+  });
 }
 
 function localizedError(error) {
@@ -112,8 +115,13 @@ function fillSelect(select, options) {
   select.appendChild(placeholder);
   for (const option of options) {
     const item = document.createElement('option');
+    // Сверхлимитный пункт виден, но не выбирается: клик дал бы ошибку (report.md, п. 6).
+    const blocked = Boolean(option.tooBig || option.tooLong);
     item.value = option.id;
-    item.textContent = `${option.label} · ${formatSize(option.sizeBytes)}`;
+    item.textContent = blocked
+      ? `${option.label} · ${formatSize(option.sizeBytes)} · ${translate(option.tooLong ? 'itemTooLong' : 'itemTooBig')}`
+      : `${option.label} · ${formatSize(option.sizeBytes)}`;
+    item.disabled = blocked;
     select.appendChild(item);
   }
   select.value = '';

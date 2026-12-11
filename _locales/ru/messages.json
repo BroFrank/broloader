@@ -109,7 +109,16 @@
     "message": "подходящие форматы не найдены"
   },
   "errorTooBig": {
-    "message": "файл больше лимита"
+    "message": "файл больше 600 МБ"
+  },
+  "errorTooLong": {
+    "message": "длительность больше лимита MP3"
+  },
+  "itemTooBig": {
+    "message": "больше 600 МБ"
+  },
+  "itemTooLong": {
+    "message": "длиннее 2 ч"
   },
   "errorCancelled": {
     "message": "загрузка отменена"

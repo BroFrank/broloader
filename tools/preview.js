@@ -74,6 +74,20 @@ const previewHtml = `<!DOCTYPE html>
   const MESSAGES = ${JSON.stringify(ruMessages)};
   const listeners = [];
   const jobs = new Map();
+  const VIDEO_PREVIEW = [
+    // Сверхлимитный пункт для проверки пометки в списке (report.md, п. 6).
+    { id: '1440p', label: '1440p', kind: 'video', sizeBytes: 4724464025, tooBig: true },
+    { id: '1080p', label: '1080p', kind: 'video', sizeBytes: 119550750 + 3791401 },
+    { id: '720p', label: '720p', kind: 'video', sizeBytes: 50437025 + 3791401 },
+    { id: '480p', label: '480p', kind: 'video', sizeBytes: 30586155 + 3791401 },
+    { id: '360p', label: '360p', kind: 'video', sizeBytes: 20 * 1024 * 1024 },
+    { id: '240p', label: '240p', kind: 'video', sizeBytes: 6868906 + 3791401 },
+  ];
+  const AUDIO_PREVIEW = [
+    { id: 'mp3_128', label: 'MP3 128', kind: 'audio', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
+    { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
+    { id: 'mp3_320', label: 'MP3 320', kind: 'audio', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
+  ];
 
   globalThis.chrome = {
     runtime: {
@@ -86,18 +100,8 @@ const previewHtml = `<!DOCTYPE html>
           reply({
             title: 'HANABIE. - Spicy Queen',
             durationMs: 234200,
-            video: [
-              { id: '1080p', label: '1080p', kind: 'video', sizeBytes: 119550750 + 3791401 },
-              { id: '720p', label: '720p', kind: 'video', sizeBytes: 50437025 + 3791401 },
-              { id: '480p', label: '480p', kind: 'video', sizeBytes: 30586155 + 3791401 },
-              { id: '360p', label: '360p', kind: 'video', sizeBytes: 20 * 1024 * 1024 },
-              { id: '240p', label: '240p', kind: 'video', sizeBytes: 6868906 + 3791401 },
-            ],
-            audio: [
-              { id: 'mp3_128', label: 'MP3 128', kind: 'audio', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
-              { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
-              { id: 'mp3_320', label: 'MP3 320', kind: 'audio', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
-            ],
+            video: VIDEO_PREVIEW,
+            audio: AUDIO_PREVIEW,
           });
           return;
         }
@@ -107,6 +111,19 @@ const previewHtml = `<!DOCTYPE html>
         }
         if (message.type === 'start_job') {
           const { kind, id } = message.payload || {};
+          const list = kind === 'audio' ? AUDIO_PREVIEW : VIDEO_PREVIEW;
+          const fmt = list.find((option) => option.id === id);
+          // Фон тоже отказывает сверхлимитным: так же ведёт себя настоящий background.
+          if (fmt && (fmt.tooBig || fmt.tooLong)) {
+            callback?.({
+              ok: false,
+              error: {
+                code: fmt.tooLong ? 'TOO_LONG' : 'TOO_BIG',
+                message: fmt.tooLong ? 'длительность больше лимита MP3' : 'файл больше 600 МБ',
+              },
+            });
+            return;
+          }
           const jobId = kind + '-' + id + '-' + Date.now();
           let progress = 0;
           const interval = setInterval(() => {

@@ -223,6 +223,19 @@ html[dark] {
   white-space: nowrap;
 }
 
+/* Сверхлимитный пункт: притушен, справа — причина (report.md, пункт 6). */
+.broloader-item-blocked {
+  opacity: .6;
+}
+
+.broloader-item-note {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 12px;
+  opacity: .85;
+}
+
 /* --- prefers-reduced-motion --- */
 
 @media (prefers-reduced-motion: reduce) {
