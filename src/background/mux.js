@@ -3,7 +3,7 @@
 import { createFile, DataStream } from 'mp4box';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo } from '../shared/log.js';
-import { fetchStream } from './fetch-file.js';
+import { fetchStream, fetchWhole } from './fetch-file.js';
 
 const BATCH_SAMPLES = 256;
 const BATCH_BYTES = 1024 * 1024;
@@ -180,6 +180,7 @@ async function ingestStream({
   url,
   expectedBytes,
   signal,
+  noRange = false,
   out,
   kind,
   createTrack,
@@ -220,15 +221,25 @@ async function ingestStream({
   };
 
   let offset = 0;
-  const stream = fetchStream({
-    url,
-    expectedBytes,
-    signal,
-    onProgress: ({ received, total }) => {
-      bytesReceived = received;
-      onBytes?.(received, total || expectedBytes || received);
-    },
-  });
+  const stream = noRange
+    ? fetchWhole({
+        url,
+        expectedBytes,
+        signal,
+        onProgress: ({ received, total }) => {
+          bytesReceived = received;
+          onBytes?.({ received, total });
+        },
+      })
+    : fetchStream({
+        url,
+        expectedBytes,
+        signal,
+        onProgress: ({ received, total }) => {
+          bytesReceived = received;
+          onBytes?.({ received, total });
+        },
+      });
 
   for await (const buffer of stream) {
     if (signal?.aborted) throw abortError();
@@ -276,7 +287,10 @@ export function progressMapper(onProgress, from, to, expectedBytes) {
 
 /**
  * Скачивает video+audio и склеивает их в MP4.
- * @param {{ video: { url: string, contentLength?: number }, audio: { url: string, contentLength?: number } }} payload
+ * @param {{
+ *   video: { url: string, contentLength?: number, noRange?: boolean },
+ *   audio: { url: string, contentLength?: number, noRange?: boolean },
+ * }} payload
  * @param {{ signal?: AbortSignal, onProgress?: (progress: number) => void }} [options]
  * @returns {Promise<{ blobUrl: string, sizeBytes: number }>}
  */
@@ -298,6 +312,7 @@ export async function runMux(payload, { signal, onProgress } = {}) {
     url: payload.video.url,
     expectedBytes: payload.video.contentLength,
     signal,
+    noRange: payload.video.noRange === true,
     out,
     kind: 'video',
     createTrack: addVideoTrack,
@@ -316,6 +331,7 @@ export async function runMux(payload, { signal, onProgress } = {}) {
     url: payload.audio.url,
     expectedBytes: payload.audio.contentLength,
     signal,
+    noRange: payload.audio.noRange === true,
     out,
     kind: 'audio',
     createTrack: addAudioTrack,
@@ -348,7 +364,9 @@ export async function runMux(payload, { signal, onProgress } = {}) {
 
 /**
  * Скачивает один muxed-поток и отдаёт как Blob (без mp4box).
- * @param {{ url: string, contentLength?: number }} payload
+ * noRange: поток тянется одним запросом без Range — ссылки клиента ANDROID
+ * отдают 403 на повторные Range-запросы (AGENTS.md §8).
+ * @param {{ url: string, contentLength?: number, noRange?: boolean }} payload
  * @param {{ signal?: AbortSignal, onProgress?: (progress: number) => void }} [options]
  * @returns {Promise<{ blobUrl: string, sizeBytes: number }>}
  */
@@ -357,13 +375,20 @@ export async function runFetch(payload, { signal, onProgress } = {}) {
   const parts = [];
   const expectedBytes = payload.contentLength;
   const startedAt = Date.now();
-  logInfo('fetch', 'start', { expectedBytes: expectedBytes ?? null });
-  const stream = fetchStream({
-    url: payload.url,
-    expectedBytes,
-    signal,
-    onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
-  });
+  logInfo('fetch', 'start', { expectedBytes: expectedBytes ?? null, noRange: payload.noRange === true });
+  const stream = payload.noRange === true
+    ? fetchWhole({
+        url: payload.url,
+        expectedBytes,
+        signal,
+        onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
+      })
+    : fetchStream({
+        url: payload.url,
+        expectedBytes,
+        signal,
+        onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
+      });
 
   for await (const buffer of stream) {
     if (signal?.aborted) throw abortError();

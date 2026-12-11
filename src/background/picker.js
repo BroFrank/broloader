@@ -110,6 +110,21 @@ export function pickMuxed(formats) {
 }
 
 /**
+ * Следующее меньшее качество: fallback, когда сетевой сбой рвёт загрузку
+ * конкретного потока (разбор лога 10.12, пункт 1). Пусто, если ниже нечего.
+ * @param {Array<Record<string, any>>} options пункты video-списка
+ * @param {Record<string, any>} current выбранный пункт
+ */
+export function pickLowerVideoOption(options, current) {
+  const height = Number(current?.height) || 0;
+  if (height <= 0) return null;
+  const lower = (Array.isArray(options) ? options : [])
+    .filter((option) => option?.kind === 'video' && Number(option?.height) < height)
+    .sort((a, b) => Number(b.height) - Number(a.height));
+  return lower[0] ?? null;
+}
+
+/**
  * Строит пункты списка. В пункте видео лежит готовый план задачи,
  * в пункте аудио — исходный поток и битрейт MP3.
  * @param {import('./formats.js').Player} player

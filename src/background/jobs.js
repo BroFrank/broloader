@@ -9,12 +9,18 @@ import { api, isFirefox } from '../shared/platform.js';
 import { cancelDownload, saveFile } from './download.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
-import { buildFormatOptions, describeFormats, findOption, isTooBig, publicOptions } from './picker.js';
+import { buildFormatOptions, describeFormats, findOption, isTooBig, pickLowerVideoOption, publicOptions } from './picker.js';
 import { resolvePlayer } from './youtube-api.js';
 
 const ACTIVE_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
 const STALL_MS = 25000;
 const STALL_CHECK_MS = 10000;
+// Сетевой сбой конкретного потока: пробуем следующее меньшее качество,
+// чтобы пользователь не ждал один и тот же 1080p заново (разбор лога, пункт 1).
+const FALLBACK_CODES = new Set([ERROR_CODES.NETWORK, ERROR_CODES.TIMEOUT]);
+// Одна попытка — один прогон: повторный резолв после 403 плюс fallback
+// по качества. Пять — чтобы вся цепочка высот (1080…240) уместилась.
+const MAX_ATTEMPTS = 5;
 
 const jobs = new Map();
 const pendingTasks = new Map();
@@ -373,10 +379,10 @@ async function retryPlan(job, option) {
   const fresh = findOption(list, job.optionId);
   if (!fresh) throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'формат исчез после повтора');
   job.title = player.title;
-  return { player, option: fresh };
+  return { player, option: fresh, list };
 }
 
-async function runJob(job, option) {
+async function runJob(job, option, videoOptions = []) {
   const controller = new AbortController();
   job.controller = controller;
   job.stage = 'prepare';
@@ -392,9 +398,11 @@ async function runJob(job, option) {
 
   try {
     let currentOption = option;
+    let currentList = videoOptions;
     let output = null;
+    let lastError = null;
 
-    for (let attempt = 0; attempt < 2 && !output; attempt += 1) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS && !output; attempt += 1) {
       try {
         if (job.kind === 'video') {
           if (currentOption.muxed) {
@@ -406,6 +414,7 @@ async function runJob(job, option) {
                 jobId: job.id,
                 url: currentOption.video.url,
                 contentLength: currentOption.video.contentLength,
+                noRange: currentOption.video.noRange === true,
               },
               runFetch,
             );
@@ -419,10 +428,12 @@ async function runJob(job, option) {
                 video: {
                   url: currentOption.video.url,
                   contentLength: currentOption.video.contentLength,
+                  noRange: currentOption.video.noRange === true,
                 },
                 audio: {
                   url: currentOption.audio.url,
                   contentLength: currentOption.audio.contentLength,
+                  noRange: currentOption.audio.noRange === true,
                 },
               },
               runMux,
@@ -438,6 +449,7 @@ async function runJob(job, option) {
               audio: {
                 url: currentOption.audio.url,
                 contentLength: currentOption.audio.contentLength,
+                noRange: currentOption.audio.noRange === true,
               },
               bitrateKbps: currentOption.bitrateKbps,
             },
@@ -445,27 +457,62 @@ async function runJob(job, option) {
           );
         }
       } catch (error) {
-        const retryable = error?.code === ERROR_CODES.FORBIDDEN;
-        if (!retryable || attempt > 0 || controller.signal.aborted) throw error;
+        if (controller.signal.aborted) throw error;
+        lastError = error;
+        const code = error?.code ?? null;
+
         // Ссылка googlevideo истекла: один повторный резолв (AGENTS.md §8.3).
-        logWarn('job', 'retry', {
-          jobId: job.id,
-          kind: job.kind,
-          stage: job.stage,
-          attempt,
-          code: error?.code ?? null,
-          progress: Math.round(job.progress ?? 0),
-          option: optionLog(currentOption),
-        });
-        const fresh = await retryPlan(job, currentOption);
-        currentOption = fresh.option;
-        logInfo('job', 'retry_plan', { jobId: job.id, option: optionLog(currentOption) });
-        updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
+        if (code === ERROR_CODES.FORBIDDEN && attempt === 0) {
+          logWarn('job', 'retry', {
+            jobId: job.id,
+            kind: job.kind,
+            stage: job.stage,
+            attempt,
+            code,
+            progress: Math.round(job.progress ?? 0),
+            option: optionLog(currentOption),
+          });
+          const fresh = await retryPlan(job, currentOption);
+          currentOption = fresh.option;
+          currentList = fresh.list;
+          logInfo('job', 'retry_plan', { jobId: job.id, option: optionLog(currentOption) });
+          updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
+          continue;
+        }
+
+        // Сетевой сбой потока: следующий меньший формат вместо повторного
+        // того же 1080p (разбор лога 10.12, пункт 1). На последней попытке
+        // fallback бессмысленен — пробрасываем ошибку с деталями.
+        if (job.kind === 'video' && FALLBACK_CODES.has(code) && attempt + 1 < MAX_ATTEMPTS) {
+          const lower = pickLowerVideoOption(currentList, currentOption);
+          if (lower) {
+            logWarn('job', 'fallback', {
+              jobId: job.id,
+              kind: job.kind,
+              stage: job.stage,
+              attempt,
+              code,
+              from: currentOption.id,
+              to: lower.id,
+              progress: Math.round(job.progress ?? 0),
+            });
+            currentOption = lower;
+            job.optionId = lower.id;
+            job.label = lower.label;
+            job.bytes = lower.sizeBytes;
+            updateJob(job, { state: 'downloading', progress: 1 });
+            continue;
+          }
+        }
+
+        throw error;
       }
     }
 
     if (!output?.blobUrl) {
-      throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, 'не удалось подготовить файл');
+      // Цикл исчерпан: важнее последняя настоящая ошибка (с offset/attempt),
+      // чем общий DOWNLOAD_FAILED.
+      throw lastError ?? new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, 'не удалось подготовить файл');
     }
 
     job.blobUrl = output.blobUrl;
@@ -605,7 +652,7 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
 
   // Даём ответу START_JOB уйти в content script раньше первого прогресса.
   setTimeout(() => {
-    void runJob(job, option);
+    void runJob(job, option, kind === 'video' ? options.video : []);
   }, 0);
 
   return { jobId: job.id, bytes: option.sizeBytes };

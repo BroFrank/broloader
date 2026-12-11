@@ -5,6 +5,7 @@ import {
   findOption,
   isTooBig,
   pickAudioSource,
+  pickLowerVideoOption,
   publicOptions,
   streamBytes,
 } from '../src/background/picker.js';
@@ -181,4 +182,15 @@ test('findOption и isTooBig', () => {
   assert.equal(findOption(video, '1440p'), null);
   assert.equal(isTooBig(601 * 1024 * 1024), true);
   assert.equal(isTooBig(10 * 1024 * 1024), false);
+});
+
+test('pickLowerVideoOption: следующий меньший пункт, ниже 240p — null', () => {
+  const { video } = buildFormatOptions(makePlayer());
+  const from1080 = pickLowerVideoOption(video, findOption(video, '1080p'));
+  assert.equal(from1080?.id, '720p');
+  const from360 = pickLowerVideoOption(video, findOption(video, '360p'));
+  assert.equal(from360?.id, '240p');
+  assert.equal(pickLowerVideoOption(video, findOption(video, '240p')), null);
+  assert.equal(pickLowerVideoOption([], findOption(video, '1080p')), null);
+  assert.equal(pickLowerVideoOption(video, null), null);
 });

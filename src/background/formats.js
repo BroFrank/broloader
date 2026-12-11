@@ -20,6 +20,7 @@
  *   url: string|null,
  *   initRange: { start: number, end: number }|null,
  *   indexRange: { start: number, end: number }|null,
+ *   noRange: boolean,
  * }} Format
  */
 
@@ -60,9 +61,11 @@ function toNumber(value) {
 /**
  * @param {Record<string, unknown>} raw
  * @param {number} fallbackDurationMs
+ * @param {boolean} [noRangeDefault] поток качается без Range (клиент ANDROID
+ *   отдаёт 403 на повторные Range-запросы, AGENTS.md §8)
  * @returns {Format}
  */
-export function normalizeFormat(raw, fallbackDurationMs = 0) {
+export function normalizeFormat(raw, fallbackDurationMs = 0, noRangeDefault = false) {
   const mimeType = String(raw.mimeType ?? '');
   const { type, container, codecs } = parseMime(mimeType);
   const hasAudioCodec = codecs.some((codec) => AUDIO_CODEC.test(codec));
@@ -91,6 +94,8 @@ export function normalizeFormat(raw, fallbackDurationMs = 0) {
     url: typeof raw.url === 'string' && raw.url ? raw.url : null,
     initRange: raw.initRange ?? null,
     indexRange: raw.indexRange ?? null,
+    // Явное поле raw приоритетно: добор muxed помечает источник сам.
+    noRange: typeof raw.noRange === 'boolean' ? raw.noRange : noRangeDefault === true,
   };
 }
 
@@ -111,9 +116,12 @@ export function normalizePlayer(data, client) {
     ...(Array.isArray(streaming.adaptiveFormats) ? streaming.adaptiveFormats : []),
   ];
 
+  // Ссылки клиента ANDROID живут один запрос: весь поток тянется без Range.
+  const noRangeDefault = client === 'ANDROID';
+
   const formats = rawFormats
     .filter((raw) => raw && Number.isFinite(Number(raw.itag)))
-    .map((raw) => normalizeFormat(raw, durationMs))
+    .map((raw) => normalizeFormat(raw, durationMs, noRangeDefault))
     .filter((format) => format.url);
 
   return {

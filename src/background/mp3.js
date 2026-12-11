@@ -3,7 +3,7 @@
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo } from '../shared/log.js';
 import { lamejs } from '../vendor/lamejs/lame.all.js';
-import { collectStream, fetchStream } from './fetch-file.js';
+import { collectStream, fetchStream, fetchWhole } from './fetch-file.js';
 
 const SAMPLE_RATE = 44100;
 const MP3_BLOCK = 1152; // кадр MPEG-1 Layer III
@@ -123,7 +123,7 @@ export async function encodeMp3(buffer, bitrateKbps, onProgress, signal) {
 
 /**
  * Скачивает аудио-поток, декодирует и кодирует MP3.
- * @param {{ audio: { url: string, contentLength?: number }, bitrateKbps: number }} payload
+ * @param {{ audio: { url: string, contentLength?: number, noRange?: boolean }, bitrateKbps: number }} payload
  * @param {{ signal?: AbortSignal, onProgress?: (progress: number) => void }} [options]
  * @returns {Promise<{ blobUrl: string, sizeBytes: number }>}
  */
@@ -138,16 +138,14 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
     bitrateKbps,
     contentLength: audio.contentLength ?? null,
   });
+  const onBytes = ({ received, total }) => {
+    const size = Number(total) || Number(audio.contentLength) || 0;
+    if (size > 0) onProgress?.(Math.min(40, (40 * received) / size));
+  };
   const source = await collectStream(
-    fetchStream({
-      url: audio.url,
-      expectedBytes: audio.contentLength,
-      signal,
-      onProgress: ({ received, total }) => {
-        const size = Number(total) || Number(audio.contentLength) || 0;
-        if (size > 0) onProgress?.(Math.min(40, (40 * received) / size));
-      },
-    }),
+    audio.noRange === true
+      ? fetchWhole({ url: audio.url, expectedBytes: audio.contentLength, signal, onProgress: onBytes })
+      : fetchStream({ url: audio.url, expectedBytes: audio.contentLength, signal, onProgress: onBytes }),
   );
   if (signal?.aborted) throw abortError();
   if (source.byteLength === 0) throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'пустой аудио-поток');

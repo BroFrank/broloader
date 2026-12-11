@@ -80,6 +80,12 @@ function hasDirectFormats(data) {
   return directFormatStats(data).withUrl > 0;
 }
 
+function muxedWithUrl(data) {
+  return (data?.streamingData?.formats ?? []).filter(
+    (format) => typeof format?.url === 'string' && format.url,
+  );
+}
+
 function mapStatus(status) {
   if (status === 'LOGIN_REQUIRED' || status === 'AGE_VERIFICATION_REQUIRED') {
     return ERROR_CODES.LOGIN_REQUIRED;
@@ -139,7 +145,7 @@ async function resolveVisitor() {
   }
 }
 
-async function requestClient(videoId, client, visitor) {
+async function requestClient(videoId, client, visitor, { requireDirect = true } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const key = visitor?.apiKey || WEB_KEY;
@@ -192,7 +198,8 @@ async function requestClient(videoId, client, visitor) {
     if (data?.videoDetails?.isLive) {
       throw new BroLoaderError(ERROR_CODES.UNPLAYABLE, 'прямой эфир не скачивается');
     }
-    if (!hasDirectFormats(data)) {
+    // requireDirect:false нужен добору muxed: ответ годится даже без адаптивных ссылок.
+    if (requireDirect && !hasDirectFormats(data)) {
       throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `InnerTube ${client.name}: только SABR`);
     }
     return data;
@@ -205,6 +212,49 @@ async function requestClient(videoId, client, visitor) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// VISIONOS перестал отдавать muxed itag 18 (лог 10.12: byKind.muxed = 0 во
+// всех ответах), и быстрый путь «один файл без склейки» стал недостижим.
+// Если выигравший клиент не дал muxed — добираем у следующего в цепочке:
+// IOS отдаёт ссылки с рабочим Range, ANDROID — только одним запросом (noRange).
+async function topUpMuxed(videoId, data, primaryName, visitor) {
+  if (muxedWithUrl(data).length > 0) return data;
+
+  for (const client of CLIENTS) {
+    if (client.name === primaryName) continue;
+    // Без visitor data VISIONOS предсказуемо получит LOGIN_REQUIRED.
+    if (client.name === 'VISIONOS' && !visitor?.visitorData) continue;
+
+    const startedAt = Date.now();
+    try {
+      const extra = await requestClient(videoId, client, visitor, { requireDirect: false });
+      const formats = muxedWithUrl(extra);
+      if (formats.length === 0) {
+        logInfo('innertube', 'topup_empty', { videoId, client: client.name });
+        continue;
+      }
+      for (const format of formats) format.noRange = client.name === 'ANDROID';
+      const streaming = (data.streamingData = data.streamingData ?? {});
+      streaming.formats = [...(Array.isArray(streaming.formats) ? streaming.formats : []), ...formats];
+      logInfo('innertube', 'muxed_topup', {
+        videoId,
+        from: client.name,
+        added: formats.length,
+        ms: Date.now() - startedAt,
+      });
+      break;
+    } catch (error) {
+      logWarn('innertube', 'topup_fail', {
+        videoId,
+        client: client.name,
+        ms: Date.now() - startedAt,
+        code: error?.code ?? null,
+        message: error?.message ?? String(error),
+      });
+    }
+  }
+  return data;
 }
 
 /**
@@ -235,6 +285,7 @@ export async function fetchPlayerResponse(videoId, { force = false } = {}) {
     const startedAt = Date.now();
     try {
       const data = await requestClient(videoId, client, visitor);
+      await topUpMuxed(videoId, data, client.name, visitor);
       const stats = directFormatStats(data);
       logInfo('innertube', 'client_ok', {
         videoId,
