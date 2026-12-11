@@ -72,6 +72,10 @@ function buildSummary(entries, errors) {
   const inject = lastEvent(entries, 'ui.inject');
   const missing = lastEvent(entries, 'ui.anchor_missing');
   const exhausted = lastEvent(entries, 'ui.retry_exhausted');
+  // Сторожевое событие об инъекции — то, что свежее из двух.
+  const injectionProblem = missing && exhausted
+    ? (missing.t >= exhausted.t ? missing : exhausted)
+    : (missing ?? exhausted);
   const mode = lastEvent(entries, 'ui.mode');
   const state = lastEvent(entries, 'ui.state');
   const formats = lastEvent(entries, 'formats.options') ?? lastEvent(entries, 'ui.formats_loaded');
@@ -97,14 +101,31 @@ function buildSummary(entries, errors) {
     lines.push('Контент-скрипт: записи о запуске нет — возможно, скрипт не внедрился.');
   }
 
-  if (missing || exhausted) {
-    const data = dataOf(exhausted ?? missing);
+  // Разделяем три случая (report.md §3/§5): блок смонтирован (свежая инъекция
+  // важнее старого сторожа), сторож свежее — и в нём videoId null («нет видео»,
+  // например главная) либо настоящий якорь так и не появился.
+  if (inject && (!injectionProblem || inject.t > injectionProblem.t)) {
     lines.push(
-      `Инъекция: якорь не найден (watchMetadata=${short(data.watchMetadata)}, `
-      + `topButtons=${short(data.topButtons)}, попыток=${short(data.tries)})`.replace(/\s+/g, ' '),
+      `Инъекция: блок смонтирован через ${short(dataOf(inject).selector)} `
+      + `(видео=${short(dataOf(inject).videoId)}, ${clockOf(inject.t)} UTC).`,
     );
-  } else if (inject) {
-    lines.push(`Инъекция: блок смонтирован через ${short(dataOf(inject).selector)}.`);
+  } else if (injectionProblem) {
+    const data = dataOf(injectionProblem);
+    const problemKey = eventKey(injectionProblem);
+    if (!data.videoId) {
+      lines.push(
+        `Инъекция: на странице нет видео — блок не монтировался это норма `
+        + `(${problemKey}, ${clockOf(injectionProblem.t)} UTC, страница=${short(data.page, 60)}).`,
+      );
+    } else {
+      lines.push(
+        `Инъекция: якорь не найден (видео=${short(data.videoId)}, `
+        + `причина=${short(data.reason ?? 'unknown')}, `
+        + `watchMetadata=${short(data.watchMetadata)}, `
+        + `topButtons=${short(data.topButtons)}, попыток=${short(data.tries)}, `
+        + `${clockOf(injectionProblem.t)} UTC)`.replace(/\s+/g, ' '),
+      );
+    }
   }
 
   if (mode) {

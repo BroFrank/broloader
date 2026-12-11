@@ -290,7 +290,7 @@ return 'hidden';                          // в баре ничего, упра�
 - Пишет только фон (`background/log-store.js`). Content/offscreen/popup присылают записи сообщением `LOG_APPEND`; popup для отчёта может читать storage напрямую.
 - В журнал не попадают query-параметры медиа-URL, токены, `visitorData`, API-ключи, cookies и полные названия видео. Чистка — `shared/log-redact.js`, тесты — `test/log.test.js`.
 - Отчёт Markdown + JSONL собирает `shared/log-report.js`; в popup кнопки «Скачать отчёт», «Копировать отчёт», «Очистить журнал», «Проверить страницу» и флаг подробного журнала.
-- Сторожевые события: `ui.anchor_missing` и `ui.retry_exhausted` (блок не появляется), `job.stalled` (25 с без прогресса), `popup.probe`/`popup.probe_failed` (content script не отвечает), `save.interrupted` (сбой downloads API).
+- Сторожевые события: `ui.anchor_missing` и `ui.retry_exhausted` (блок не появляется на странице с `videoId`; на главной и в Shorts polling не запускается; у `anchor_missing` есть `reason` — `no_anchor`/`no_top_buttons`), `job.stalled` (25 с без прогресса), `popup.probe`/`popup.probe_failed` (content script не отвечает), `save.interrupted` (сбой downloads API).
 - События именуются `<scope>.<event>`: `ui.inject`, `ui.state`, `formats.options`, `player.resolved`, `innertube.client_fail`, `job.error`, `mux.*`, `mp3.*`, `save.*`.
 
 ---

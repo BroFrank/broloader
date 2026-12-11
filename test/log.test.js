@@ -92,7 +92,7 @@ test('buildReport: собирает итог, таймлайн и не проп�
       lvl: 'warn',
       scope: 'ui',
       event: 'anchor_missing',
-      data: { watchMetadata: true, topButtons: 0, tries: 12 },
+      data: { videoId: 'dcKxYScvUsU', watchMetadata: true, topButtons: 0, reason: 'no_top_buttons', tries: 12 },
     },
     {
       t: 1_700_000_002_000,
@@ -132,6 +132,7 @@ test('buildReport: собирает итог, таймлайн и не проп�
   assert.match(report.markdown, /# BroLoader diagnostics/);
   assert.match(report.markdown, /Версия: 0\.3\.0/);
   assert.match(report.markdown, /Инъекция: якорь не найден/);
+  assert.match(report.markdown, /видео=dcKxYScvUsU, причина=no_top_buttons/);
   assert.match(report.markdown, /Последняя ошибка: error/);
   assert.match(report.markdown, /DOWNLOAD_FAILED/);
   assert.ok(!report.markdown.includes('Секретное название'));
@@ -141,4 +142,57 @@ test('buildReport: собирает итог, таймлайн и не проп�
   const jsonl = buildJsonl(report.entries);
   assert.equal(jsonl.split('\n').length, 3);
   assert.ok(!jsonl.includes('Секретное название'));
+});
+
+test('buildReport: сторож без videoId — «нет видео», а не «якорь не найден»', () => {
+  const entries = [
+    {
+      t: 1_700_000_000_000,
+      seq: 1,
+      sid: 'session-1',
+      ctx: 'content',
+      lvl: 'warn',
+      scope: 'ui',
+      event: 'retry_exhausted',
+      // Главная/Shorts: polling раньше жёг попытки и писал ложный сторож.
+      data: { videoId: null, page: 'https://www.youtube.com/', watchMetadata: false, topButtons: 0, tries: 101 },
+    },
+  ];
+
+  const report = buildReport({ entries, errors: [], meta: {} });
+  assert.match(report.markdown, /Инъекция: на странице нет видео/);
+  assert.match(report.markdown, /ui\.retry_exhausted/);
+  assert.ok(!report.markdown.includes('якорь не найден'));
+});
+
+test('buildReport: свежая инъекция важнее старого сторожа', () => {
+  const entries = [
+    {
+      t: 1_700_000_000_000,
+      seq: 1,
+      sid: 'session-1',
+      ctx: 'content',
+      lvl: 'warn',
+      scope: 'ui',
+      event: 'retry_exhausted',
+      // Ложный сторож с главной...
+      data: { videoId: null, page: 'https://www.youtube.com/', watchMetadata: false, topButtons: 0, tries: 101 },
+    },
+    {
+      t: 1_700_000_005_000,
+      seq: 2,
+      sid: 'session-1',
+      ctx: 'content',
+      lvl: 'info',
+      scope: 'ui',
+      event: 'inject',
+      // ...и уже смонтированный блок на watch-странице.
+      data: { videoId: '1xL6guJphYg', selector: 'ytd-menu-renderer', action: 'created' },
+    },
+  ];
+
+  const report = buildReport({ entries, errors: [], meta: {} });
+  assert.match(report.markdown, /Инъекция: блок смонтирован через ytd-menu-renderer/);
+  assert.ok(!report.markdown.includes('Инъекция: якорь не найден'));
+  assert.ok(!report.markdown.includes('на странице нет видео'));
 });

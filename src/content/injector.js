@@ -15,6 +15,13 @@ let missingLoggedAt = 0;
 let missingCount = 0;
 let lastInjectKey = null;
 
+// Состояние polling'а. Не стартует без videoId: раньше он крутился на главной
+// и в Shorts и писал ложный retry_exhausted (report.md §3).
+let pollTimer = null;
+let pollSlowTimer = null;
+let pollRetries = 0;
+let pollSucceeded = false;
+
 // Якорь валиден, только если он видим (AGENTS.md §7): ytd-watch-metadata на
 // главной и каналах существует как скрытый шаблон, его #actions-inner имеет
 // высоту 0 — монтаж в такой шаблон оставлял контролы невидимыми до перезагрузки.
@@ -68,7 +75,7 @@ function domSnapshot(anchorInfo = null) {
 }
 
 // Не засоряем журнал: первое предупреждение — через 2 с, дальше не чаще раза в 10 с.
-function noteMissingAnchor(anchorInfo) {
+function noteMissingAnchor(anchorInfo, reason) {
   missingCount += 1;
   const now = Date.now();
   if (now - STARTED_AT < 2000) return;
@@ -76,6 +83,7 @@ function noteMissingAnchor(anchorInfo) {
   missingLoggedAt = now;
   logWarn('ui', 'anchor_missing', {
     ...domSnapshot(anchorInfo),
+    reason,
     tries: missingCount,
   });
 }
@@ -98,6 +106,8 @@ function cleanup() {
   const oldBlock = document.getElementById(BLOCK_ID);
   if (oldBlock) oldBlock.remove();
   removePortal();
+  // Новое видео: polling должен иметь право стартовать заново.
+  pollSucceeded = false;
 }
 
 // Гарантирует, что блок есть в правильном якоре и контролы смонтированы.
@@ -110,8 +120,15 @@ function inject() {
   const anchorInfo = findAnchor();
   const anchor = anchorInfo.element;
   if (!anchor) {
-    noteMissingAnchor(anchorInfo);
+    noteMissingAnchor(anchorInfo, 'no_anchor');
     return false;
+  }
+
+  // Видео есть, а видимого #top-level-buttons-computed нет: блок сидит в
+  // fallback'е или вовсе не смонтирован. Раньше fallback «прикрывал» это,
+  // и ui.anchor_missing в журнале не появлялся ни разу (report.md §3).
+  if (!anchorInfo.primary) {
+    noteMissingAnchor(anchorInfo, 'no_top_buttons');
   }
 
   let action = 'created';
@@ -132,7 +149,9 @@ function inject() {
     mountControls(block, videoId);
   }
 
-  missingCount = 0;
+  // Счётчик «попыток без якоря» обнуляем только при полном успехе:
+  // иначе tries в сторожевых событиях врал бы после монтажа во fallback.
+  if (anchorInfo.primary) missingCount = 0;
   const key = `${videoId}|${action}|${anchorInfo.selector}`;
   if (action !== 'reused' && key !== lastInjectKey) {
     lastInjectKey = key;
@@ -162,6 +181,44 @@ function onResize() {
   }, 150);
 }
 
+// Polling ждёт настоящий якорь. Стартует только при наличии videoId: на
+// главной и в Shorts раньше крутились 100 попыток (~20 с) и писали ложный
+// retry_exhausted — сторожевой сигнал тонул в шуме (report.md §3).
+function startPolling() {
+  if (pollTimer || pollSlowTimer || pollSucceeded) return;
+  if (!parseVideoId(location.href)) return;
+  pollRetries = 0;
+  pollTimer = setInterval(() => {
+    pollRetries += 1;
+    if (inject()) {
+      stopPolling();
+      pollSucceeded = true;
+    } else if (pollRetries > 100) { // ~20 с быстрых попыток
+      clearInterval(pollTimer);
+      pollTimer = null;
+      logWarn('ui', 'retry_exhausted', {
+        ...domSnapshot(findAnchor()),
+        tries: pollRetries,
+      });
+      // Редкий сторож на случай, если YouTube отрисовал метаданные позже.
+      // Пока якоря нет, anchor_missing раз в 10 с служит пульсом в журнале.
+      pollSlowTimer = setInterval(() => {
+        if (inject()) {
+          stopPolling();
+          pollSucceeded = true;
+        }
+      }, 5000);
+    }
+  }, 200);
+}
+
+function stopPolling() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+  clearInterval(pollSlowTimer);
+  pollSlowTimer = null;
+}
+
 // SPA-события YouTube: переходы между видео, обновление данных.
 const SPA_EVENTS = [
   'yt-navigate-start',
@@ -183,6 +240,8 @@ function onSpaEvent(event) {
   // yt-navigate-finish и обновления плеера: блок не пересоздаём,
   // только проверяем, что он на месте и контролы смонтированы.
   inject();
+  // Переход на watch-страницу со страницы без видео: polling ещё не запускался.
+  startPolling();
 }
 
 // MutationObserver: если блок или якорь перерисовались (A/B тесты, SPA).
@@ -216,7 +275,10 @@ export function initInjector() {
   // а pagehide успел снять контролы.
   window.addEventListener('pageshow', (event) => {
     logDebug('ui', 'pageshow', { persisted: Boolean(event.persisted) });
-    if (event.persisted) inject();
+    if (event.persisted) {
+      inject();
+      startPolling();
+    }
   });
   startObserver();
   logInfo('ui', 'injector_ready', {
@@ -226,25 +288,7 @@ export function initInjector() {
 
   // YouTube SPA: document_idle может сработать до готовности кастомных элементов.
   // Polling не пересоздаёт блок: inject() идемпотентен.
-  let retries = 0;
-  const interval = setInterval(() => {
-    retries += 1;
-    if (inject()) {
-      clearInterval(interval);
-    } else if (retries > 100) { // ~20 с быстрых попыток
-      clearInterval(interval);
-      logWarn('ui', 'retry_exhausted', {
-        ...domSnapshot(findAnchor()),
-        tries: retries,
-      });
-      // Редкий сторож на случай, если YouTube отрисовал метаданные позже.
-      // Пока якоря нет, anchor_missing раз в 10 с служит пульсом в журнале.
-      const slow = setInterval(() => {
-        if (inject()) clearInterval(slow);
-      }, 5000);
-    }
-  }, 200);
-
-  // Первая инъекция (если anchor уже готов).
+  // Первая инъекция (если anchor уже готов), затем polling при наличии videoId.
   inject();
+  startPolling();
 }
