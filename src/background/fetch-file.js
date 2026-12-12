@@ -69,7 +69,7 @@ async function requestRange(url, start, end, signal, attempt) {
     });
   } catch (error) {
     if (isAbort(error, signal)) throw abortError();
-    throw networkError(error, { offset: start, end, attempt });
+    throw networkError(error, { offset: start, end, attempt, phase: 'request' });
   }
 
   if (response.status === 403 || response.status === 410) {
@@ -92,6 +92,18 @@ async function requestRange(url, start, end, signal, attempt) {
   return { response, done: false };
 }
 
+// Тело чанка читается в зоне повтора вместе с запросом: обрыв соединения
+// в середине стрима проявляется как «Failed to fetch» на arrayBuffer() и
+// обязан повторяться, иначе голый TypeError уходит в jobs.js как UNKNOWN.
+async function readChunkBody(response, { start, end, attempt, signal }) {
+  try {
+    return await response.arrayBuffer();
+  } catch (error) {
+    if (isAbort(error, signal)) throw abortError();
+    throw networkError(error, { offset: start, end, attempt, phase: 'body' });
+  }
+}
+
 // Один чанк с повторами: FORBIDDEN (истёкшая ссылка) и отмена не повторяются —
 // их разбирает jobs.js, остальные сетевые ошибки — здесь, с backoff.
 async function requestChunk(url, start, end, signal, { maxAttempts, backoffMs }) {
@@ -100,7 +112,10 @@ async function requestChunk(url, start, end, signal, { maxAttempts, backoffMs })
   while (attempt < maxAttempts) {
     attempt += 1;
     try {
-      return await requestRange(url, start, end, signal, attempt);
+      const { response, done } = await requestRange(url, start, end, signal, attempt);
+      if (done) return { response, done: true, buffer: null };
+      const buffer = await readChunkBody(response, { start, end, attempt, signal });
+      return { response, done: false, buffer };
     } catch (error) {
       if (error?.code === ERROR_CODES.CANCELLED || error?.code === ERROR_CODES.FORBIDDEN) {
         throw error;
@@ -113,6 +128,7 @@ async function requestChunk(url, start, end, signal, { maxAttempts, backoffMs })
         end,
         attempt,
         waitMs,
+        phase: error?.details?.phase ?? null,
         code: error?.code ?? null,
         status: error?.details?.status ?? null,
         errorName: error?.details?.errorName ?? null,
@@ -158,7 +174,7 @@ export async function* fetchStream({
   for (let index = 0; index < MAX_CHUNKS; index += 1) {
     if (signal?.aborted) throw abortError();
     const requestEnd = total > 0 ? Math.min(start + chunkSize, total) - 1 : start + chunkSize - 1;
-    const { response, done } = await requestChunk(url, start, requestEnd, signal, {
+    const { response, done, buffer } = await requestChunk(url, start, requestEnd, signal, {
       maxAttempts,
       backoffMs,
     });
@@ -167,7 +183,6 @@ export async function* fetchStream({
     const range = parseContentRange(response.headers.get('content-range'));
     if (range?.total) total = range.total;
 
-    const buffer = await response.arrayBuffer();
     if (buffer.byteLength === 0) break;
 
     // Сервер может ответить 200 на Range и отдать весь файл.
@@ -244,7 +259,13 @@ export async function* fetchWhole({ url, expectedBytes = 0, signal, onProgress }
   let received = 0;
 
   if (!response.body) {
-    const buffer = await response.arrayBuffer();
+    let buffer;
+    try {
+      buffer = await response.arrayBuffer();
+    } catch (error) {
+      if (isAbort(error, signal)) throw abortError();
+      throw networkError(error, { offset: 0, whole: true, phase: 'body' });
+    }
     received = buffer.byteLength;
     onProgress?.({ received, total });
     yield buffer;

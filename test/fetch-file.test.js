@@ -89,3 +89,59 @@ test('fetchStream: 403 не повторяется и несёт статус', 
     globalThis.fetch = original;
   }
 });
+
+// Обрыв в середине стрима: fetch прошёл, а arrayBuffer() упал. Раньше такая
+// ошибка уходила в jobs.js голым TypeError как UNKNOWN без повтора.
+test('fetchStream: обрыв тела чанка повторяется с backoff', async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    const body = new Uint8Array([5, 6, 7, 8]);
+    if (calls === 1) {
+      return {
+        ...chunk(body, 0, 4),
+        arrayBuffer: async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      };
+    }
+    return chunk(body, 0, 4);
+  };
+  try {
+    const parts = await collect(fetchStream({ url: URL, backoffMs: 1 }));
+    assert.equal(calls, 2);
+    assert.deepEqual([...parts[0]], [5, 6, 7, 8]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('fetchStream: постоянный обрыв тела — NETWORK с phase body', async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return {
+      ...chunk(new Uint8Array([1, 2]), 0, 2),
+      arrayBuffer: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    };
+  };
+  try {
+    await assert.rejects(
+      () => collect(fetchStream({ url: URL, maxAttempts: 2, backoffMs: 1 })),
+      (error) => {
+        assert.equal(error.code, 'NETWORK');
+        assert.equal(error.details.phase, 'body');
+        assert.equal(error.details.attempt, 2);
+        assert.equal(error.details.errorName, 'TypeError');
+        return true;
+      },
+    );
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
