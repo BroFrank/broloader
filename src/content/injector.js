@@ -16,7 +16,7 @@ let missingCount = 0;
 let lastInjectKey = null;
 
 // Состояние polling'а. Не стартует без videoId: раньше он крутился на главной
-// и в Shorts и писал ложный retry_exhausted (report.md §3).
+// и в Shorts и писал ложный retry_exhausted (разбор лога 10.12, §3).
 let pollTimer = null;
 let pollSlowTimer = null;
 let pollRetries = 0;
@@ -128,7 +128,7 @@ function inject() {
 
   // Видео есть, а видимого #top-level-buttons-computed нет: блок сидит в
   // fallback'е или вовсе не смонтирован. Раньше fallback «прикрывал» это,
-  // и ui.anchor_missing в журнале не появлялся ни разу (report.md §3).
+  // и ui.anchor_missing в журнале не появлялся ни разу (разбор лога 10.12, §3).
   if (!anchorInfo.primary) {
     noteMissingAnchor(anchorInfo, 'no_top_buttons');
   }
@@ -154,7 +154,7 @@ function inject() {
   // Счётчик «попыток без якоря» обнуляем только при полном успехе:
   // иначе tries в сторожевых событиях врал бы после монтажа во fallback.
   if (anchorInfo.primary) missingCount = 0;
-  // Запись в журнал — только при смене состояния (report.md §4): повторный
+  // Запись в журнал — только при смене состояния (разбор лога 10.12, §4): повторный
   // inject() с тем же ключом (всплеск observer, тик polling) молчит.
   // Раньше каждая пачка мутаций писала debug-запись и выедала бюджет кольца.
   const key = `${videoId}|${action}|${anchorInfo.selector}`;
@@ -188,7 +188,7 @@ function onResize() {
 
 // Polling ждёт настоящий якорь. Стартует только при наличии videoId: на
 // главной и в Shorts раньше крутились 100 попыток (~20 с) и писали ложный
-// retry_exhausted — сторожевой сигнал тонул в шуме (report.md §3).
+// retry_exhausted — сторожевой сигнал тонул в шуме (разбор лога 10.12, §3).
 function startPolling() {
   if (pollTimer || pollSlowTimer || pollSucceeded) return;
   if (!parseVideoId(location.href)) return;
@@ -250,7 +250,7 @@ function onSpaEvent(event) {
 }
 
 // MutationObserver: блок или якорь перерисовались (A/B тесты, SPA).
-// Коалесинг + троттлинг (report.md §4): всплеск мутаций на watch-странице
+// Коалесинг + троттлинг (разбор лога 10.12, §4): всплеск мутаций на watch-странице
 // (20–30 за 1,5 с) раньше прогонял findAnchor()/inject() на каждом кадре,
 // и каждый прогон писал debug-запись. Теперь — не больше одного прохода за
 // OBSERVER_MIN_INTERVAL_MS; последняя мутация всплеска гарантированно

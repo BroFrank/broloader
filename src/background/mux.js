@@ -399,7 +399,7 @@ export async function runFetch(payload, { signal, onProgress } = {}) {
   const blob = new Blob(parts, { type: 'video/mp4' });
   const blobUrl = URL.createObjectURL(blob);
   // 96–100 % — за стадией saving/done (jobs.js): раннер кончается на 95,
-  // чтобы прогресс задачи не откатывался назад (report.md, пункт 8).
+  // чтобы прогресс задачи не откатывался назад (разбор лога 10.12, пункт 8).
   logInfo('fetch', 'done', {
     sizeBytes: blob.size,
     expectedBytes: expectedBytes ?? null,

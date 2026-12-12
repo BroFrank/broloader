@@ -12,7 +12,7 @@ const FLUSH_BATCH = 20;
 const RETRY_DELAY_MS = 2000;
 const RETRY_LIMIT = 2;
 const QUEUE_LIMIT = 500;
-// Потолок debug-потока (report.md §4): одно и то же scope.event не чаще
+// Потолок debug-потока (разбор лога 10.12, §4): одно и то же scope.event не чаще
 // раза в секунду. Всплески одинаковых записей выедали бюджет кольца за дни.
 // warn/error и ключевые переходы проходят без ограничений.
 const DEBUG_MIN_INTERVAL_MS = 1000;

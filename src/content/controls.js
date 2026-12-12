@@ -70,7 +70,7 @@ let modeTimer = 0;
 
 // Дебаунс пересчёта режима: YouTube перекладывает строку действий пачками
 // (иконки, счётчики), и каждый замер мог переворачивать режим — блок прыгал
-// full↔compact. Один проход после затухания всплеска достаточен (report.md, п. 8).
+// full↔compact. Один проход после затухания всплеска достаточен (разбор лога 10.12, п. 8).
 const MODE_RECALC_DEBOUNCE_MS = 150;
 
 function scheduleModeRecalc(delay = MODE_RECALC_DEBOUNCE_MS) {
@@ -132,7 +132,7 @@ function createCombobox(kind) {
     onRetry: null,
     lastState: null,
     lastReason: '',
-    // Сглаживание процента: монотонно к цели, шаг ≤ 12 % (report.md, п. 8).
+    // Сглаживание процента: монотонно к цели, шаг ≤ 12 % (разбор лога 10.12, п. 8).
     smoother: createProgressSmoother(),
   };
 
@@ -210,7 +210,7 @@ function createCombobox(kind) {
     // поэтому при смене состояния пересчитываем режим заново. Исключение —
     // loading → idle: блок только получил текст размера, вёрстка могла не
     // устояться, и синхронный пересчёт по промежуточному layout ронял режим;
-    // отложенный проход добьёт его сам (report.md, пункт 8).
+    // отложенный проход добьёт его сам (разбор лога 10.12, пункт 8).
     if (previous !== state && mounted) {
       if (previous === 'loading' && state === 'idle') {
         scheduleModeRecalc(400);
@@ -312,7 +312,7 @@ function createCombobox(kind) {
 
       item.append(check, label);
       // Сверхлимитный пункт не прячем и не блокируем: подпись объясняет,
-      // а клик получит понятную ошибку от фона (report.md, пункт 6).
+      // а клик получит понятную ошибку от фона (разбор лога 10.12, пункт 6).
       if (fmt.tooBig || fmt.tooLong) {
         item.classList.add('broloader-item-blocked');
         const note = document.createElement('span');
@@ -458,7 +458,7 @@ function createCombobox(kind) {
   function setFormats(list) {
     cb.formats = Array.isArray(list) ? list : [];
     // По умолчанию — первый пункт в пределах лимита: первое нажатие не
-    // должно сразу упираться в TOO_BIG (report.md, пункт 6).
+    // должно сразу упираться в TOO_BIG (разбор лога 10.12, пункт 6).
     const isBlocked = (format) => Boolean(format.tooBig || format.tooLong);
     const preferred = kind === 'audio'
       ? cb.formats.find((format) => format.id === DEFAULT_AUDIO_ID && !isBlocked(format))
@@ -642,7 +642,7 @@ function onLayout() {
 // YouTube меняет ширину кнопок и раскладку после загрузки иконок/счётчиков.
 // Без наблюдателя режим остаётся посчитанным по промежуточному layout и блок
 // может остаться скрытым даже при достаточном месте. Всплески наблюдателя
-// сворачиваются в один отложенный проход (report.md, пункт 8).
+// сворачиваются в один отложенный проход (разбор лога 10.12, пункт 8).
 function observeLayout(block) {
   if (typeof ResizeObserver === 'undefined') return;
   if (!layoutObserver) {

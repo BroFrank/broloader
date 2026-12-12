@@ -192,7 +192,7 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
   if (job.state === 'done') {
     job.progress = 100;
     // После завершения стадия больше не имеет смысла: «done, стадия=saving»
-    // путало отчёт и подсказку в storage.session (report.md §5).
+    // путало отчёт и подсказку в storage.session (разбор лога 10.12, §5).
     job.stage = null;
   }
 
@@ -615,7 +615,7 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
     throw new BroLoaderError(ERROR_CODES.TOO_BIG, 'файл больше 600 МБ');
   }
   // Защита, хотя список уже помечает сверхлимитные пункты: сюда можно
-  // попасть из popup или по устаревшему списку (report.md, пункт 6).
+  // попасть из popup или по устаревшему списку (разбор лога 10.12, пункт 6).
   if (kind === 'audio' && isMp3TooLong(option.durationSec)) {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_LONG, durationSec: option.durationSec });
     throw new BroLoaderError(ERROR_CODES.TOO_LONG, 'длительность больше лимита MP3');

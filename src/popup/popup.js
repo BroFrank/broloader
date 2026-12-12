@@ -115,7 +115,7 @@ function fillSelect(select, options) {
   select.appendChild(placeholder);
   for (const option of options) {
     const item = document.createElement('option');
-    // Сверхлимитный пункт виден, но не выбирается: клик дал бы ошибку (report.md, п. 6).
+    // Сверхлимитный пункт виден, но не выбирается: клик дал бы ошибку (разбор лога 10.12, п. 6).
     const blocked = Boolean(option.tooBig || option.tooLong);
     item.value = option.id;
     item.textContent = blocked

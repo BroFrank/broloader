@@ -58,7 +58,7 @@ const CLIENTS = [
 
 let visitorCache = null; // { at, visitorData, apiKey }
 const responseCache = new Map();
-// Негативный кэш провала цепочки (report.md, пункт 7): одинаковые
+// Негативный кэш провала цепочки (разбор лога 10.12, пункт 7): одинаковые
 // LOGIN_REQUIRED повторялись по 4 раза за 22 с, каждый раз прогоняя
 // всю цепочку. Провал кэшируется на несколько минут; force его обходит.
 const failCache = new Map(); // videoId -> { at, error: BroLoaderError }
@@ -265,7 +265,7 @@ async function topUpMuxed(videoId, data, primaryName, visitor) {
  * Запрашивает player из контекста страницы. Цепочка VISIONOS → IOS → ANDROID,
  * первый успешный ответ кэшируется на 10 минут; провал всей цепочки —
  * на 3 минуты (негативный кэш) и приходит агрегированной ошибкой со
- * списком клиентов и кодов в details.failures (report.md, пункт 7).
+ * списком клиентов и кодов в details.failures (разбор лога 10.12, пункт 7).
  * @param {string} videoId
  * @param {{ force?: boolean }} [options]
  * @returns {Promise<{ client: string, data: Record<string, any> }>}

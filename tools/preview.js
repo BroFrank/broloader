@@ -75,7 +75,7 @@ const previewHtml = `<!DOCTYPE html>
   const listeners = [];
   const jobs = new Map();
   const VIDEO_PREVIEW = [
-    // Сверхлимитный пункт для проверки пометки в списке (report.md, п. 6).
+    // Сверхлимитный пункт для проверки пометки в списке (разбор лога 10.12, п. 6).
     { id: '1440p', label: '1440p', kind: 'video', sizeBytes: 4724464025, tooBig: true },
     { id: '1080p', label: '1080p', kind: 'video', sizeBytes: 119550750 + 3791401 },
     { id: '720p', label: '720p', kind: 'video', sizeBytes: 50437025 + 3791401 },

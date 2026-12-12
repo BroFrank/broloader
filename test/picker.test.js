@@ -177,7 +177,7 @@ test('publicOptions: ссылки и служебные поля не уходя
   assert.equal(publicVideo[0].url, undefined);
 });
 
-// 4-часовое видео op5iFWp0H1k (report.md, пункт 6): 1080p = 4,4 ГБ — сверхлимит.
+// 4-часовое видео op5iFWp0H1k (разбор лога 10.12, пункт 6): 1080p = 4,4 ГБ — сверхлимит.
 test('buildFormatOptions: сверхлимитный размер помечается tooBig, пункт не скрывается', () => {
   const player = makePlayer();
   player.formats[0] = videoFormat(137, 1080, 'avc1.640028', 4700000000);

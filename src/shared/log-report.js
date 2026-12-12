@@ -81,7 +81,7 @@ function buildSummary(entries, errors) {
   const formats = lastEvent(entries, 'formats.options') ?? lastEvent(entries, 'ui.formats_loaded');
   const player = lastEvent(entries, 'player.resolved');
   // Свежее из двух: за ошибкой могла следовать новая задача с успешным
-  // состоянием — в «Итог» должен попадать более позднее событие (report.md §5).
+  // состоянием — в «Итог» должен попадать более позднее событие (разбор лога 10.12, §5).
   const jobError = lastEvent(entries, 'job.error');
   const jobState = lastEvent(entries, 'job.state');
   const job = jobError && jobState
@@ -91,7 +91,7 @@ function buildSummary(entries, errors) {
   const probeFailed = lastEvent(entries, 'popup.probe_failed');
   // Ошибку берём из окна кольца (того же, что таймлайн); хвост буфера —
   // только резерв: он может содержать записи старше окна, поэтому время
-  // ошибки печатается явно (report.md §5).
+  // ошибки печатается явно (разбор лога 10.12, §5).
   const lastError = lastLevel(entries, 'error') ?? errors[errors.length - 1] ?? null;
   const lastWarn = lastLevel(entries, 'warn');
 
@@ -109,7 +109,7 @@ function buildSummary(entries, errors) {
     lines.push('Контент-скрипт: записи о запуске нет — возможно, скрипт не внедрился.');
   }
 
-  // Разделяем три случая (report.md §3/§5): блок смонтирован (свежая инъекция
+  // Разделяем три случая (разбор лога 10.12, §3/§5): блок смонтирован (свежая инъекция
   // важнее старого сторожа), сторож свежее — и в нём videoId null («нет видео»,
   // например главная) либо настоящий якорь так и не появился.
   if (inject && (!injectionProblem || inject.t > injectionProblem.t)) {
@@ -168,7 +168,7 @@ function buildSummary(entries, errors) {
     const data = dataOf(job);
     // Статус человеческим языком: сырое имя события («state») и застрявшая
     // стадия давали строку «state audio —, стадия=saving, прогресс=100 %»
-    // у завершённой задачи (report.md §5). optionId теперь есть и в
+    // у завершённой задачи (разбор лога 10.12, §5). optionId теперь есть и в
     // payload события job.state.
     let status;
     if (job.event === 'error') {

@@ -156,7 +156,7 @@ async function ensureLoaded() {
     }
     trimHead();
     // Буфер ошибок подчиняем окну кольца и персистим сразу: popup для
-    // отчёта читает storage напрямую, до flush'а фона (report.md §4).
+    // отчёта читает storage напрямую, до flush'а фона (разбор лога 10.12, §4).
     const pruned = pruneStaleErrors(errors, head.chunks);
     if (pruned !== errors) {
       errors = pruned;
@@ -237,7 +237,7 @@ async function doFlush() {
 
   const removed = trimHead();
   // Обрезка кольца могла сдвинуть начало окна вперёд: старые ошибки не
-  // должны сидеть рядом со свежими событиями (report.md §4).
+  // должны сидеть рядом со свежими событиями (разбор лога 10.12, §4).
   const pruned = pruneStaleErrors(errors, head.chunks);
   if (pruned !== errors) {
     errors = pruned;

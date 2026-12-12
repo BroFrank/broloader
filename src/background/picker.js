@@ -127,7 +127,7 @@ export function pickLowerVideoOption(options, current) {
 /**
  * Строит пункты списка. В пункте видео лежит готовый план задачи,
  * в пункте аудио — исходный поток и битрейт MP3. Сверх лимитов пункт
- * помечается tooBig/tooLong, но не скрывается (report.md, пункт 6).
+ * помечается tooBig/tooLong, но не скрывается (разбор лога 10.12, пункт 6).
  * @param {import('./formats.js').Player} player
  */
 export function buildFormatOptions(player) {
@@ -183,7 +183,7 @@ export function buildFormatOptions(player) {
           sizeBytes,
           tooBig: isTooBig(sizeBytes),
           // Лимит MP3 — по длительности источника: декодирование держит
-          // весь поток в памяти и роняет offscreen (report.md, пункт 6).
+          // весь поток в памяти и роняет offscreen (разбор лога 10.12, пункт 6).
           tooLong: durationSec > MAX_MP3_DURATION_SEC,
           durationSec,
           audio: audioSource,

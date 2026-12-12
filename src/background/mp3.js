@@ -132,7 +132,7 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
   const audio = payload?.audio;
   if (!audio?.url) throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'нет аудио-потока');
   // Защита второго рубежа: startJob уже отсекает сверхлимитные задачи,
-  // но декодирование длинного потока роняет offscreen (report.md, пункт 6).
+  // но декодирование длинного потока роняет offscreen (разбор лога 10.12, пункт 6).
   if (Number(payload.durationSec) > MAX_MP3_DURATION_SEC) {
     throw new BroLoaderError(ERROR_CODES.TOO_LONG, `длительность больше ${MAX_MP3_DURATION_SEC / 3600} ч`);
   }
@@ -179,7 +179,7 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
   const blob = new Blob(chunks, { type: 'audio/mpeg' });
   const blobUrl = URL.createObjectURL(blob);
   // 96–100 % — за стадией saving/done (jobs.js), раннер кончается на 95
-  // (report.md, пункт 8).
+  // (разбор лога 10.12, пункт 8).
   logInfo('mp3', 'done', {
     bitrateKbps,
     sizeBytes: blob.size,
