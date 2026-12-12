@@ -1,12 +1,21 @@
 import { formatDataSize } from '../shared/bytes.js';
 import { MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { errorMessageKey } from '../shared/errors.js';
+import { getMessage, getUiLanguage, setUiLanguage } from '../shared/i18n.js';
 import { collectLogEnvironment } from '../shared/log-env.js';
 import { buildReport } from '../shared/log-report.js';
 import { readLogSnapshot, clearLogSnapshot } from '../shared/log-storage.js';
 import { initLogging, logInfo, logWarn } from '../shared/log.js';
 import { sendToBackground, sendToTab } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
+import {
+  AUDIO_BITRATES,
+  LANGUAGES,
+  VIDEO_QUALITY_LABELS,
+  getSettings,
+  onSettingsChange,
+  setSettings,
+} from '../shared/settings.js';
 import { parseVideoId } from '../shared/url.js';
 
 initLogging({ context: 'popup' });
@@ -21,15 +30,15 @@ const localSet = api.storage?.local
 
 // Все строки интерфейса берутся из _locales, в разметке лежат только ключи.
 function translate(key, substitutions) {
-  return api.i18n.getMessage(key, substitutions) || key;
+  return getMessage(key, substitutions) || key;
 }
 
 function translateOr(key, fallback) {
-  return api.i18n.getMessage(key) || fallback;
+  return getMessage(key) || fallback;
 }
 
 function isRussian() {
-  return api.i18n.getUILanguage().startsWith('ru');
+  return getUiLanguage().startsWith('ru');
 }
 
 function formatSize(bytes) {
@@ -45,12 +54,18 @@ function localizedError(error) {
   return translateOr(key, error?.message || error?.code || translate('errorUnknown'));
 }
 
-for (const element of document.querySelectorAll('[data-i18n]')) {
-  element.textContent = translate(element.dataset.i18n);
+const hint = document.getElementById('hint');
+
+// Статические тексты: перерисовываются при смене языка в настройках.
+function applyStaticI18n() {
+  for (const element of document.querySelectorAll('[data-i18n]')) {
+    element.textContent = translate(element.dataset.i18n);
+  }
+  if (hint) hint.textContent = translate('popupHint');
+  document.documentElement.lang = isRussian() ? 'ru' : 'en';
 }
 
-const hint = document.getElementById('hint');
-if (hint) hint.textContent = translate('popupHint');
+applyStaticI18n();
 
 const version = document.getElementById('version');
 if (version) version.textContent = api.runtime.getManifest().version;
@@ -102,6 +117,9 @@ pingButton?.addEventListener('click', checkConnection);
 let activeTab = null;
 let activeVideoId = null;
 const currentJobs = new Map(); // kind -> jobId
+const renderJobs = new Map(); // kind -> job, для перерисовки select при смене языка
+let lastVideoOptions = [];
+let lastAudioOptions = [];
 
 // Пустой пункт-приглашение нужен, чтобы повторный выбор того же качества
 // снова запускал загрузку: change не срабатывает на то же самое значение.
@@ -142,6 +160,7 @@ function selectFor(kind) {
 function applyJob(job) {
   if (!job) return;
   currentJobs.set(job.kind, job.jobId);
+  renderJobs.set(job.kind, job);
   const select = selectFor(job.kind);
   if (select) {
     if (job.optionId) select.value = job.optionId;
@@ -186,10 +205,12 @@ api.runtime.onMessage.addListener((message) => {
 
   if (payload.state === 'done' || payload.progress >= 100) {
     currentJobs.delete(payload.kind);
+    renderJobs.delete(payload.kind);
     resetSelect(payload.kind);
     setDownloadStatus(translate('popupDownloadDone'), 'ok');
   } else if (payload.state === 'error') {
     currentJobs.delete(payload.kind);
+    renderJobs.delete(payload.kind);
     resetSelect(payload.kind);
     const reason = payload.error?.code
       ? localizedError(payload.error)
@@ -197,6 +218,7 @@ api.runtime.onMessage.addListener((message) => {
     setDownloadStatus(translate('popupDownloadError', [reason]), 'error');
   } else if (payload.state === 'cancelled') {
     currentJobs.delete(payload.kind);
+    renderJobs.delete(payload.kind);
     resetSelect(payload.kind);
     setDownloadStatus(translate('popupDownloadCancelled'), 'muted');
   } else {
@@ -204,6 +226,19 @@ api.runtime.onMessage.addListener((message) => {
   }
   return undefined;
 });
+
+// Перерисовка select'ов загрузки при смене языка: пункты и размеры строятся
+// заново, активная задача возвращается в свой select.
+function rerenderDownloadSelects() {
+  fillSelect(videoSelect, lastVideoOptions);
+  fillSelect(audioSelect, lastAudioOptions);
+  for (const [kind, job] of renderJobs) {
+    const select = selectFor(kind);
+    if (!select) continue;
+    if (job.optionId) select.value = job.optionId;
+    select.disabled = true;
+  }
+}
 
 async function initDownloads() {
   if (!downloads || !videoSelect || !audioSelect || !tabsQuery) return;
@@ -232,8 +267,10 @@ async function initDownloads() {
       { videoId, tabId: tab.id },
       { timeoutMs: 60000 },
     );
-    fillSelect(videoSelect, data?.video ?? []);
-    fillSelect(audioSelect, data?.audio ?? []);
+    lastVideoOptions = data?.video ?? [];
+    lastAudioOptions = data?.audio ?? [];
+    fillSelect(videoSelect, lastVideoOptions);
+    fillSelect(audioSelect, lastAudioOptions);
     setDownloadStatus('', 'muted');
 
     // Если загрузка уже идёт, показываем её прогресс после повторного открытия.
@@ -255,7 +292,6 @@ async function initDownloads() {
   }
 }
 
-document.documentElement.lang = isRussian() ? 'ru' : 'en';
 void initDownloads();
 
 // --- Диагностика: журнал, отчёт для агента, проверка content script ---
@@ -457,3 +493,103 @@ async function initDiagnostics() {
 }
 
 void initDiagnostics();
+
+// --- Настройки (PLAN.md фаза 7): storage.sync — переживают перезапуск браузера ---
+
+const settingVideo = document.getElementById('setting-video');
+const settingAudio = document.getElementById('setting-audio');
+const settingTemplate = document.getElementById('setting-template');
+const settingLanguage = document.getElementById('setting-language');
+const settingsStatus = document.getElementById('settings-status');
+
+function setSettingsStatus(text, tone) {
+  if (!settingsStatus) return;
+  settingsStatus.textContent = text;
+  settingsStatus.dataset.tone = tone;
+}
+
+const LANGUAGE_NAMES = { ru: 'Русский', en: 'English' };
+
+function fillSettingsOptions() {
+  if (settingVideo) {
+    settingVideo.replaceChildren();
+    for (const label of VIDEO_QUALITY_LABELS) {
+      const item = document.createElement('option');
+      item.value = label;
+      item.textContent = label;
+      settingVideo.appendChild(item);
+    }
+  }
+  if (settingAudio) {
+    settingAudio.replaceChildren();
+    for (const bitrate of AUDIO_BITRATES) {
+      const item = document.createElement('option');
+      item.value = `mp3_${bitrate}`;
+      item.textContent = `MP3 ${bitrate}`;
+      settingAudio.appendChild(item);
+    }
+  }
+  if (settingLanguage) {
+    settingLanguage.replaceChildren();
+    const browser = document.createElement('option');
+    browser.value = '';
+    browser.textContent = translate('popupLanguageBrowser');
+    settingLanguage.appendChild(browser);
+    for (const language of LANGUAGES) {
+      const item = document.createElement('option');
+      item.value = language;
+      item.textContent = LANGUAGE_NAMES[language] ?? language;
+      settingLanguage.appendChild(item);
+    }
+  }
+}
+
+function fillSettingsControls(settings) {
+  if (settingVideo) settingVideo.value = settings.defaultVideo;
+  if (settingAudio) settingAudio.value = settings.defaultAudio;
+  if (settingTemplate) settingTemplate.value = settings.filenameTemplate;
+  if (settingLanguage) settingLanguage.value = settings.language;
+}
+
+async function saveSettings(patch) {
+  const next = await setSettings(patch);
+  setSettingsStatus(translate('popupSettingsSaved'), 'ok');
+  return next;
+}
+
+settingVideo?.addEventListener('change', () => {
+  void saveSettings({ defaultVideo: settingVideo.value });
+});
+
+settingAudio?.addEventListener('change', () => {
+  void saveSettings({ defaultAudio: settingAudio.value });
+});
+
+settingTemplate?.addEventListener('change', async () => {
+  const next = await saveSettings({ filenameTemplate: settingTemplate.value });
+  // Нормализация могла вернуть дефолт (пусто/слишком длинно) — показываем факт.
+  settingTemplate.value = next.filenameTemplate;
+});
+
+settingLanguage?.addEventListener('change', () => {
+  void saveSettings({ language: settingLanguage.value });
+});
+
+// Настройки меняются и извне: запомненное качество с контролов, другая вкладка.
+onSettingsChange((settings) => {
+  setUiLanguage(settings.language);
+  fillSettingsOptions();
+  fillSettingsControls(settings);
+  applyStaticI18n();
+  rerenderDownloadSelects();
+});
+
+async function initSettings() {
+  const settings = await getSettings();
+  setUiLanguage(settings.language);
+  fillSettingsOptions();
+  fillSettingsControls(settings);
+  applyStaticI18n();
+}
+
+void initSettings();

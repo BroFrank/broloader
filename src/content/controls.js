@@ -5,13 +5,12 @@ import { MESSAGE } from '../shared/constants.js';
 import { sendToBackground } from '../shared/messaging.js';
 import { formatDataSize } from '../shared/bytes.js';
 import { errorMessageKey } from '../shared/errors.js';
+import { getMessage, getUiLanguage, setUiLanguage } from '../shared/i18n.js';
 import { logDebug, logInfo, logWarn } from '../shared/log.js';
 import { pickMode } from '../shared/mode.js';
 import { createProgressSmoother } from '../shared/progress.js';
+import { cachedSettings, getSettings, onSettingsChange, setSettings } from '../shared/settings.js';
 import { createPortal, hidePortal, positionPortal, removePortal, showPortal } from './portal.js';
-
-// По умолчанию видео — 1080p (первый пункт), аудио — MP3 192 (AGENTS.md §9.2).
-const DEFAULT_AUDIO_ID = 'mp3_192';
 
 // Режимы по замеру: полный, только иконка, скрыт (управление в popup).
 const MODES = ['full', 'compact'];
@@ -23,7 +22,7 @@ const CHEVRON_PATH = 'M8 11.5L3.5 7a.75.75 0 0 1 1-1L8 9.5l3.5-3.5a.75.75 0 0 1 
 const missingKeys = new Set();
 
 function translate(key, substitutions) {
-  const value = api.i18n.getMessage(key, substitutions);
+  const value = getMessage(key, substitutions);
   if (!value && !missingKeys.has(key)) {
     missingKeys.add(key);
     logWarn('i18n', 'missing_key', { key });
@@ -32,7 +31,7 @@ function translate(key, substitutions) {
 }
 
 function isRussian() {
-  return api.i18n.getUILanguage().startsWith('ru');
+  return getUiLanguage().startsWith('ru');
 }
 
 // Один формат размера на весь интерфейс, но с локалью и подписями текущего языка.
@@ -67,6 +66,16 @@ let activeList = null;
 let settleTimer = null;
 let layoutObserver = null;
 let modeTimer = 0;
+
+// Настройки: оверрайд языка и качество по умолчанию (PLAN.md фаза 7).
+// Читаются асинхронно один раз; кэш обновляется на storage.onChanged,
+// поэтому контент видит и запись popup, и запомненное качество.
+void getSettings().then(() => setUiLanguage(cachedSettings().language));
+onSettingsChange((settings) => {
+  setUiLanguage(settings.language);
+  if (!mounted) return;
+  for (const cb of mounted.comboboxes) cb.applyDefaultSelection();
+});
 
 // Дебаунс пересчёта режима: YouTube перекладывает строку действий пачками
 // (иконки, счётчики), и каждый замер мог переворачивать режим — блок прыгал
@@ -357,6 +366,9 @@ function createCombobox(kind) {
     cb.starting = true;
     cb.smoother.set(0);
     setState('busy', { pct: 0 });
+    // Запоминаем выбранный пункт как значение по умолчанию (PLAN.md фаза 7):
+    // видео — по label, аудио — по id. Запись асинхронная, задачу не ждёт.
+    void setSettings(kind === 'audio' ? { defaultAudio: fmt.id } : { defaultVideo: fmt.label });
     logInfo('ui', 'start', {
       kind,
       id: fmt.id,
@@ -451,20 +463,38 @@ function createCombobox(kind) {
     return true;
   }
 
+  // Пункт по умолчанию: настройка (запоминаемое качество) в пределах лимита,
+  // иначе первый свободный пункт — первое нажатие не должно сразу упираться
+  // в TOO_BIG (разбор лога 10.12, пункт 6).
+  function preferredFormat() {
+    const settings = cachedSettings();
+    const isBlocked = (format) => Boolean(format.tooBig || format.tooLong);
+    if (kind === 'audio') {
+      return cb.formats.find((format) => format.id === settings.defaultAudio && !isBlocked(format))
+        ?? cb.formats.find((format) => !isBlocked(format))
+        ?? null;
+    }
+    return cb.formats.find((format) => format.label === settings.defaultVideo && !isBlocked(format))
+      ?? cb.formats.find((format) => !isBlocked(format))
+      ?? null;
+  }
+
+  // Применяет качество по умолчанию после смены настроек в popup.
+  // Во время загрузки/открытого списка выбор не трогаем.
+  function applyDefaultSelection() {
+    if (!cb.formats.length) return;
+    const state = trigger.dataset.state;
+    if (state === 'busy' || state === 'open' || state === 'done') return;
+    cb.selectedId = (preferredFormat() ?? cb.formats[0])?.id ?? null;
+  }
+
   /**
    * Заполняет список из ответа фона.
    * @param {{ id: string, label: string, sizeBytes: number }[]} list
    */
   function setFormats(list) {
     cb.formats = Array.isArray(list) ? list : [];
-    // По умолчанию — первый пункт в пределах лимита: первое нажатие не
-    // должно сразу упираться в TOO_BIG (разбор лога 10.12, пункт 6).
-    const isBlocked = (format) => Boolean(format.tooBig || format.tooLong);
-    const preferred = kind === 'audio'
-      ? cb.formats.find((format) => format.id === DEFAULT_AUDIO_ID && !isBlocked(format))
-        ?? cb.formats.find((format) => !isBlocked(format))
-      : cb.formats.find((format) => !isBlocked(format));
-    cb.selectedId = (preferred ?? cb.formats[0])?.id ?? null;
+    cb.selectedId = (preferredFormat() ?? cb.formats[0])?.id ?? null;
 
     logInfo('ui', 'formats', {
       kind,
@@ -582,6 +612,7 @@ function createCombobox(kind) {
   cb.onProgress = onProgress;
   cb.restoreJob = restoreJob;
   cb.setFormats = setFormats;
+  cb.applyDefaultSelection = applyDefaultSelection;
   cb.cancel = cancel;
   cb.destroy = destroy;
 

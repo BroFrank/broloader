@@ -45,6 +45,8 @@ export const PLAYER_CACHE_TTL_MS = 10 * 60 * 1000;
 // попытки не прогоняют VISIONOS → IOS → ANDROID заново раньше, чем истечёт срок.
 export const PLAYER_FAIL_CACHE_TTL_MS = 3 * 60 * 1000;
 export const MAX_FILE_BYTES = 600 * 1024 * 1024;
+// Максимум параллельных задач (PLAN.md фаза 7): видео + аудио, не больше.
+export const MAX_PARALLEL_JOBS = 2;
 // MP3 декодируется целиком в память: Float32-стерео 44,1 кГц — ≈ 0,34 МБ в секунду.
 // Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData роняет offscreen
 // (разбор лога 10.12, пункт 6).

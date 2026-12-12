@@ -279,5 +279,38 @@
   },
   "popupLogClearFail": {
     "message": "Could not clear the log."
+  },
+  "errorTooManyJobs": {
+    "message": "Too many parallel downloads — wait for one to finish or cancel one."
+  },
+  "popupSettingsTitle": {
+    "message": "Settings"
+  },
+  "popupSettingsDefaultVideo": {
+    "message": "Default video"
+  },
+  "popupSettingsDefaultAudio": {
+    "message": "Default MP3"
+  },
+  "popupSettingsTemplate": {
+    "message": "Filename template"
+  },
+  "popupSettingsTemplateHint": {
+    "message": "Tokens: {title}, {videoId}, {quality}, {ext}. Empty means the default name."
+  },
+  "popupSettingsFolderHint": {
+    "message": "The folder is set by the browser (Settings → Downloads); here you can only change the filename."
+  },
+  "popupSettingsLanguage": {
+    "message": "Language"
+  },
+  "popupLanguageBrowser": {
+    "message": "Browser language"
+  },
+  "popupSettingsSaved": {
+    "message": "Settings saved"
+  },
+  "popupDisclaimer": {
+    "message": "Personal extension for downloading video and audio from YouTube. The log and settings stay on this machine."
   }
 }

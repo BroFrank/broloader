@@ -1,11 +1,11 @@
 // Выбор потоков и расчёт размеров (AGENTS.md §9, PLAN.md фаза 3).
 // Модуль чистый: на вход — нормализованный player, на выход — пункты списка.
 import { MAX_FILE_BYTES, MAX_MP3_DURATION_SEC } from '../shared/constants.js';
+import { AUDIO_BITRATES } from '../shared/settings.js';
 
 export const MAX_VIDEO_HEIGHT = 1080;
 export const MIN_VIDEO_HEIGHT = 240;
-export const DEFAULT_AUDIO_ID = 'mp3_192';
-export const AUDIO_BITRATES = Object.freeze([128, 192, 320]);
+export { AUDIO_BITRATES };
 
 const CODEC_SCORE = Object.freeze({ avc1: 3, av01: 2 });
 

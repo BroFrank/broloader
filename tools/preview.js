@@ -22,58 +22,13 @@ try {
 
 const ruMessages = JSON.parse(await readFile(path.join(ROOT, '_locales', 'ru', 'messages.json'), 'utf8'));
 
-const previewHtml = `<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<title>BroLoader Preview</title>
-<link rel="stylesheet" href="/content.css">
-<style>
-  body { margin: 0; padding: 24px; background: #f9f9f9; font-family: Roboto, Arial, sans-serif; }
-  h1 { font-size: 18px; color: #0f0f0f; margin: 0 0 8px; }
-  .note { color: #606060; font-size: 14px; margin: 0 0 24px; }
-  .watch { max-width: 1100px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 16px; }
-  ytd-menu-renderer {
-    display: flex;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    overflow: hidden auto;
-    gap: 8px;
-    width: 100%;
-  }
-  #top-level-buttons-computed { display: flex; gap: 8px; }
-  #top-level-buttons-computed button {
-    height: 36px;
-    padding: 0 18px;
-    border: 0;
-    border-radius: 18px;
-    background: #f2f2f2;
-    font: 500 14px Roboto, Arial, sans-serif;
-  }
-</style>
-</head>
-<body>
-<h1>BroLoader — превью контролов</h1>
-<p class="note">Макет страницы YouTube. Нажмите на контрол, выберите качество мышью или с клавиатуры.</p>
-<div class="watch">
-  <ytd-watch-metadata>
-    <div id="top-row">
-      <ytd-menu-renderer class="style-scope ytd-watch-metadata">
-        <div id="top-level-buttons-computed">
-          <button>👍 82K</button>
-          <button>👎</button>
-          <button>Поделиться</button>
-          <button>Сохранить</button>
-        </div>
-        <div id="flexible-item-buttons"></div>
-      </ytd-menu-renderer>
-    </div>
-  </ytd-watch-metadata>
-</div>
-<script>
+// Заглушка chrome.* отдельным скриптом: её подключают и страница превью,
+// и popup на этом же стенде.
+const stubScript = `
   const MESSAGES = ${JSON.stringify(ruMessages)};
   const listeners = [];
   const jobs = new Map();
+  const syncStore = {};
   const VIDEO_PREVIEW = [
     // Сверхлимитный пункт для проверки пометки в списке (разбор лога 10.12, п. 6).
     { id: '1440p', label: '1440p', kind: 'video', sizeBytes: 4724464025, tooBig: true },
@@ -113,6 +68,14 @@ const previewHtml = `<!DOCTYPE html>
           const { kind, id } = message.payload || {};
           const list = kind === 'audio' ? AUDIO_PREVIEW : VIDEO_PREVIEW;
           const fmt = list.find((option) => option.id === id);
+          // Лимит параллельных задач, как в фоне (PLAN.md фаза 7).
+          if (jobs.size >= 2) {
+            callback?.({
+              ok: false,
+              error: { code: 'TOO_MANY_JOBS', message: 'уже качается 2 задачи' },
+            });
+            return;
+          }
           // Фон тоже отказывает сверхлимитным: так же ведёт себя настоящий background.
           if (fmt && (fmt.tooBig || fmt.tooLong)) {
             callback?.({
@@ -187,10 +150,74 @@ const previewHtml = `<!DOCTYPE html>
         get: (defaults, callback) => callback(defaults),
         set: (value, callback) => callback?.(),
       },
+      // Настройки (storage.sync) в памяти: popup-настройки работают как настоящие.
+      sync: {
+        get: (defaults, callback) => {
+          const result = {};
+          for (const key of Object.keys(defaults ?? {})) {
+            result[key] = Object.hasOwn(syncStore, key) ? syncStore[key] : null;
+          }
+          callback(result);
+        },
+        set: (value, callback) => {
+          Object.assign(syncStore, value);
+          callback?.();
+        },
+      },
       onChanged: { addListener: () => {} },
     },
   };
-</script>
+`;
+
+const previewHtml = `<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>BroLoader Preview</title>
+<link rel="stylesheet" href="/content.css">
+<style>
+  body { margin: 0; padding: 24px; background: #f9f9f9; font-family: Roboto, Arial, sans-serif; }
+  h1 { font-size: 18px; color: #0f0f0f; margin: 0 0 8px; }
+  .note { color: #606060; font-size: 14px; margin: 0 0 24px; }
+  .watch { max-width: 1100px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 16px; }
+  ytd-menu-renderer {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    overflow: hidden auto;
+    gap: 8px;
+    width: 100%;
+  }
+  #top-level-buttons-computed { display: flex; gap: 8px; }
+  #top-level-buttons-computed button {
+    height: 36px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 18px;
+    background: #f2f2f2;
+    font: 500 14px Roboto, Arial, sans-serif;
+  }
+</style>
+</head>
+<body>
+<h1>BroLoader — превью контролов</h1>
+<p class="note">Макет страницы YouTube. Нажмите на контрол, выберите качество мышью или с клавиатуры.</p>
+<div class="watch">
+  <ytd-watch-metadata>
+    <div id="top-row">
+      <ytd-menu-renderer class="style-scope ytd-watch-metadata">
+        <div id="top-level-buttons-computed">
+          <button>👍 82K</button>
+          <button>👎</button>
+          <button>Поделиться</button>
+          <button>Сохранить</button>
+        </div>
+        <div id="flexible-item-buttons"></div>
+      </ytd-menu-renderer>
+    </div>
+  </ytd-watch-metadata>
+</div>
+<script>${stubScript}</script>
 <script src="/content.js"></script>
 </body>
 </html>`;
@@ -207,6 +234,28 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (name === '/content.js' || name === '/content.css') {
+      const data = await readFile(path.join(DIST, name.slice(1)));
+      const type = name.endsWith('.js') ? 'application/javascript' : 'text/css';
+      res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
+      res.end(data);
+      return;
+    }
+    // Popup-страница: тот же dist + заглушка chrome.*, чтобы проверять
+    // разметку и настройки вне браузера.
+    if (name === '/popup' || name === '/popup.html') {
+      const data = await readFile(path.join(DIST, 'popup.html'), 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        data.replace(
+          '<script src="popup.js"></script>',
+          // Функция, а не строка: в заглушке есть '$…'-последовательности,
+          // которые String.replace принял бы за шаблоны.
+          () => `<script>${stubScript}</script>\n    <script src="popup.js"></script>`,
+        ),
+      );
+      return;
+    }
+    if (name === '/popup.js' || name === '/popup.css') {
       const data = await readFile(path.join(DIST, name.slice(1)));
       const type = name.endsWith('.js') ? 'application/javascript' : 'text/css';
       res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });

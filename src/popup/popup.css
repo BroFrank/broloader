@@ -142,6 +142,35 @@ body {
   border-top: 1px solid var(--line);
 }
 
+.popup__settings {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.popup__input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.popup__input:focus-visible {
+  outline: 2px solid #3ea6ff;
+  outline-offset: 2px;
+}
+
+.popup__disclaimer {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .popup__section-title {
   margin: 0;
   font-size: 14px;

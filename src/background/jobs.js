@@ -1,11 +1,12 @@
 // Очередь задач: состояние в storage.session, прогресс в content script.
 // Сама работа идёт в offscreen (Chrome) или background page (Firefox).
-import { MAX_FILE_BYTES, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
+import { MAX_FILE_BYTES, MAX_PARALLEL_JOBS, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES, fromErrorPayload, toErrorPayload } from '../shared/errors.js';
 import { buildFilename } from '../shared/filename.js';
 import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
 import { broadcastToTabs, sendToBackground } from '../shared/messaging.js';
 import { api, isFirefox } from '../shared/platform.js';
+import { cachedSettings, getSettings } from '../shared/settings.js';
 import { cancelDownload, saveFile } from './download.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
@@ -360,6 +361,7 @@ function jobFilename(job) {
     videoId: job.videoId,
     quality: job.label,
     ext: isAudio ? 'mp3' : 'mp4',
+    template: cachedSettings().filenameTemplate,
   });
 }
 
@@ -585,6 +587,8 @@ async function runJob(job, option, videoOptions = []) {
  */
 export async function startJob({ videoId, kind, id, tabId = null }) {
   await loadJobs();
+  // Настройки нужны до создания задачи (шаблон имени); кэш держится в фоне.
+  await getSettings();
   if (kind !== 'video' && kind !== 'audio') {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.UNKNOWN });
     throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип: ${kind}`);
@@ -594,6 +598,22 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
       logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.BUSY, busyJobId: job.id });
       throw new BroLoaderError(ERROR_CODES.BUSY, 'этот контрол уже занят загрузкой');
     }
+  }
+  // Лимит параллельных задач: считаем по всем задачам, а не только по тому
+  // же видео — два контрола одного видео плюс задача с другой вкладки
+  // не должны образовывать бесконечную очередь (PLAN.md фаза 7).
+  if (activeCount() >= MAX_PARALLEL_JOBS) {
+    logWarn('job', 'reject', {
+      videoId,
+      kind,
+      id,
+      code: ERROR_CODES.TOO_MANY_JOBS,
+      active: activeCount(),
+    });
+    throw new BroLoaderError(
+      ERROR_CODES.TOO_MANY_JOBS,
+      `уже качается ${activeCount()} ${activeCount() === 1 ? 'задача' : 'задач(и)'}`,
+    );
   }
 
   let player;

@@ -14,8 +14,14 @@ import {
   startJob,
 } from './jobs.js';
 import { appendLogs, clearLogs, flushLogs, getLogReport } from './log-store.js';
+import { getSettings, onSettingsChange } from '../shared/settings.js';
 
 initLogging({ context: 'bg', sink: (entries) => appendLogs(entries) });
+
+// Кэш настроек держим свежим: jobFilename читает шаблон из кэша,
+// а пишут в storage.sync popup и контролы.
+void getSettings();
+onSettingsChange(() => {});
 
 onMessage(async (message, sender) => {
   const senderTabId = Number.isInteger(sender?.tab?.id) ? sender.tab.id : null;

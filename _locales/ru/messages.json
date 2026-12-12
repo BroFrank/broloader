@@ -279,5 +279,38 @@
   },
   "popupLogClearFail": {
     "message": "Не удалось очистить журнал."
+  },
+  "errorTooManyJobs": {
+    "message": "Слишком много параллельных загрузок — дождитесь окончания или отмените одну."
+  },
+  "popupSettingsTitle": {
+    "message": "Настройки"
+  },
+  "popupSettingsDefaultVideo": {
+    "message": "Видео по умолчанию"
+  },
+  "popupSettingsDefaultAudio": {
+    "message": "MP3 по умолчанию"
+  },
+  "popupSettingsTemplate": {
+    "message": "Шаблон имени файла"
+  },
+  "popupSettingsTemplateHint": {
+    "message": "Токены: {title}, {videoId}, {quality}, {ext}. Пусто — имя по умолчанию."
+  },
+  "popupSettingsFolderHint": {
+    "message": "Папку задаёт браузер (Настройки → Загрузки); здесь — только имя файла."
+  },
+  "popupSettingsLanguage": {
+    "message": "Язык"
+  },
+  "popupLanguageBrowser": {
+    "message": "Язык браузера"
+  },
+  "popupSettingsSaved": {
+    "message": "Настройки сохранены"
+  },
+  "popupDisclaimer": {
+    "message": "Личное расширение для загрузки видео и аудио с YouTube. Журнал и настройки остаются на этой машине."
   }
 }
