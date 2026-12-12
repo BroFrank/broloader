@@ -352,7 +352,8 @@ export async function runMux(payload, { signal, onProgress } = {}) {
 
   const blob = new Blob(parts, { type: 'video/mp4' });
   const blobUrl = URL.createObjectURL(blob);
-  onProgress?.(100);
+  // 100 % не репортим: диапазон 96–100 принадлежит стадии saving/done в jobs.js.
+  // Иначе прогресс откатывался 100 → 96 и контрол дёргался на стыке стадий.
   logInfo('mux', 'done', {
     sizeBytes: blob.size,
     headerBytes: header.byteLength,
@@ -394,11 +395,11 @@ export async function runFetch(payload, { signal, onProgress } = {}) {
     if (signal?.aborted) throw abortError();
     parts.push(new Blob([buffer]));
   }
-  onProgress?.(97);
 
   const blob = new Blob(parts, { type: 'video/mp4' });
   const blobUrl = URL.createObjectURL(blob);
-  onProgress?.(100);
+  // 96–100 % — за стадией saving/done (jobs.js): раннер кончается на 95,
+  // чтобы прогресс задачи не откатывался назад (report.md, пункт 8).
   logInfo('fetch', 'done', {
     sizeBytes: blob.size,
     expectedBytes: expectedBytes ?? null,

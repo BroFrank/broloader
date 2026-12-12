@@ -178,7 +178,8 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
 
   const blob = new Blob(chunks, { type: 'audio/mpeg' });
   const blobUrl = URL.createObjectURL(blob);
-  onProgress?.(100);
+  // 96–100 % — за стадией saving/done (jobs.js), раннер кончается на 95
+  // (report.md, пункт 8).
   logInfo('mp3', 'done', {
     bitrateKbps,
     sizeBytes: blob.size,
