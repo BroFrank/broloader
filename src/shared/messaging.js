@@ -11,8 +11,23 @@ const tabsSendMessage = api.tabs ? promisify((...args) => api.tabs.sendMessage(.
 
 // Список вкладок кэшируется: прогресс идёт часто, а tabs.query на каждый
 // процент — лишняя нагрузка. 30 секунд достаточно, чтобы пережить одну задачу.
+// Кэш сбрасывается и на события вкладок: вкладка, открытая (или ушедшая с
+// YouTube) в пределах TTL, иначе не попадала в рассылку — потерянный
+// терминальный broadcast оставлял контрол в «busy» (разбор лога 12.12).
 const TAB_CACHE_MS = 30_000;
 let tabCache = { at: 0, ids: [] };
+
+function invalidateTabCache() {
+  tabCache = { at: 0, ids: [] };
+}
+
+if (api?.tabs) {
+  api.tabs.onCreated?.addListener?.(invalidateTabCache);
+  api.tabs.onRemoved?.addListener?.(invalidateTabCache);
+  api.tabs.onUpdated?.addListener?.((_tabId, changeInfo) => {
+    if (changeInfo?.url !== undefined) invalidateTabCache();
+  });
+}
 
 /**
  * @typedef {{ type: string, payload?: Record<string, unknown> }} Request
