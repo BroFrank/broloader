@@ -6,6 +6,8 @@ import { sendToBackground } from '../shared/messaging.js';
 import { formatDataSize } from '../shared/bytes.js';
 import { errorMessageKey } from '../shared/errors.js';
 import { logDebug, logInfo, logWarn } from '../shared/log.js';
+import { pickMode } from '../shared/mode.js';
+import { createProgressSmoother } from '../shared/progress.js';
 import { createPortal, hidePortal, positionPortal, removePortal, showPortal } from './portal.js';
 
 // По умолчанию видео — 1080p (первый пункт), аудио — MP3 192 (AGENTS.md §9.2).
@@ -64,7 +66,20 @@ let mounted = null;
 let activeList = null;
 let settleTimer = null;
 let layoutObserver = null;
-let layoutFrame = 0;
+let modeTimer = 0;
+
+// Дебаунс пересчёта режима: YouTube перекладывает строку действий пачками
+// (иконки, счётчики), и каждый замер мог переворачивать режим — блок прыгал
+// full↔compact. Один проход после затухания всплеска достаточен (report.md, п. 8).
+const MODE_RECALC_DEBOUNCE_MS = 150;
+
+function scheduleModeRecalc(delay = MODE_RECALC_DEBOUNCE_MS) {
+  clearTimeout(modeTimer);
+  modeTimer = setTimeout(() => {
+    modeTimer = 0;
+    if (mounted) recalculateModeForBlock(mounted.block);
+  }, delay);
+}
 
 /**
  * Создаёт один combobox. Список пунктов заполняется позже через setFormats.
@@ -117,6 +132,8 @@ function createCombobox(kind) {
     onRetry: null,
     lastState: null,
     lastReason: '',
+    // Сглаживание процента: монотонно к цели, шаг ≤ 12 % (report.md, п. 8).
+    smoother: createProgressSmoother(),
   };
 
   function selectedFormat() {
@@ -190,17 +207,24 @@ function createCombobox(kind) {
     cb.lastReason = reason;
 
     // В компактном режиме статус (процент/готово/ошибка) важнее размера,
-    // поэтому при смене состояния пересчитываем режим заново.
+    // поэтому при смене состояния пересчитываем режим заново. Исключение —
+    // loading → idle: блок только получил текст размера, вёрстка могла не
+    // устояться, и синхронный пересчёт по промежуточному layout ронял режим;
+    // отложенный проход добьёт его сам (report.md, пункт 8).
     if (previous !== state && mounted) {
-      const mode = recalculateModeForBlock(mounted.block);
-      // В тесном режиме длинный статус не влезает: оставляем короткий маркер
-      // и пересчитываем режим ещё раз, чтобы не уйти в hidden.
-      if (state === 'done' && mode !== 'full') {
-        meta.textContent = '✓';
-        recalculateModeForBlock(mounted.block);
-      } else if ((state === 'error' || state === 'unavailable') && mode === 'hidden') {
-        meta.textContent = '!';
-        recalculateModeForBlock(mounted.block);
+      if (previous === 'loading' && state === 'idle') {
+        scheduleModeRecalc(400);
+      } else {
+        const mode = recalculateModeForBlock(mounted.block);
+        // В тесном режиме длинный статус не влезает: оставляем короткий маркер
+        // и пересчитываем режим ещё раз, чтобы не уйти в hidden.
+        if (state === 'done' && mode !== 'full') {
+          meta.textContent = '✓';
+          recalculateModeForBlock(mounted.block);
+        } else if ((state === 'error' || state === 'unavailable') && mode === 'hidden') {
+          meta.textContent = '!';
+          recalculateModeForBlock(mounted.block);
+        }
       }
     }
 
@@ -331,6 +355,7 @@ function createCombobox(kind) {
     cb.jobToken = token;
     cb.currentJobId = null;
     cb.starting = true;
+    cb.smoother.set(0);
     setState('busy', { pct: 0 });
     logInfo('ui', 'start', {
       kind,
@@ -401,6 +426,7 @@ function createCombobox(kind) {
     if (data.state === 'done' || pct >= 100) {
       cb.currentJobId = null;
       cb.starting = false;
+      cb.smoother.set(100);
       logInfo('ui', 'job_done', { kind, jobId: data.jobId ?? null, progress: pct });
       setState('done');
       clearTimeout(cb.doneTimer);
@@ -410,7 +436,8 @@ function createCombobox(kind) {
       return;
     }
 
-    setState('busy', { pct });
+    // Сглаженный процент: без рывка на стыке стадий и без отката назад.
+    setState('busy', { pct: cb.smoother.step(pct) });
   }
 
   // Восстанавливает активную задачу после перезагрузки/SPA-перехода.
@@ -418,8 +445,9 @@ function createCombobox(kind) {
     if (!job || job.kind !== kind || !job.jobId) return false;
     cb.currentJobId = job.jobId;
     cb.starting = false;
+    cb.smoother.set(job.progress ?? 0);
     logInfo('ui', 'job_restore', { kind, jobId: job.jobId, progress: job.progress ?? 0 });
-    setState('busy', { pct: job.progress ?? 0 });
+    setState('busy', { pct: cb.smoother.value });
     return true;
   }
 
@@ -613,17 +641,12 @@ function onLayout() {
 
 // YouTube меняет ширину кнопок и раскладку после загрузки иконок/счётчиков.
 // Без наблюдателя режим остаётся посчитанным по промежуточному layout и блок
-// может остаться скрытым даже при достаточном месте.
+// может остаться скрытым даже при достаточном месте. Всплески наблюдателя
+// сворачиваются в один отложенный проход (report.md, пункт 8).
 function observeLayout(block) {
   if (typeof ResizeObserver === 'undefined') return;
   if (!layoutObserver) {
-    layoutObserver = new ResizeObserver(() => {
-      if (layoutFrame) return;
-      layoutFrame = requestAnimationFrame(() => {
-        layoutFrame = 0;
-        if (mounted) recalculateModeForBlock(mounted.block);
-      });
-    });
+    layoutObserver = new ResizeObserver(() => scheduleModeRecalc());
   }
   layoutObserver.disconnect();
   const anchor = block.parentElement;
@@ -764,10 +787,8 @@ export function mountControls(block, videoId = null) {
  */
 export function unmountControls(reason = 'manual') {
   clearTimeout(settleTimer);
-  if (layoutFrame) {
-    cancelAnimationFrame(layoutFrame);
-    layoutFrame = 0;
-  }
+  clearTimeout(modeTimer);
+  modeTimer = 0;
   if (layoutObserver) {
     layoutObserver.disconnect();
     layoutObserver = null;
@@ -794,8 +815,9 @@ export function unmountControls(reason = 'manual') {
 }
 
 // Пересчёт режимов: сравниваем свободное место слева от кнопок с шириной блока
-// (AGENTS.md §7.1). Порогов по ширине окна нет. Экспортируется: injector
-// вызывает его после переноса блока в другой якорь.
+// (AGENTS.md §7.1). Порогов по ширине окна нет, выбор — с гистерезисом
+// (shared/mode.js): в полосе 12–24 px блок держит текущий режим и не прыгает.
+// Экспортируется: injector вызывает его после переноса блока в другой якорь.
 export function recalculateModeForBlock(block) {
   const previous = block.dataset.mode;
   const anchor = block.parentElement;
@@ -816,15 +838,16 @@ export function recalculateModeForBlock(block) {
   // между блоком и кнопками YouTube меньше 12 px и flex-wrap может сработать.
   const marginRight = Number.parseFloat(getComputedStyle(block).marginRight) || 0;
 
-  let selected = 'hidden';
+  // Каждый режим замеряем с применённым этим режимом: в скрытом блоке
+  // кнопки YouTube сдвигаются влево и «свободное место» становится другим.
+  const slack = {};
   for (const mode of MODES) {
     applyModeForBlock(block, mode);
-    if (free - block.scrollWidth - marginRight >= 12) {
-      selected = mode;
-      break;
-    }
+    slack[mode] = free - block.scrollWidth - marginRight;
   }
-  if (selected === 'hidden') applyModeForBlock(block, 'hidden');
+
+  const selected = pickMode(previous, slack);
+  applyModeForBlock(block, selected);
 
   if (selected !== previous) {
     logInfo('ui', 'mode', {
@@ -832,6 +855,8 @@ export function recalculateModeForBlock(block) {
       previous: previous ?? null,
       free: Math.round(free),
       blockWidth: block.scrollWidth,
+      slackFull: Math.round(slack.full),
+      slackCompact: Math.round(slack.compact),
       margin: marginRight,
       viewport: window.innerWidth,
       anchorHeight: Math.round(anchorRect.height),
