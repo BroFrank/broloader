@@ -13,10 +13,10 @@ const PAGE_REQUEST_TIMEOUT_MS = 45000;
 
 const memoryCache = new Map();
 
-const sessionGet = api.storage?.session
+const sessionGet = api?.storage?.session
   ? promisify((...args) => api.storage.session.get(...args))
   : null;
-const sessionSet = api.storage?.session
+const sessionSet = api?.storage?.session
   ? promisify((...args) => api.storage.session.set(...args))
   : null;
 

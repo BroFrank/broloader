@@ -8,6 +8,7 @@ import { broadcastToTabs, sendToBackground } from '../shared/messaging.js';
 import { api, isFirefox } from '../shared/platform.js';
 import { cachedSettings, getSettings } from '../shared/settings.js';
 import { cancelDownload, saveFile } from './download.js';
+import { syncKeepAlive } from './keep-alive.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
 import { buildFormatOptions, describeFormats, findOption, isMp3TooLong, isTooBig, pickLowerVideoOption, publicOptions } from './picker.js';
@@ -38,10 +39,10 @@ function abortError() {
   return new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
 }
 
-const sessionGet = api.storage?.session
+const sessionGet = api?.storage?.session
   ? (defaults) => api.storage.session.get(defaults)
   : null;
-const sessionSet = api.storage?.session
+const sessionSet = api?.storage?.session
   ? (value) => api.storage.session.set(value)
   : null;
 
@@ -221,6 +222,7 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
   if (save) scheduleSave();
   if (emit) broadcast(job);
   if (ACTIVE_STATES.has(job.state)) scheduleStallCheck();
+  syncKeepAlive(hasDrivenJob());
 }
 
 // Сторож зависшей задачи: 25 с без роста прогресса при активном состоянии.
@@ -260,6 +262,20 @@ function scheduleStallCheck() {
 
 function activeCount() {
   return [...jobs.values()].filter((job) => ACTIVE_STATES.has(job.state)).length;
+}
+
+// Задача «ведётся» этим экземпляром страницы, пока у неё есть живой контроллер.
+// Зомби, восстановленный из storage.session после выгрузки страницы (loadJobs),
+// контроллера не имеет: вести его некому, и будильник его не спасёт.
+export function isJobDriven(job) {
+  return ACTIVE_STATES.has(job?.state) && Boolean(job?.controller);
+}
+
+function hasDrivenJob() {
+  for (const job of jobs.values()) {
+    if (isJobDriven(job)) return true;
+  }
+  return false;
 }
 
 async function ensureOffscreen() {
@@ -396,6 +412,7 @@ async function runJob(job, option, videoOptions = []) {
   const controller = new AbortController();
   job.controller = controller;
   job.stage = 'prepare';
+  syncKeepAlive(hasDrivenJob());
 
   logInfo('job', 'run', {
     jobId: job.id,
@@ -855,6 +872,26 @@ export async function handleOffscreenFailed(payload) {
     updateJob(job, { state: 'error', error: toErrorPayload(error) });
   }
   return { ignored: !job };
+}
+
+/** Сколько задач сейчас в активном состоянии — для записи bg.suspend. */
+export function activeJobCount() {
+  return activeCount();
+}
+
+// Пульс будильника keep-alive. На живой странице — перепроверка (дёшево:
+// loadJobs мемоизирован, syncKeepAlive идемпотентен). После пробуждения
+// выгруженной страницы задачи в очереди — зомби (контроллер null): будильник
+// снимается безусловно, даже если этот экземпляр его не ставил (он пережил
+// выгрузку прежнего экземпляра), чтобы страница не просыпалась вечно.
+export async function keepAliveTick() {
+  await loadJobs();
+  if (hasDrivenJob()) {
+    syncKeepAlive(true);
+    return;
+  }
+  clearKeepAlive();
+  syncKeepAlive(false);
 }
 
 export { MAX_FILE_BYTES };

@@ -6,8 +6,10 @@ import { api, isFirefox, promisify } from './platform.js';
 const DEFAULT_TIMEOUT_MS = 8000;
 
 const sendRuntimeMessage = promisify((...args) => api.runtime.sendMessage(...args));
-const tabsQuery = api.tabs ? promisify((...args) => api.tabs.query(...args)) : null;
-const tabsSendMessage = api.tabs ? promisify((...args) => api.tabs.sendMessage(...args)) : null;
+// api?.tabs: вне расширения (Node-тесты) api равен null — модуль обязан
+// импортироваться без падения (см. shared/platform.js).
+const tabsQuery = api?.tabs ? promisify((...args) => api.tabs.query(...args)) : null;
+const tabsSendMessage = api?.tabs ? promisify((...args) => api.tabs.sendMessage(...args)) : null;
 
 // Список вкладок кэшируется: прогресс идёт часто, а tabs.query на каждый
 // процент — лишняя нагрузка. 30 секунд достаточно, чтобы пережить одну задачу.

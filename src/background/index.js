@@ -1,19 +1,22 @@
 // Фон расширения. Chrome запускает его как service worker, Firefox — как event page.
 import { MESSAGE } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
-import { initLogging, logError, logInfo } from '../shared/log.js';
+import { initLogging, logError, logInfo, logWarn } from '../shared/log.js';
 import { onMessage } from '../shared/messaging.js';
 import { api } from '../shared/platform.js';
 import { getHostPermissionState, requestHostPatterns } from '../shared/permissions.js';
 import {
+  activeJobCount,
   cancelJob,
   getJobs,
   handleOffscreenDone,
   handleOffscreenFailed,
   handleOffscreenProgress,
+  keepAliveTick,
   resolveFormats,
   startJob,
 } from './jobs.js';
+import { onKeepAliveTick } from './keep-alive.js';
 import { appendLogs, clearLogs, flushLogs, getLogReport } from './log-store.js';
 import { getSettings, onSettingsChange } from '../shared/settings.js';
 
@@ -118,8 +121,23 @@ api.runtime.onStartup?.addListener?.(() => {
 });
 // Перед выгрузкой service worker дописываем очередь в storage.local:
 // иначе последние warn/error могут потеряться между пробуждениями.
+// Сама выгрузка тоже логируется: по числу bg.boot видно, выгружалась ли
+// страница и просыпалась ли посреди задачи. С активными задачами это warn —
+// их конвейеры умрут вместе со страницей (зомби в storage.session).
 api.runtime.onSuspend?.addListener?.(() => {
+  const jobs = activeJobCount();
+  const data = { jobs };
+  if (jobs > 0) logWarn('bg', 'suspend', data);
+  else logInfo('bg', 'suspend', data);
   void flushLogs();
+});
+
+// Будильник keep-alive (Firefox): срабатывание сбрасывает таймер простоя
+// event page и будит её после выгрузки. Обработчик перепроверяет очередь задач —
+// см. jobs.keepAliveTick (на пробуждении зомби-задачи не «ведутся», будильник
+// снимается, чтобы страница не просыпалась вечно).
+onKeepAliveTick(() => {
+  void keepAliveTick().catch(() => {});
 });
 
 if (typeof globalThis.addEventListener === 'function') {

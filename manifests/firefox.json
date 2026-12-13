@@ -1,4 +1,5 @@
 {
+  "permissions": ["alarms"],
   "background": {
     "scripts": ["background.js"]
   },
