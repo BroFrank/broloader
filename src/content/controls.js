@@ -491,8 +491,10 @@ function createCombobox(kind) {
   /**
    * Заполняет список из ответа фона.
    * @param {{ id: string, label: string, sizeBytes: number }[]} list
+   * @param {{ emptyReason?: string }} [options] причина для пустого списка:
+   *   по умолчанию «форматы не найдены», у аудио передаётся «в видео нет звука».
    */
-  function setFormats(list) {
+  function setFormats(list, { emptyReason = '' } = {}) {
     cb.formats = Array.isArray(list) ? list : [];
     cb.selectedId = (preferredFormat() ?? cb.formats[0])?.id ?? null;
 
@@ -507,7 +509,7 @@ function createCombobox(kind) {
     const state = trigger.dataset.state;
     if (cb.formats.length === 0) {
       if (state !== 'busy' && state !== 'open' && state !== 'done') {
-        setState('unavailable', { reason: translate('errorNoFormats') });
+        setState('unavailable', { reason: emptyReason || translate('errorNoFormats') });
       }
     } else if (state === 'loading' || state === 'idle' || state === 'unavailable') {
       setState('idle');
@@ -713,12 +715,17 @@ async function loadFormats(videoId, comboboxes, token) {
   if (!isCurrent()) return;
 
   if (formats.status === 'fulfilled') {
+    const audioList = formats.value?.audio ?? [];
     video.setFormats(formats.value?.video ?? []);
-    audio.setFormats(formats.value?.audio ?? []);
+    // Видео без звука: причина «в видео нет звука», а не общие «форматы не
+    // найдены» — иначе непонятно, пропало аудио или сломался весь список (фаза 6).
+    audio.setFormats(audioList, {
+      emptyReason: video.formats.length ? translate('errorNoAudio') : '',
+    });
     logInfo('ui', 'formats_loaded', {
       videoId,
       videoCount: video.formats.length,
-      audioCount: audio.formats.length,
+      audioCount: audioList.length,
       jobs: jobs.status === 'fulfilled' ? (jobs.value?.length ?? 0) : null,
     });
   } else {

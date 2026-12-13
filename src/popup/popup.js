@@ -271,7 +271,11 @@ async function initDownloads() {
     lastAudioOptions = data?.audio ?? [];
     fillSelect(videoSelect, lastVideoOptions);
     fillSelect(audioSelect, lastAudioOptions);
-    setDownloadStatus('', 'muted');
+    // Видео без звука: объясняем, почему селект аудио пуст (фаза 6, матрица §6).
+    setDownloadStatus(
+      lastVideoOptions.length && !lastAudioOptions.length ? translate('errorNoAudio') : '',
+      'muted',
+    );
 
     // Если загрузка уже идёт, показываем её прогресс после повторного открытия.
     try {
