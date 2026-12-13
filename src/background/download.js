@@ -8,9 +8,25 @@ const POLL_INTERVAL_MS = 700;
 const downloadsDownload = promisify((...args) => api.downloads.download(...args));
 const downloadsSearch = promisify((...args) => api.downloads.search(...args));
 const downloadsCancel = promisify((...args) => api.downloads.cancel(...args));
+const downloadsErase = promisify((...args) => api.downloads.erase(...args));
 
 function abortError() {
   return new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
+}
+
+// Отмена после полной записи файла на диск: cancelDownload для завершившейся
+// загрузки — no-op, и файл остался бы сиротой при состоянии «cancelled».
+// Поймано прогоном матрицы §6 (13.12): abort прилетает в последний sleep(700),
+// а файл в это окно дописывается — кейс cancel_mid_mux находил полный файл.
+async function eraseIfComplete(downloadId) {
+  if (!Number.isFinite(downloadId)) return;
+  try {
+    const items = await downloadsSearch({ id: downloadId });
+    const item = Array.isArray(items) ? items[0] : null;
+    if (item?.state === 'complete') await downloadsErase([downloadId]);
+  } catch {
+    // Уборка best-effort: задача уже отменена, ошибку здесь некуда нести.
+  }
 }
 
 function sleep(ms, signal) {
@@ -64,47 +80,54 @@ export async function saveFile({ url, filename, signal, onStarted, onProgress })
   });
   onStarted?.(downloadId);
 
-  for (;;) {
-    if (signal?.aborted) {
-      await cancelDownload(downloadId).catch(() => {});
-      throw abortError();
-    }
-
-    let item = null;
-    try {
-      const items = await downloadsSearch({ id: downloadId });
-      item = Array.isArray(items) ? items[0] : null;
-    } catch (error) {
-      logErrorFrom('save', 'search_failed', error, { downloadId });
-      throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, `downloads.search: ${error?.message ?? error}`);
-    }
-
-    if (item) {
-      const total = Number(item.totalBytes) || Number(item.fileSize) || 0;
-      const received = Number(item.bytesReceived) || 0;
-      onProgress?.({ received, total });
-
-      if (item.state === 'complete') {
-        logInfo('save', 'complete', { downloadId, received, total });
-        return item;
+  try {
+    for (;;) {
+      if (signal?.aborted) {
+        await cancelDownload(downloadId).catch(() => {});
+        throw abortError();
       }
-      if (item.state === 'interrupted') {
-        logWarn('save', 'interrupted', {
-          downloadId,
-          error: item.error ?? null,
-          received,
-          total,
-          pct: total > 0 ? Math.round((received / total) * 100) : null,
-        });
-        if (signal?.aborted || item.error === 'USER_CANCELED') throw abortError();
-        throw new BroLoaderError(
-          ERROR_CODES.DOWNLOAD_FAILED,
-          `downloads: ${item.error ?? 'interrupted'}`,
-        );
-      }
-    }
 
-    await sleep(POLL_INTERVAL_MS, signal);
+      let item = null;
+      try {
+        const items = await downloadsSearch({ id: downloadId });
+        item = Array.isArray(items) ? items[0] : null;
+      } catch (error) {
+        logErrorFrom('save', 'search_failed', error, { downloadId });
+        throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, `downloads.search: ${error?.message ?? error}`);
+      }
+
+      if (item) {
+        const total = Number(item.totalBytes) || Number(item.fileSize) || 0;
+        const received = Number(item.bytesReceived) || 0;
+        onProgress?.({ received, total });
+
+        if (item.state === 'complete') {
+          logInfo('save', 'complete', { downloadId, received, total });
+          return item;
+        }
+        if (item.state === 'interrupted') {
+          logWarn('save', 'interrupted', {
+            downloadId,
+            error: item.error ?? null,
+            received,
+            total,
+            pct: total > 0 ? Math.round((received / total) * 100) : null,
+          });
+          if (signal?.aborted || item.error === 'USER_CANCELED') throw abortError();
+          throw new BroLoaderError(
+            ERROR_CODES.DOWNLOAD_FAILED,
+            `downloads: ${item.error ?? 'interrupted'}`,
+          );
+        }
+      }
+
+      await sleep(POLL_INTERVAL_MS, signal);
+    }
+  } catch (error) {
+    // Отмена в окне между записью файла и его состоянием complete: убираем
+    // файл, иначе отмена оставляет его на диске (см. eraseIfComplete).
+    if (error?.code === ERROR_CODES.CANCELLED) await eraseIfComplete(downloadId);
+    throw error;
   }
 }
 

@@ -3,6 +3,16 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по SemVer.
 Правило проекта: новая функциональность поднимает минор, исправление — патч (`AGENTS.md` §3.1).
 
+## [0.8.1] — 2026-12-14
+
+Исправление по находке тест-матрицы §6 (Firefox): отмена в момент записи файла оставляла файл на диске.
+
+### Исправлено
+
+- `background/download.js`: `saveFile` опрашивает `downloads.search` с шагом 700 мс; если отмена прилетала в окне между полной записью файла и его состоянием `complete`, `cancelDownload` для завершившейся загрузки — no-op, и полный файл оставался сиротой при состоянии задачи `cancelled` (ловил кейс `cancel_mid_mux` матрицы: файл 720p 54 МБ на месте). Теперь любой `CANCELLED`-выход из цикла опроса вызывает `eraseIfComplete(downloadId)`: один `downloads.search`, и если загрузка `complete` — `downloads.erase` убирает файл с диска.
+
+Версия `0.8.1`. `npm run test` — 110/110.
+
 ## [0.8.0] — 2026-12-13
 
 Фаза 8, пункт 3: background page не засыпает во время задач — keep-alive event page в Firefox через `chrome.alarms`.
