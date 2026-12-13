@@ -26,6 +26,10 @@ export const MESSAGE = Object.freeze({
   GET_LOG_REPORT: 'get_log_report',
   CLEAR_LOGS: 'clear_logs',
   CONTENT_PING: 'content_ping',
+  // Host permissions (PLAN.md фаза 8): проверка и запрос живут в фоне —
+  // контент и popup обращаются к нему единым каналом.
+  GET_PERMISSIONS: 'get_permissions',
+  REQUEST_PERMISSIONS: 'request_permissions',
 });
 
 // Ключи storage.local.

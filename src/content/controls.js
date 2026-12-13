@@ -693,6 +693,42 @@ function onPageHide() {
   removePortal();
 }
 
+// Перезапрос списка: клик по недоступному контролу при выданных разрешениях.
+function reloadFormats() {
+  if (!mounted) return;
+  const { videoId, comboboxes } = mounted;
+  mounted.token = {};
+  for (const cb of comboboxes) cb.setState('loading');
+  void loadFormats(videoId, comboboxes, mounted.token);
+}
+
+// Клик по контролу с отказанными разрешениями: просим фон запросить
+// permissions.request (Firefox покажет диалог) и перезагружаем список.
+// Диалог может ждать пользователя долго, поэтому таймаут щедрый.
+async function requestHostPermissions() {
+  if (!mounted) return;
+  const { videoId, comboboxes } = mounted;
+  const token = (mounted.token = {});
+  for (const cb of comboboxes) cb.setState('loading');
+  logInfo('ui', 'permissions_request', { videoId });
+  let result = null;
+  try {
+    result = await sendToBackground(MESSAGE.REQUEST_PERMISSIONS, {}, { timeoutMs: 120000 });
+  } catch (error) {
+    logWarn('ui', 'permissions_request_failed', {
+      code: error?.code ?? null,
+      message: error?.message ?? String(error ?? ''),
+    });
+  }
+  if (!mounted || mounted.token !== token) return;
+  if (result?.allGranted) {
+    await loadFormats(videoId, comboboxes, token);
+    return;
+  }
+  const reason = translate('errorHostPermissions');
+  for (const cb of comboboxes) cb.setState('unavailable', { reason });
+}
+
 // Запрашивает пункты и активные задачи фона. Форматы и задачи приходят
 // независимо: активную загрузку надо показать даже при сбое списка.
 async function loadFormats(videoId, comboboxes, token) {
@@ -702,6 +738,31 @@ async function loadFormats(videoId, comboboxes, token) {
   if (!videoId) {
     const reason = translate('errorNoVideo');
     logWarn('ui', 'formats_no_video', { page: `${location.origin}${location.pathname}` });
+    video.setState('unavailable', { reason });
+    audio.setState('unavailable', { reason });
+    return;
+  }
+
+  // Host permissions (PLAN.md фаза 8): без них фон не вытащит googlevideo,
+  // и загрузки умирали бы сетевой ошибкой посреди пути. Проверка до форматов:
+  // контрол уходит в unavailable с объяснением, а клик запрашивает разрешения
+  // вместо перезагрузки списка.
+  let permissions = null;
+  try {
+    permissions = await sendToBackground(MESSAGE.GET_PERMISSIONS);
+  } catch {
+    // Фон не ответил: о сбое сообщение скажет запрос форматов.
+  }
+  if (!isCurrent()) return;
+
+  const missing = Boolean(permissions?.supported && !permissions.allGranted);
+  for (const cb of comboboxes) {
+    cb.onRetry = missing ? requestHostPermissions : reloadFormats;
+  }
+
+  if (missing) {
+    const reason = translate('errorHostPermissions');
+    logWarn('ui', 'permissions_missing', { videoId, missing: permissions?.missing ?? null });
     video.setState('unavailable', { reason });
     audio.setState('unavailable', { reason });
     return;
@@ -793,15 +854,8 @@ export function mountControls(block, videoId = null) {
   const token = {};
   mounted = { block, videoId, comboboxes: [video, audio], onMessage, token };
 
-  const reload = () => {
-    if (!mounted || mounted.block !== block) return;
-    mounted.token = {};
-    video.setState('loading');
-    audio.setState('loading');
-    void loadFormats(videoId, [video, audio], mounted.token);
-  };
-  video.onRetry = reload;
-  audio.onRetry = reload;
+  video.onRetry = reloadFormats;
+  audio.onRetry = reloadFormats;
 
   observeLayout(block);
   recalculateModeForBlock(block);

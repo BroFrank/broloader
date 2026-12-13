@@ -60,6 +60,24 @@
   "popupNotWatchPage": {
     "message": "Откройте страницу просмотра YouTube, чтобы скачать видео или MP3."
   },
+  "popupPermissionsDenied": {
+    "message": "Расширению не выданы разрешения на youtube.com и googlevideo.com — без них загрузки работать не будут. Нажмите «Разрешить» и подтвердите в диалоге браузера."
+  },
+  "popupPermissionsAllow": {
+    "message": "Разрешить"
+  },
+  "popupPermissionsRequesting": {
+    "message": "Запрашиваю разрешения…"
+  },
+  "popupPermissionsDeniedAgain": {
+    "message": "Разрешения не выданы — загрузки работать не будут."
+  },
+  "popupPermissionsFail": {
+    "message": "Не удалось запросить разрешения: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
   "popupDownloadStarting": {
     "message": "Запускаю загрузку…"
   },
@@ -131,6 +149,9 @@
   },
   "errorNoVideo": {
     "message": "видеопоток не найден"
+  },
+  "errorHostPermissions": {
+    "message": "нет разрешений на youtube.com и googlevideo.com"
   },
   "errorMuxFailed": {
     "message": "не удалось склеить видео"

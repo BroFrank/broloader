@@ -298,6 +298,71 @@ async function initDownloads() {
 
 void initDownloads();
 
+// --- Host permissions (PLAN.md фаза 8): экран при отказе — объяснение и кнопка ---
+// Без host-разрешений фон не вытащит googlevideo: загрузки не работают. Экран
+// показывает причину и просит разрешения тем же каналом, что и контролы.
+
+const permissionsSection = document.getElementById('permissions');
+const permissionsText = document.getElementById('permissions-text');
+const permissionsAllow = document.getElementById('permissions-allow');
+const permissionsStatus = document.getElementById('permissions-status');
+
+function setPermissionsStatus(text, tone) {
+  if (!permissionsStatus) return;
+  permissionsStatus.textContent = text;
+  permissionsStatus.dataset.tone = tone;
+}
+
+function showPermissionsScreen(text) {
+  if (permissionsSection) permissionsSection.hidden = false;
+  if (permissionsText) permissionsText.textContent = text;
+}
+
+async function requestPermissionsFromPopup() {
+  if (!permissionsAllow || permissionsAllow.disabled) return;
+  permissionsAllow.disabled = true;
+  setPermissionsStatus(translate('popupPermissionsRequesting'), 'pending');
+  try {
+    // Диалог браузера может ждать пользователя долго — таймаут щедрый.
+    const result = await sendToBackground(MESSAGE.REQUEST_PERMISSIONS, {}, { timeoutMs: 120000 });
+    if (result?.allGranted) {
+      logInfo('popup', 'permissions_granted', {});
+      if (permissionsSection) permissionsSection.hidden = true;
+      return;
+    }
+    logWarn('popup', 'permissions_denied', { missing: result?.missing ?? null });
+    setPermissionsStatus(translate('popupPermissionsDeniedAgain'), 'error');
+  } catch (error) {
+    logWarn('popup', 'permissions_request_failed', {
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+    });
+    setPermissionsStatus(translate('popupPermissionsFail', [localizedError(error)]), 'error');
+  } finally {
+    permissionsAllow.disabled = false;
+  }
+}
+
+permissionsAllow?.addEventListener('click', () => {
+  void requestPermissionsFromPopup();
+});
+
+async function initPermissions() {
+  if (!permissionsSection) return;
+  let state = null;
+  try {
+    state = await sendToBackground(MESSAGE.GET_PERMISSIONS);
+  } catch {
+    // Фон не ответил: о сбое скажет кнопка «Проверить связь».
+    return;
+  }
+  if (!state?.supported || state.allGranted) return;
+  logWarn('popup', 'permissions_missing', { missing: state.missing ?? null });
+  showPermissionsScreen(translate('popupPermissionsDenied'));
+}
+
+void initPermissions();
+
 // --- Диагностика: журнал, отчёт для агента, проверка content script ---
 
 const diagnosticsStatus = document.getElementById('diagnostics-status');

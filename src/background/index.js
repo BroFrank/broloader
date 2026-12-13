@@ -4,6 +4,7 @@ import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { initLogging, logError, logInfo } from '../shared/log.js';
 import { onMessage } from '../shared/messaging.js';
 import { api } from '../shared/platform.js';
+import { getHostPermissionState, requestHostPatterns } from '../shared/permissions.js';
 import {
   cancelJob,
   getJobs,
@@ -72,16 +73,48 @@ onMessage(async (message, sender) => {
     case MESSAGE.CLEAR_LOGS:
       return clearLogs();
 
+    case MESSAGE.GET_PERMISSIONS:
+      return getHostPermissionState();
+
+    case MESSAGE.REQUEST_PERMISSIONS: {
+      const granted = await requestHostPatterns();
+      const state = await getHostPermissionState();
+      logInfo('bg', 'permissions', {
+        granted,
+        allGranted: state.allGranted,
+        missing: state.missing,
+        where: 'request',
+      });
+      return { granted, ...state };
+    }
+
     default:
       throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип сообщения: ${message.type}`);
   }
 });
 
+// Состояние host-разрешений фиксируем при установке и старте браузера:
+// если что-то не выдано, отчёт покажет это сразу, не дожидаясь, пока
+// пользователь заметит пустой UI (PLAN.md фаза 8, риск #8).
+function logHostPermissions(where) {
+  void getHostPermissionState().then((state) => {
+    if (state.supported) {
+      logInfo('bg', 'permissions', {
+        allGranted: state.allGranted,
+        missing: state.missing,
+        where,
+      });
+    }
+  });
+}
+
 api.runtime.onInstalled?.addListener?.(() => {
   logInfo('bg', 'installed', { version: api.runtime.getManifest().version });
+  logHostPermissions('installed');
 });
 api.runtime.onStartup?.addListener?.(() => {
   logInfo('bg', 'startup', { version: api.runtime.getManifest().version });
+  logHostPermissions('startup');
 });
 // Перед выгрузкой service worker дописываем очередь в storage.local:
 // иначе последние warn/error могут потеряться между пробуждениями.

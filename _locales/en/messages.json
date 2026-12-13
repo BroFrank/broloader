@@ -60,6 +60,24 @@
   "popupNotWatchPage": {
     "message": "Open a YouTube watch page to download video or MP3."
   },
+  "popupPermissionsDenied": {
+    "message": "The extension has no permissions for youtube.com and googlevideo.com — downloads will not work without them. Click \"Allow\" and confirm in the browser dialog."
+  },
+  "popupPermissionsAllow": {
+    "message": "Allow"
+  },
+  "popupPermissionsRequesting": {
+    "message": "Requesting permissions…"
+  },
+  "popupPermissionsDeniedAgain": {
+    "message": "Permissions not granted — downloads will not work."
+  },
+  "popupPermissionsFail": {
+    "message": "Could not request permissions: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
   "popupDownloadStarting": {
     "message": "Starting download…"
   },
@@ -131,6 +149,9 @@
   },
   "errorNoVideo": {
     "message": "video stream not found"
+  },
+  "errorHostPermissions": {
+    "message": "no permissions for youtube.com and googlevideo.com"
   },
   "errorMuxFailed": {
     "message": "could not mux the video"
