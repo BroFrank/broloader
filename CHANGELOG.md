@@ -3,13 +3,23 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по SemVer.
 Правило проекта: новая функциональность поднимает минор, исправление — патч (`AGENTS.md` §3.1).
 
-## [Неопубликовано]
+## [0.7.0] — 2026-12-13
 
-Инструменты проверки фазы 8 (Firefox); продукт не менялся, версия не поднимается.
+Фаза 8, пункт 2: host-разрешения — проверка перед монтированием, запрос по клику, экран при отказе. Плюс инструмент firefox-check из предыдущего пункта фазы.
 
 ### Добавлено
 
+- `shared/permissions.js`: `manifestHostPatterns()` (паттерны из `host_permissions` манифеста), `getHostPermissionState()` (общий `permissions.contains`, при отказе поштучно называет недостающие паттерны; без API UI не блокирует), `requestHostPatterns()`.
+- Сообщения `GET_PERMISSIONS`/`REQUEST_PERMISSIONS` в фоне; состояние прав пишется в журнал как `bg.permissions` при `onInstalled`/`onStartup` и после запроса; код ошибки `HOST_PERMISSIONS`.
+- Контролы: проверка прав до запроса форматов; при отказе оба контрола в `unavailable` с причиной (`errorHostPermissions`), клик/Enter запускает `permissions.request` (таймаут 120 с — диалог браузера может ждать долго) и после выдачи перезагружает список.
+- Popup: секция экрана при отказе — объяснение, кнопка «Разрешить», строка статуса; ключи `popupPermissions*` в обоих локалях.
 - `tools/firefox-check.mjs` — прогон `dist/firefox` в реальном Firefox: geckodriver для навигации и замеров плюс RDP-клиент для установки аддона (`getRoot` → `installTemporaryAddon`, тем же путём, что `web-ext run`). Ставит `devtools.chrome.enabled` в профиль — без него `--start-debugger-server` игнорируется. Печатает JSON-отчёт (маркер, якорь, геометрия, режим, списки портала, пути скриншотов) и возвращает 0/1. Запуск: `node tools/firefox-check.mjs --binary firefox-esr --label esr`.
+
+### Изменено
+
+- Превью-стенд: сценарий `?scenario=noperm` — контролы «Недоступно», Enter запрашивает разрешения и грузит список; popup показывает экран отказа, «Разрешить» скрывает его (`tools/preview.js`).
+
+Версия `0.7.0`. `npm run test` — 107/107, `web-ext lint` — 0 ошибок, firefox-check (stable 162.0) — `ok: true`.
 
 ## [0.6.3] — 2026-12-13
 

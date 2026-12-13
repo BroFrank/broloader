@@ -304,7 +304,7 @@ ADR:
 ### Фаза 8. Firefox (1 день) — CP8 «Паритет»
 
 - [x] `web-ext run` на стабильном Firefox и ESR
-- [ ] выдача host-permissions (`permissions.request`) и экран при отказе
+- [x] выдача host-permissions (`permissions.request`) и экран при отказе
 - [ ] background page не засыпает во время склейки/кодирования
 - [ ] `web-ext lint` — 0 ошибок
 - [ ] полная тест-матрица §6 в Firefox
@@ -323,6 +323,16 @@ ADR:
 Матрица ширин §11.2 (896–2560) сюда не входит — она в последнем пункте фазы.
 
 Находка (влияет на любой будущий RDP/отладочный прогон): `--start-debugger-server` в headless молча игнорируется, пока в `user.js` заданы **оба** префа — `devtools.debugger.remote-enabled` и `devtools.chrome.enabled` (`DevToolsStartup.sys.mjs`: `_isRemoteDebuggingEnabled` → `handleDevToolsServerFlag`; при отказе сообщение уходит в `dump`, не в лог, и TCP-листенера нет ни на одном порту). Второй преф — неочевидный: в `node_modules/web-ext/lib/firefox/preferences.js` он есть, поэтому `web-ext run` работает «из коробки».
+
+Факт (13.12.2026), пункт 2. Проверка и запрос host-разрешений вынесены в `shared/permissions.js`: паттерны берутся из манифеста (`host_permissions` — единственный источник правды), `getHostPermissionState()` сначала пробует один общий `permissions.contains({origins})`, при отказе проходит поштучно, чтобы назвать недостающий паттерн; без API (вне расширения) UI не блокирует. Фон отвечает на сообщения `GET_PERMISSIONS`/`REQUEST_PERMISSIONS` (`background/index.js`), состояние прав логируется как `bg.permissions` при `onInstalled`/`onStartup` и после запроса.
+
+- Контролы (`content/controls.js`): перед запросом форматов проверяют разрешения; при отказе оба уходят в `unavailable` с причиной «нет разрешений на youtube.com и googlevideo.com» (`errorHostPermissions`), клик/Enter вместо перезагрузки списка запускает `permissions.request` (таймаут 120 с — диалог браузера может ждать долго) и после «Разрешить» перезагружает форматы, после повторного отказа возвращается в `unavailable`.
+- Popup: секция «разрешения» между подсказкой и загрузками — объяснение, кнопка «Разрешить» и строка статуса; при выдаче секция скрывается, при повторном отказе и сбое — статус с причиной.
+- Тесты `test/permissions.test.js` (3) и `test/permissions-noapi.test.js` (1): недостающий паттерн назван, запрос закрывает разрыв, ветка без API. `npm run test` — 107/107.
+- Превью-стенд: сценарий `?scenario=noperm` — контролы «Недоступно», Enter запускает запрос и список грузится; popup показывает экран с кнопкой «Разрешить», клик скрывает его. Скриншоты `docs/screenshots/phase8-host-permissions-denied-{controls,popup}-1280.png`.
+- Регрессия `tools/firefox-check.mjs` на Firefox 162.0 stable: `ok: true`, без ошибок — проверка разрешений на живом Firefox не ломает монтаж (temporary add-on получает host-права сразу).
+
+Отклонение от плана: матричный кейс «Firefox: отказ в host-permission» проверен на превью-стенде, а не в реальном Firefox — geckodriver ставит аддон как temporary add-on и host-права получает автоматически, отказ в Firefox воспроизвести прогоном нельзя (только руками в `about:debugging`). Поведение от браузера не зависит: `permissions.request` есть и в Chromium, и в Firefox.
 
 ### Фаза 9. Финализация (0,5 дня) — CP9 «v0.1.0»
 
@@ -464,7 +474,8 @@ ADR:
 | 12.12.2026 | 5 — живая проверка A/V sync | ✅ | headless Brave `--headless=new`, v0.6.2: три видео — `dcKxYScvUsU` 1080p (234,2 с, h264+aac, A/V 69 мс, 117,8 МиБ против подписи 118), `aqz-KE-bpKQ` 1080p (634,6 с, A/V 58 мс, 279,4 МиБ против 279), `eRsGyueVLvQ` 872p (888,1 с, av1+aac, A/V 52 мс, 180,4 МиБ против 180); `moov`@20 во всех трёх; размеры в пределах 0,25 % подписей; по пути исправлены 0.6.1 (тело чанка в зоне повторов) и 0.6.2 (кэш вкладок); известный дефект — UUID-имена (§10) |
 | 13.12.2026 | 6 — кейсы MP3 | ✅ | «видео без звука, моно, 48 кГц Opus, очень короткое видео»: `test/mp3.test.js` (12) + кейсы пикера, 90 → 103; `getStereoChannels` экспортирован ради тестов; моно/48 кГц (itag 251) и 11 с (itag 140) — конвейер offscreen + `ffprobe` (44,1 кГц stereo 192 kb/s, размеры ±0,9 % подписи); без звука — превью-стенд `?scenario=noaudio`, причина в контроле и popup (`errorNoAudio`); версия `0.6.3` |
 | 13.12.2026 | 8 — Firefox, пункт 1 (`web-ext run`) | ✅ | `tools/firefox-check.mjs` — geckodriver + RDP-клиент (`getRoot` → `installTemporaryAddon`, путь как у `web-ext run`); Firefox 162.0 stable и 153.9.0 ESR: `dist/firefox` встаёт как temporary add-on, `marker=active`, блок в настоящем якоре, 2 контрола (`full` на stable при `free` 304 px / `compact` на ESR при `free` 220 px — режим по замеру подтверждён на втором браузере), портал в `body` с обоими списками и размерами, контейнер 52 px, переноса строки действий нет; литеральный `web-ext run` на обоих бинарниках; находка — `--start-debugger-server` требует **обоих** префов `devtools.debugger.remote-enabled` и `devtools.chrome.enabled`; скриншоты `docs/screenshots/phase8-firefox-*` |
-| — | 8 — Firefox | ⬜ | пункты 2–5 |
+| 13.12.2026 | 8 — Firefox, пункт 2 (host-permissions) | ✅ | `shared/permissions.js`: паттерны из манифеста, `getHostPermissionState` (общий `contains`, при отказе поштучно), `requestHostPatterns`; сообщения `GET_PERMISSIONS`/`REQUEST_PERMISSIONS` в фоне, `bg.permissions` при installed/startup и после запроса; контролы до форматов проверяют права, при отказе `unavailable` с причиной, клик/Enter запрашивает разрешения (таймаут 120 с) и грузит список; popup — секция отказа с кнопкой «Разрешить» и статусом; ключи `errorHostPermissions`/`popupPermissions*` в обоих локалях; тесты 4 (107/107); превью `?scenario=noperm` — отказ → запрос → список, popup-экран → «Разрешить» → скрытие; регрессия firefox-check (stable 162) `ok: true`; отклонение — отказ проверен на стенде, geckodriver-прогон прав не отказывает |
+| — | 8 — Firefox | ⬜ | пункты 3–5 |
 | — | 9 — финализация | ⬜ | — |
 
 Правило: при завершении фазы ставить ✅, дописывать строку в журнал и фиксировать отклонения от плана.
