@@ -73,7 +73,9 @@ async function decodeAudioBuffer(arrayBuffer) {
   }
 }
 
-async function getStereoChannels(buffer) {
+// Экспортируется ради тестов: дублирование моно и ресемплинг 48→44,1 кГц
+// (PLAN.md фаза 6, кейсы «моно» и «48 кГц»).
+export async function getStereoChannels(buffer) {
   if (!buffer || buffer.numberOfChannels < 1 || buffer.length < 1) {
     throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'в аудио нет выборок');
   }

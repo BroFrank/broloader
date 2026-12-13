@@ -202,6 +202,19 @@ test('buildFormatOptions: длинное видео помечает MP3 tooLong
   assert.equal(isMp3TooLong(7201), true);
 });
 
+// Очень короткое видео (кейс фазы 6): MP3-пункты остаются, размеры маленькие,
+// лимиты не срабатывают.
+test('buildFormatOptions: короткое видео — MP3 с малым размером и без лимитов', () => {
+  const player = makePlayer({ durationMs: 8400 });
+  const { audio } = buildFormatOptions(player);
+  assert.equal(audio.length, 3);
+  const middle = findOption(audio, 'mp3_192');
+  assert.equal(middle.sizeBytes, Math.round((192 * 1000 * 8.4) / 8));
+  assert.equal(middle.tooLong, false);
+  assert.equal(middle.tooBig, false);
+  assert.equal(middle.durationSec, 8.4);
+});
+
 test('findOption и isTooBig', () => {
   const { video } = buildFormatOptions(makePlayer());
   assert.equal(findOption(video, '720p')?.label, '720p');
