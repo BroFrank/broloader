@@ -23,6 +23,11 @@
 // Таймаут простоя event page в профиле ставится 20 с вместо дефолтных 30:
 // будильник keep-alive (период 15 с) обязан пережить его на всём протяжении задачи.
 // Выход: 0 — проверки пройдены, 1 — провал.
+//
+// Хелперы (launchFirefox, shutdownFirefox, makeTab, makeStateOf,
+// measureLayout, openWatchPage, makeListTools, addonPageUrl, readLogReport)
+// экспортируются: tools/firefox-matrix.mjs гоняет тест-матрицу §6 на том же
+// стеке. При импорте main() не запускается (guard внизу файла).
 
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -31,13 +36,15 @@ import { promisify as promisifyNode } from 'node:util';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(ROOT, 'dist', 'firefox');
 const TMP = existsSync('/tmp/opencode') ? '/tmp/opencode' : tmpdir();
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Хелперы экспортируются: tools/firefox-matrix.mjs переиспользует их
+// (матрица §6 — тот же geckodriver + RDP, что и этот прогон).
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function parseArgs(argv) {
   const opts = {
@@ -78,7 +85,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-function freePort() {
+export function freePort() {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
@@ -93,7 +100,7 @@ function freePort() {
 // иначе undefined. Ошибки fn гасятся (браузер может быть занят — один
 // зависший execute/sync не должен ронять весь прогон). По истечении
 // времени отдаёт undefined.
-async function pollUntil(timeoutMs, fn, { interval = 500 } = {}) {
+export async function pollUntil(timeoutMs, fn, { interval = 500 } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     let value;
@@ -111,7 +118,7 @@ async function pollUntil(timeoutMs, fn, { interval = 500 } = {}) {
 // Минимальный клиент RDP (Remote Debugging Protocol): кадры «<длина байт>:<json>»,
 // ответ сопоставляется по from == to запроса. Тот же протокол, через который
 // web-ext run ставит временный аддон — скопирован сжатый вариант его rdp-client.
-class RdpClient {
+export class RdpClient {
   #socket;
   #buffer = Buffer.alloc(0);
   #pending = new Map();
@@ -177,7 +184,7 @@ class RdpClient {
 }
 
 // Обёртка над REST geckodriver: возвращает поле value, ошибки превращает в строку.
-async function wd(port, method, endpoint, body, timeoutMs = 60000) {
+export async function wd(port, method, endpoint, body, timeoutMs = 60000) {
   const response = await fetch(`http://127.0.0.1:${port}${endpoint}`, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
@@ -196,7 +203,7 @@ const execFileAsync = promisifyNode(execFile);
 
 // ffprobe скачанного файла: кодек и длительность (AGENTS.md §11.4 —
 // «загрузки: вывод ffprobe», без артефактов не принимается).
-async function ffprobeInfo(file) {
+export async function ffprobeInfo(file) {
   const { stdout } = await execFileAsync('ffprobe', [
     '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file,
   ]);
@@ -204,12 +211,22 @@ async function ffprobeInfo(file) {
   return {
     format: info.format?.format_name ?? null,
     durationSec: Number(info.format?.duration ?? 0) || null,
-    streams: (info.streams ?? []).map((s) => ({ type: s.codec_type ?? null, codec: s.codec_name ?? null })),
+    streams: (info.streams ?? []).map((s) => ({
+      type: s.codec_type ?? null,
+      codec: s.codec_name ?? null,
+      // Битрейт/частота/каналы — для сверки MP3 с подписанным битрейтом.
+      bitRate: Number(s.bit_rate) || null,
+      sampleRate: Number(s.sample_rate) || null,
+      channels: s.channels ?? null,
+      // Старт/длительность потоков — для A/V sync (расхождение потоков).
+      startSec: s.start_time != null && Number.isFinite(Number(s.start_time)) ? Number(s.start_time) : null,
+      durationSec: s.duration != null && Number.isFinite(Number(s.duration)) ? Number(s.duration) : null,
+    })),
   };
 }
 
 // Свежайший файл каталога загрузок (downloads API пишет под конечным именем).
-async function newestFile(dir) {
+export async function newestFile(dir) {
   let best = null;
   for (const name of await readdir(dir)) {
     try {
@@ -226,13 +243,328 @@ async function newestFile(dir) {
 }
 
 // Размер из подписи пункта списка («MP3 192 · 5,4 МБ») → байты.
-// База 1024, как в shared/bytes.js; допускаются МБ и ГБ.
-function parseLabelSize(text) {
-  const match = /·\s*([\d\s.,]+)\s*(МБ|ГБ)/i.exec(text ?? '');
+// База 1024, как в shared/bytes.js; допускаются МБ/ГБ и MB/GB: профиль
+// geckodriver свежий и берёт locale системы (в прогоне 13.12 — en-US).
+export function parseLabelSize(text) {
+  const match = /·\s*([\d\s.,]+)\s*(МБ|ГБ|MB|GB)/i.exec(text ?? '');
   if (!match) return null;
   const value = Number(match[1].replace(/\s/g, '').replace(',', '.'));
   if (!Number.isFinite(value)) return null;
-  return Math.round(value * (match[2].toUpperCase() === 'ГБ' ? 1024 ** 3 : 1024 ** 2));
+  const unit = match[2].toUpperCase();
+  return Math.round(value * (unit === 'ГБ' || unit === 'GB' ? 1024 ** 3 : 1024 ** 2));
+}
+
+// --- Хелперы вкладки --------------------------------------------------
+
+/**
+ * Замыкания над сессией geckodriver: execute/sync, навигация, скриншот,
+ * геометрия окна (W3C window/rect — на ней матрица §6 меняет ширину).
+ *
+ * @param {{ gdPort: number, sessionId: string, shotPrefix?: string }} ctx
+ */
+export function makeTab({ gdPort, sessionId, shotPrefix = null }) {
+  const js = (script, args = []) =>
+    wd(gdPort, 'POST', `/session/${sessionId}/execute/sync`, { script, args });
+  const navigate = (url, timeoutMs = 60000) =>
+    wd(gdPort, 'POST', `/session/${sessionId}/url`, { url }, timeoutMs);
+  const saveShot = async (stage) => {
+    const data = await wd(gdPort, 'GET', `/session/${sessionId}/screenshot`, undefined, 60000);
+    const file = `${shotPrefix}-${stage}.png`;
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, Buffer.from(data, 'base64'));
+    return file;
+  };
+  const rect = () => wd(gdPort, 'GET', `/session/${sessionId}/window/rect`, undefined, 10000);
+  const setRect = (width, height) =>
+    wd(gdPort, 'POST', `/session/${sessionId}/window/rect`, { width, height }, 10000);
+  return { js, navigate, saveShot, rect, setRect };
+}
+
+// Состояние триггеров контрола: idle с размером означает, что цепочка
+// controls → фон → InnerTube отработала; unavailable — причина в title.
+export function makeStateOf(js) {
+  return (kind) => js(`
+    const trigger = document.querySelector('[data-broloader="${kind}"] .broloader-trigger');
+    if (!trigger) return null;
+    return {
+      state: trigger.dataset.state,
+      mode: trigger.dataset.mode,
+      meta: trigger.querySelector('.broloader-meta')?.textContent ?? '',
+      title: trigger.title ?? '',
+      ariaLabel: trigger.getAttribute('aria-label') ?? '',
+    };
+  `);
+}
+
+// Контракт вёрстки (AGENTS.md §11.2) + геометрия блока. Один запрос —
+// и для firefox-check, и для матрицы по ширинам.
+export function measureLayout(js) {
+  return js(`
+    const block = document.getElementById('broloader-actions');
+    if (!block) return null;
+    const container = block.parentElement;
+    const topButtons = container.querySelector('#top-level-buttons-computed');
+    const blockRect = block.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const topRect = topButtons?.getBoundingClientRect();
+    return {
+      container: container.localName,
+      controls: block.querySelectorAll('[data-broloader]').length,
+      total: block.scrollWidth,
+      free: topRect ? Math.round(topRect.left - containerRect.left) : null,
+      slack: topRect ? Math.round(topRect.left - containerRect.left - block.scrollWidth) : null,
+      wrapped: containerRect.height > 60,
+      containerHeight: Math.round(containerRect.height),
+      leftOfButtons: topRect ? blockRect.left < topRect.left : null,
+    };
+  `);
+}
+
+/**
+ * Открывает watch-страницу; fresh-профиль может увести на consent.youtube.com —
+ * жмём «Принять все». Навигация может занять долго (цепочка редиректов
+ * consent), запас 120 с. Ждёт маркер контент-скрипта и блок контролов.
+ *
+ * @returns {Promise<{ href: string, marker: string } | undefined>}
+ */
+export async function openWatchPage({ js, navigate, videoId, timeoutMs = 90000 }) {
+  await navigate(`https://www.youtube.com/watch?v=${videoId}`, 120000);
+  return pollUntil(timeoutMs, async () => {
+    const href = String(await js('return location.href') ?? '');
+    if (/consent\.youtube\.com/.test(href)) {
+      await js(`
+        const button = [...document.querySelectorAll('button')]
+          .find((el) => /принять все|accept all/i.test(el.textContent ?? ''));
+        button?.click();
+        return button?.textContent?.trim() ?? null;
+      `).catch(() => null);
+      return undefined;
+    }
+    const marker = await js(`return document.documentElement.getAttribute('data-broloader')`);
+    const block = await js(`return Boolean(document.getElementById('broloader-actions'))`);
+    return marker === 'active' && block === true ? { href, marker } : undefined;
+  });
+}
+
+/**
+ * Портал списков: открыть (клик по триггеру, дождаться пунктов) и закрыть
+ * (Escape на триггере: слушатель на window (capture) ищет комбобокс по
+ * event.target, на document его нет). Портал при закрытии не удаляется, а
+ * очищается и получает data-open="false" (portal.js), поэтому ждём именно
+ * data-open, а не исчезновения элемента.
+ *
+ * @param {{ js: Function }} ctx
+ */
+export function makeListTools({ js }) {
+  const openList = async (kind) => {
+    await js(`document.querySelector('[data-broloader="${kind}"] .broloader-trigger').click(); return true;`);
+    return pollUntil(20000, async () => {
+      const list = await js(`
+        const portal = document.getElementById('broloader-portal');
+        if (!portal) return null;
+        const rect = portal.getBoundingClientRect();
+        return {
+          inBody: portal.parentElement === document.body,
+          insideViewport: rect.left >= 0 && rect.top >= 0
+            && rect.right <= innerWidth && rect.bottom <= innerHeight,
+          rect: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+          items: [...portal.querySelectorAll('[role="option"]')].map((el) => ({
+            text: (el.querySelector('.broloader-item-label')?.textContent ?? el.textContent).trim(),
+            selected: el.getAttribute('aria-selected') === 'true',
+          })),
+        };
+      `);
+      return list && list.items.length > 0 ? list : undefined;
+    }) ?? null;
+  };
+  const closeList = async (kind) => {
+    await js(`
+      const trigger = document.querySelector('[data-broloader="${kind}"] .broloader-trigger');
+      trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return true;
+    `);
+    await pollUntil(5000, async () => {
+      const closed = await js(`
+        const portal = document.getElementById('broloader-portal');
+        return portal === null || portal.dataset.open !== 'true' ? true : undefined;
+      `);
+      return closed === true ? true : undefined;
+    });
+  };
+  return { openList, closeList };
+}
+
+// --- Хелперы страницы расширения и журнала -----------------------------
+
+/**
+ * Переводит вкладку на popup.html расширения и ждёт URL. URL временного
+ * аддона — не addon.id (broloader@local), а случайный UUID:
+ * moz-extension://<uuid>/popup.html. С чужим id навигация не завершается —
+ * Marionette ждёт load-события до таймаута и забивает очередь команд
+ * (проверено пробой). UUID лежит в имени каталога storage/default профиля;
+ * он появляется после первой записи фона в storage.local (bg.boot).
+ *
+ * @returns {Promise<string>} href страницы расширения
+ */
+export async function addonPageUrl({ profileDir, addonId, js, navigate }) {
+  const uuid = await pollUntil(15000, async () => {
+    const dirs = await readdir(path.join(profileDir, 'storage', 'default'));
+    const match = dirs.find((dir) => dir.startsWith('moz-extension+++'));
+    return match ? match.replace(/^moz-extension\+\+\+/, '').split('^')[0] : undefined;
+  });
+  await navigate(`moz-extension://${uuid ?? addonId}/popup.html`, 15000).catch(() => undefined);
+  const href = await pollUntil(15000, async () => {
+    const value = String((await js('return location.href')) ?? '');
+    return value.startsWith('moz-extension://') ? value : undefined;
+  });
+  if (!href) {
+    const current = await js('return location.href').catch(() => '?');
+    throw new Error(`вкладка не ушла на popup.html, href: ${current}`);
+  }
+  return href;
+}
+
+/**
+ * Читает отчёт журнала кольцевого буфера со страницы расширения:
+ * execute/sync geckodriver исполняется в main world, а `browser` есть
+ * только на страницах расширения — на вкладке YouTube его нет. Вызывать
+ * после addonPageUrl. Перед чтением вызывающий ждёт цепочку флаша:
+ * очередь log.js (500 мс) → LOG_APPEND → дебаунс log-store (500 мс) →
+ * storage.local; flushLogs внутри getLogReport дожимает только writeChain.
+ *
+ * @returns {Promise<{ entries: Array, markdown: string, errors: Array }>}
+ */
+export async function readLogReport({ js }) {
+  await js(`
+    window.__broReport = null;
+    browser.runtime.sendMessage({ type: 'get_log_report', payload: {} })
+      .then((r) => { window.__broReport = r ?? null; })
+      .catch((e) => { window.__broReport = { error: String(e) }; });
+    return true;
+  `);
+  const raw = await pollUntil(15000, async () => (await js('return window.__broReport ?? null')) || undefined);
+  const payload = raw?.data ?? raw;
+  if (payload?.error) throw new Error(`отчёт журнала: ${payload.error}`);
+  return {
+    entries: Array.isArray(payload?.entries) ? payload.entries : [],
+    markdown: typeof payload?.markdown === 'string' ? payload.markdown : '',
+    errors: Array.isArray(payload?.errors) ? payload.errors : [],
+  };
+}
+
+// --- Запуск и остановка Firefox ----------------------------------------
+
+/**
+ * одноразовый профиль + geckodriver + сессия + временный аддон (RDP,
+ * тот же механизм, что у web-ext run). При jobProfile — тихий каталог
+ * загрузок и ужесточённый таймаут простоя event page (20 с вместо 30):
+ * будильник keep-alive (период 15 с) обязан пережить его на всём протяжении
+ * задачи. RDP-сервер стартует только при обоих префах remote-enabled и
+ * chrome.enabled (DevToolsStartup.sys.mjs::_isRemoteDebuggingEnabled),
+ * иначе --start-debugger-server молча игнорируется.
+ *
+ * MOZ_REMOTE_ALLOW_SYSTEM_ACCESS разрешает Marionette навигацию в
+ * «системные» URL (moz-extension://, about:): без него navigateTo на
+ * страницу расширения падает с UnsupportedOperationError. Переменная
+ * читается при старте браузера, geckodriver наследует окружение.
+ *
+ * @param {{ binary?: string, width?: number, height?: number, headed?: boolean, jobProfile?: boolean, shotPrefix?: string|null }} [options]
+ */
+export async function launchFirefox(options = {}) {
+  const {
+    binary = 'firefox', width = 1440, height = 900, headed = false,
+    jobProfile = false, shotPrefix = null,
+  } = options;
+
+  const gdPort = await freePort();
+  const rdpPort = await freePort();
+  const profileDir = await mkdtemp(path.join(TMP, 'broloader-ff-'));
+  const downloadDir = jobProfile ? await mkdtemp(path.join(TMP, 'broloader-dl-')) : null;
+  await writeFile(path.join(profileDir, 'user.js'), [
+    'user_pref("devtools.debugger.remote-enabled", true);',
+    'user_pref("devtools.chrome.enabled", true);',
+    'user_pref("devtools.debugger.prompt-connection", false);',
+    'user_pref("xpinstall.signatures.required", false);',
+    ...(downloadDir ? [
+      'user_pref("browser.download.folderList", 2);',
+      `user_pref("browser.download.dir", ${JSON.stringify(downloadDir)});`,
+      'user_pref("browser.download.useDownloadDir", true);',
+      'user_pref("extensions.background.idle.timeout", 20000);',
+    ] : []),
+    '',
+  ].join('\n'));
+
+  const gecko = spawn('geckodriver', ['--port', String(gdPort)], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
+  });
+  const geckoLog = [];
+  gecko.stderr.on('data', (chunk) => geckoLog.push(String(chunk)));
+
+  await pollUntil(15000, async () => {
+    try { await wd(gdPort, 'GET', '/status'); return true; } catch { return undefined; }
+  });
+
+  const session = await wd(gdPort, 'POST', '/session', {
+    capabilities: {
+      alwaysMatch: {
+        browserName: 'firefox',
+        // Профиль передаётся аргументом --profile: capability «profile»
+        // у geckodriver ждёт base64-zip, а не путь к каталогу.
+        'moz:firefoxOptions': {
+          binary,
+          args: [
+            '--profile', profileDir,
+            '--start-debugger-server', String(rdpPort),
+            '-width', String(width), '-height', String(height),
+            ...(headed ? [] : ['-headless']),
+          ],
+        },
+      },
+      firstMatch: [{}],
+    },
+  }, 120000);
+  const sessionId = session?.sessionId ?? session?.id;
+
+  // Аддон ставим через RDP — тем же способом, что web-ext run.
+  let addonId = null;
+  let rdp = null;
+  try {
+    rdp = await RdpClient.connect(rdpPort);
+    const root = await rdp.request({ to: 'root', type: 'getRoot' });
+    const addonsActor = root?.addonsActor ?? (await rdp.request({ to: 'root', type: 'listTabs' }))?.addonsActor;
+    if (!addonsActor) throw new Error('Firefox не отдал addonsActor');
+    const installed = await rdp.request({ to: addonsActor, type: 'installTemporaryAddon', addonPath: EXT_DIR });
+    addonId = installed?.addon?.id ?? null;
+  } finally {
+    rdp?.close();
+  }
+
+  return {
+    gdPort,
+    sessionId,
+    profileDir,
+    downloadDir,
+    addonId,
+    gecko,
+    geckoLog,
+    ...makeTab({ gdPort, sessionId, shotPrefix }),
+    close: (extra = {}) => shutdownFirefox({
+      gdPort, sessionId, gecko, profileDir, downloadDir, ...extra,
+    }),
+  };
+}
+
+/** Закрывает сессию, гасит geckodriver и (по умолчанию) удаляет профили. */
+export async function shutdownFirefox({
+  gdPort, sessionId, gecko, profileDir, downloadDir, keepProfile = false,
+}) {
+  if (sessionId) await wd(gdPort, 'DELETE', `/session/${sessionId}`, undefined, 10000).catch(() => {});
+  gecko?.kill('SIGTERM');
+  if (!keepProfile) {
+    await rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    if (downloadDir) await rm(downloadDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 // Сценарий --job: запуск задачи кликом по пункту и проверка до конца.
@@ -330,49 +662,17 @@ async function runJobScenario({ kind, js, stateOf, navigate, addonId, profileDir
   // внутри getLogReport дожимает только writeChain, очередь ещё в пути.
   await sleep(1500);
   const stages = [];
-  let stage = 'uuid';
+  let stage = 'page';
   const mark = () => stages.push([stage, Date.now() - t0]);
   try {
-    // URL временного аддона — не addon.id (broloader@local), а случайный
-    // UUID: moz-extension://<uuid>/popup.html. С чужим id навигация не
-    // завершается — Marionette ждёт load-события до таймаута и забивает
-    // очередь команд (проверено пробой). UUID лежит в имени каталога
-    // storage/default профиля; он появляется после первой записи фона
-    // в storage.local (bg.boot при старте страницы).
-    stage = 'uuid';
-    const uuid = await pollUntil(15000, async () => {
-      const dirs = await readdir(path.join(profileDir, 'storage', 'default'));
-      const match = dirs.find((dir) => dir.startsWith('moz-extension+++'));
-      return match ? match.replace(/^moz-extension\+\+\+/, '').split('^')[0] : undefined;
-    });
-    mark();
-    stage = 'navigate';
-    await navigate(`moz-extension://${uuid ?? addonId}/popup.html`, 15000).catch(() => undefined);
-    mark();
-    stage = 'href';
-    const href = await pollUntil(15000, async () => {
-      const value = String((await js('return location.href')) ?? '');
-      return value.startsWith('moz-extension://') ? value : undefined;
-    });
-    if (!href) {
-      const current = await js('return location.href').catch(() => '?');
-      throw new Error(`вкладка не ушла на popup.html, href: ${current}`);
-    }
-    mark();
-    stage = 'send';
-    await js(`
-      window.__broReport = null;
-      browser.runtime.sendMessage({ type: 'get_log_report', payload: {} })
-        .then((r) => { window.__broReport = r ?? null; })
-        .catch((e) => { window.__broReport = { error: String(e) }; });
-      return true;
-    `);
+    // Страница расширения и отчёт журнала — общими хелперами (те же шаги
+    // поштучно помечаются в stages: зависание шага видно в отчёте).
+    stage = 'page';
+    await addonPageUrl({ profileDir, addonId, js, navigate });
     mark();
     stage = 'report';
-    const raw = await pollUntil(15000, async () => (await js('return window.__broReport ?? null')) || undefined);
+    const { entries } = await readLogReport({ js });
     mark();
-    const payload = raw?.data ?? raw;
-    const entries = Array.isArray(payload?.entries) ? payload.entries : [];
     const inWindow = entries.filter((entry) => (entry.t ?? 0) >= t0 - 2000);
     const count = (scope, event) => inWindow.filter((entry) => entry.scope === scope && entry.event === event).length;
     // Первый bg.boot в окне — пробуждение от выгрузки по простою ДО задачи
@@ -421,128 +721,22 @@ async function main() {
     errors: [],
   };
 
-  const gdPort = await freePort();
-  const rdpPort = await freePort();
-  const profileDir = await mkdtemp(path.join(TMP, 'broloader-ff-'));
-  // Для --job: тихий каталог загрузок (файл ищем по нему) и ужесточённый
-  // таймаут простоя event page — 20 с вместо дефолтных 30, чтобы проверка
-  // keep-alive была строже дефолта: будильник (период 15 с) обязан пережить
-  // и его на всём протяжении задачи.
-  const downloadDir = opts.job ? await mkdtemp(path.join(TMP, 'broloader-dl-')) : null;
-  // RDP-сервер стартует только при обоих префах remote-enabled и
-  // chrome.enabled (DevToolsStartup.sys.mjs::_isRemoteDebuggingEnabled),
-  // иначе --start-debugger-server молча игнорируется.
-  await writeFile(path.join(profileDir, 'user.js'), [
-    'user_pref("devtools.debugger.remote-enabled", true);',
-    'user_pref("devtools.chrome.enabled", true);',
-    'user_pref("devtools.debugger.prompt-connection", false);',
-    'user_pref("xpinstall.signatures.required", false);',
-    ...(downloadDir ? [
-      'user_pref("browser.download.folderList", 2);',
-      `user_pref("browser.download.dir", ${JSON.stringify(downloadDir)});`,
-      'user_pref("browser.download.useDownloadDir", true);',
-      'user_pref("extensions.background.idle.timeout", 20000);',
-    ] : []),
-    '',
-  ].join('\n'));
-
-  // MOZ_REMOTE_ALLOW_SYSTEM_ACCESS разрешает Marionette навигацию в
-  // «системные» URL (moz-extension://, about:): без него navigateTo на
-  // страницу расширения падает с UnsupportedOperationError (см.
-  // remote/shared/BrowsingContextUtils.sys.mjs — в safe-схемы входят лишь
-  // blob/file/http/https). Переменная читается при старте браузера,
-  // geckodriver наследует окружение.
-  const gecko = spawn('geckodriver', ['--port', String(gdPort)], {
-    stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
+  const ctx = await launchFirefox({
+    binary: opts.binary,
+    width: opts.width,
+    height: opts.height,
+    headed: opts.headed,
+    jobProfile: Boolean(opts.job),
   });
-  const geckoLog = [];
-  gecko.stderr.on('data', (chunk) => geckoLog.push(String(chunk)));
-
-  let rdp = null;
-  let sessionId = null;
+  const { js, navigate, saveShot } = ctx;
+  report.addon = { id: ctx.addonId };
 
   try {
-    await pollUntil(15000, async () => {
-      try { await wd(gdPort, 'GET', '/status'); return true; } catch { return undefined; }
-    });
-
-    const session = await wd(gdPort, 'POST', '/session', {
-      capabilities: {
-        alwaysMatch: {
-          browserName: 'firefox',
-          // Профиль передаётся аргументом --profile: capability «profile»
-          // у geckodriver ждёт base64-zip, а не путь к каталогу.
-          'moz:firefoxOptions': {
-            binary: opts.binary,
-            args: [
-              '--profile', profileDir,
-              '--start-debugger-server', String(rdpPort),
-              '-width', String(opts.width), '-height', String(opts.height),
-              ...(opts.headed ? [] : ['-headless']),
-            ],
-          },
-        },
-        firstMatch: [{}],
-      },
-    }, 120000);
-    sessionId = session?.sessionId ?? session?.id;
-
-    const js = (script, args = []) => wd(gdPort, 'POST', `/session/${sessionId}/execute/sync`, { script, args });
-    const navigate = (url, timeoutMs = 60000) =>
-      wd(gdPort, 'POST', `/session/${sessionId}/url`, { url }, timeoutMs);
-    const saveShot = async (stage) => {
-      const data = await wd(gdPort, 'GET', `/session/${sessionId}/screenshot`, undefined, 60000);
-      const file = `${opts.shotPrefix}-${stage}.png`;
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, Buffer.from(data, 'base64'));
-      return file;
-    };
-
-    // Аддон ставим через RDP — тем же способом, что web-ext run.
-    rdp = await RdpClient.connect(rdpPort);
-    const root = await rdp.request({ to: 'root', type: 'getRoot' });
-    const addonsActor = root?.addonsActor ?? (await rdp.request({ to: 'root', type: 'listTabs' }))?.addonsActor;
-    if (!addonsActor) throw new Error('Firefox не отдал addonsActor');
-    const installed = await rdp.request({ to: addonsActor, type: 'installTemporaryAddon', addonPath: EXT_DIR });
-    report.addon = { id: installed?.addon?.id ?? null };
-    rdp.close();
-
-    // Открываем видео.Fresh-профиль может увести на consent.youtube.com — жмём «Принять все».
-    // Навигация может занять долго (цепочка редиректов consent), запас 120 с.
-    await navigate(`https://www.youtube.com/watch?v=${opts.video}`, 120000);
-
-    const content = await pollUntil(90000, async () => {
-      const href = String(await js('return location.href') ?? '');
-      if (/consent\.youtube\.com/.test(href)) {
-        await js(`
-          const button = [...document.querySelectorAll('button')]
-            .find((el) => /принять все|accept all/i.test(el.textContent ?? ''));
-          button?.click();
-          return button?.textContent?.trim() ?? null;
-        `).catch(() => null);
-        return undefined;
-      }
-      const marker = await js(`return document.documentElement.getAttribute('data-broloader')`);
-      const block = await js(`return Boolean(document.getElementById('broloader-actions'))`);
-      return marker === 'active' && block === true ? { href, marker } : undefined;
-    });
+    const content = await openWatchPage({ js, navigate, videoId: opts.video });
     report.checks.marker = content?.marker ?? null;
     report.checks.block = Boolean(content);
 
-    // Состояния триггеров: idle с размером означает, что цепочка
-    // controls → фон → InnerTube отработала; unavailable — причина в title.
-    const stateOf = (kind) => js(`
-      const trigger = document.querySelector('[data-broloader="${kind}"] .broloader-trigger');
-      if (!trigger) return null;
-      return {
-        state: trigger.dataset.state,
-        mode: trigger.dataset.mode,
-        meta: trigger.querySelector('.broloader-meta')?.textContent ?? '',
-        title: trigger.title ?? '',
-        ariaLabel: trigger.getAttribute('aria-label') ?? '',
-      };
-    `);
+    const stateOf = makeStateOf(js);
     report.video = await pollUntil(90000, async () => {
       const value = await stateOf('video');
       return value && value.state !== 'loading' ? value : undefined;
@@ -552,53 +746,13 @@ async function main() {
       return value && value.state !== 'loading' ? value : undefined;
     }) ?? await stateOf('audio').catch(() => null);
 
-    // Контракт вёрстки (AGENTS.md §11.2) + геометрия блока.
-    report.layout = await js(`
-      const block = document.getElementById('broloader-actions');
-      if (!block) return null;
-      const container = block.parentElement;
-      const topButtons = container.querySelector('#top-level-buttons-computed');
-      const blockRect = block.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      const topRect = topButtons?.getBoundingClientRect();
-      return {
-        container: container.localName,
-        controls: block.querySelectorAll('[data-broloader]').length,
-        total: block.scrollWidth,
-        free: topRect ? Math.round(topRect.left - containerRect.left) : null,
-        slack: topRect ? Math.round(topRect.left - containerRect.left - block.scrollWidth) : null,
-        wrapped: containerRect.height > 60,
-        containerHeight: Math.round(containerRect.height),
-        leftOfButtons: topRect ? blockRect.left < topRect.left : null,
-      };
-    `);
+    report.layout = await measureLayout(js);
 
     report.shots = { closed: await saveShot('closed') };
 
-    // Списки: портал в body, пункты с размерами, флип/клэмп по вьюпорту.
-    const openList = async (kind) => {
-      await js(`document.querySelector('[data-broloader="${kind}"] .broloader-trigger').click(); return true;`);
-      return pollUntil(20000, async () => {
-        const list = await js(`
-          const portal = document.getElementById('broloader-portal');
-          if (!portal) return null;
-          const rect = portal.getBoundingClientRect();
-          return {
-            inBody: portal.parentElement === document.body,
-            insideViewport: rect.left >= 0 && rect.top >= 0
-              && rect.right <= innerWidth && rect.bottom <= innerHeight,
-            rect: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
-            items: [...portal.querySelectorAll('[role="option"]')].map((el) => ({
-              text: (el.querySelector('.broloader-item-label')?.textContent ?? el.textContent).trim(),
-              selected: el.getAttribute('aria-selected') === 'true',
-            })),
-          };
-        `);
-        return list && list.items.length > 0 ? list : undefined;
-      }) ?? null;
-    };
     // Портал появляется с transition opacity .15s — без паузы скриншот
     // ловит прозрачное состояние.
+    const { openList, closeList } = makeListTools({ js });
     const openAndShoot = async (kind, stage) => {
       const list = await openList(kind);
       if (list) {
@@ -606,24 +760,6 @@ async function main() {
         report.shots[stage] = await saveShot(stage);
       }
       return list;
-    };
-    // Закрытие — Escape на триггере: слушатель на window (capture) ищет
-    // комбобокс по event.target, на document его нет. Портал при закрытии
-    // не удаляется, а очищается и получает data-open="false" (portal.js),
-    // поэтому ждём именно data-open, а не исчезновения элемента.
-    const closeList = async (kind) => {
-      await js(`
-        const trigger = document.querySelector('[data-broloader="${kind}"] .broloader-trigger');
-        trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        return true;
-      `);
-      await pollUntil(5000, async () => {
-        const closed = await js(`
-          const portal = document.getElementById('broloader-portal');
-          return portal === null || portal.dataset.open !== 'true' ? true : undefined;
-        `);
-        return closed === true ? true : undefined;
-      });
     };
 
     report.videoList = await openAndShoot('video', 'list');
@@ -644,9 +780,9 @@ async function main() {
         js,
         stateOf,
         navigate,
-        addonId: report.addon?.id,
-        profileDir,
-        downloadDir,
+        addonId: ctx.addonId,
+        profileDir: ctx.profileDir,
+        downloadDir: ctx.downloadDir,
       });
     }
 
@@ -659,22 +795,20 @@ async function main() {
   } catch (error) {
     report.errors.push(String(error?.stack ?? error));
     report.ok = false;
-    if (geckoLog.length) report.errors.push('geckodriver stderr: ' + geckoLog.join('').slice(-2000));
+    if (ctx.geckoLog.length) report.errors.push('geckodriver stderr: ' + ctx.geckoLog.join('').slice(-2000));
   } finally {
-    if (sessionId) await wd(gdPort, 'DELETE', `/session/${sessionId}`, undefined, 10000).catch(() => {});
-    rdp?.close();
-    gecko.kill('SIGTERM');
-    if (!opts.keepProfile) {
-      await rm(profileDir, { recursive: true, force: true }).catch(() => {});
-      if (downloadDir) await rm(downloadDir, { recursive: true, force: true }).catch(() => {});
-    }
+    await ctx.close({ keepProfile: opts.keepProfile });
   }
 
   console.log(JSON.stringify(report, null, 2));
   process.exitCode = report.ok ? 0 : 1;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+// Прямой запуск: tools/firefox-matrix.mjs импортирует хелферы этого файла,
+// поэтому main() стартует только когда вызвали именно firefox-check.mjs.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
