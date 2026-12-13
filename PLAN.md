@@ -303,13 +303,26 @@ ADR:
 
 ### Фаза 8. Firefox (1 день) — CP8 «Паритет»
 
-- [ ] `web-ext run` на стабильном Firefox и ESR
+- [x] `web-ext run` на стабильном Firefox и ESR
 - [ ] выдача host-permissions (`permissions.request`) и экран при отказе
 - [ ] background page не засыпает во время склейки/кодирования
 - [ ] `web-ext lint` — 0 ошибок
 - [ ] полная тест-матрица §6 в Firefox
 
 **Готово:** матрица проходит в Firefox, ошибок в `about:debugging` нет.
+
+Факт (13.12.2026), пункт 1. Инструмент — `tools/firefox-check.mjs`: geckodriver + собственный RDP-клиент (`getRoot` → `installTemporaryAddon`, тот же путь, что у `web-ext run`), свежий профиль, видео `dcKxYScvUsU`, вьюпорт 1440×900, `-headless`. Прогон — exit 0/1, отчёт JSON, скриншоты в `docs/screenshots/phase8-firefox-*`.
+
+- **Firefox 162.0 stable** (`/usr/bin/firefox`): аддон `broloader@local` встал, `marker=active`, блок в настоящем якоре `ytd-menu-renderer`, левее `#top-level-buttons-computed`, 2 контрола в `full` (`· 118 МБ`, `· 5,4 МБ`), `free` 304 px, `total` 260 px, запас 44 px ≥ 12, контейнер 52 px — переноса нет. Список видео — портал, ребёнок `body`, целиком в вьюпорте, `1080p · 118 МБ` (активный, `✓`) / `720p · 52` / `480p · 33` / `360p · 20` / `240p · 10`; список аудио — `MP3 128 · 3,6` / `192 · 5,4` / `320 · 8,9 МБ`.
+- **Firefox 153.9.0 ESR** (`~/.local/bin/firefox-esr`): то же, но режим `compact` по замеру (`free` 220 px < 260 + 8 + 12 → `total` 112 px, запас 108 px) — ветка «выбери режим по замеру» подтверждена на втором браузере.
+
+Литеральный smoke `web-ext run` (web-ext 10.8.0, у `run` нет `--headless`, гасится через `--args="-headless"`): на обоих бинарниках — `Running web extension from … dist/firefox`, `Installed … as a temporary add-on`, без ошибок в stderr.
+
+Побочно подтвердены оба локали-пакета и обе раскладки размеров: свежий профиль stable отдал `en-US` («Download video 1080p, 118 MB»), профиль ESR — `ru-RU` («Скачать видео 1080p, 118 МБ»); подписи «МБ»/«MB» соответствуют локали.
+
+Матрица ширин §11.2 (896–2560) сюда не входит — она в последнем пункте фазы.
+
+Находка (влияет на любой будущий RDP/отладочный прогон): `--start-debugger-server` в headless молча игнорируется, пока в `user.js` заданы **оба** префа — `devtools.debugger.remote-enabled` и `devtools.chrome.enabled` (`DevToolsStartup.sys.mjs`: `_isRemoteDebuggingEnabled` → `handleDevToolsServerFlag`; при отказе сообщение уходит в `dump`, не в лог, и TCP-листенера нет ни на одном порту). Второй преф — неочевидный: в `node_modules/web-ext/lib/firefox/preferences.js` он есть, поэтому `web-ext run` работает «из коробки».
 
 ### Фаза 9. Финализация (0,5 дня) — CP9 «v0.1.0»
 
@@ -450,7 +463,8 @@ ADR:
 | 12.12.2026 | 7 — состояния/настройки (CP7) | ✅ | `shared/{settings,i18n}.js`: настройки в `storage.sync` (кэш, нормализация, подписка) и язык интерфейса; запоминание качества (видео по label, аудио по id) и применение в `preferredFormat`; лимит `MAX_PARALLEL_JOBS = 2` в `startJob` (`TOO_MANY_JOBS` + текст); шаблон имени (`{title}`/`{videoId}`/`{quality}`/`{ext}`, санитайз, пустой → дефолтный); секция настроек в popup (дефолты видео/аудио, шаблон, язык) и дисклеймер; строки в `_locales`; `AUDIO_BITRATES`/`DEFAULT_AUDIO_ID` переехали в `settings.js`; preview: `storage.sync`, лимит задач, маршрут `/popup`; отклонение: папка загрузки — настройка браузера, в popup только подсказка; версия `0.6.0`, `npm run test` — 84/84, `web-ext lint` — 0 ошибок |
 | 12.12.2026 | 5 — живая проверка A/V sync | ✅ | headless Brave `--headless=new`, v0.6.2: три видео — `dcKxYScvUsU` 1080p (234,2 с, h264+aac, A/V 69 мс, 117,8 МиБ против подписи 118), `aqz-KE-bpKQ` 1080p (634,6 с, A/V 58 мс, 279,4 МиБ против 279), `eRsGyueVLvQ` 872p (888,1 с, av1+aac, A/V 52 мс, 180,4 МиБ против 180); `moov`@20 во всех трёх; размеры в пределах 0,25 % подписей; по пути исправлены 0.6.1 (тело чанка в зоне повторов) и 0.6.2 (кэш вкладок); известный дефект — UUID-имена (§10) |
 | 13.12.2026 | 6 — кейсы MP3 | ✅ | «видео без звука, моно, 48 кГц Opus, очень короткое видео»: `test/mp3.test.js` (12) + кейсы пикера, 90 → 103; `getStereoChannels` экспортирован ради тестов; моно/48 кГц (itag 251) и 11 с (itag 140) — конвейер offscreen + `ffprobe` (44,1 кГц stereo 192 kb/s, размеры ±0,9 % подписи); без звука — превью-стенд `?scenario=noaudio`, причина в контроле и popup (`errorNoAudio`); версия `0.6.3` |
-| — | 8 — Firefox | ⬜ | — |
+| 13.12.2026 | 8 — Firefox, пункт 1 (`web-ext run`) | ✅ | `tools/firefox-check.mjs` — geckodriver + RDP-клиент (`getRoot` → `installTemporaryAddon`, путь как у `web-ext run`); Firefox 162.0 stable и 153.9.0 ESR: `dist/firefox` встаёт как temporary add-on, `marker=active`, блок в настоящем якоре, 2 контрола (`full` на stable при `free` 304 px / `compact` на ESR при `free` 220 px — режим по замеру подтверждён на втором браузере), портал в `body` с обоими списками и размерами, контейнер 52 px, переноса строки действий нет; литеральный `web-ext run` на обоих бинарниках; находка — `--start-debugger-server` требует **обоих** префов `devtools.debugger.remote-enabled` и `devtools.chrome.enabled`; скриншоты `docs/screenshots/phase8-firefox-*` |
+| — | 8 — Firefox | ⬜ | пункты 2–5 |
 | — | 9 — финализация | ⬜ | — |
 
 Правило: при завершении фазы ставить ✅, дописывать строку в журнал и фиксировать отклонения от плана.

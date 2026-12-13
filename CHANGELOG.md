@@ -3,6 +3,14 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по SemVer.
 Правило проекта: новая функциональность поднимает минор, исправление — патч (`AGENTS.md` §3.1).
 
+## [Неопубликовано]
+
+Инструменты проверки фазы 8 (Firefox); продукт не менялся, версия не поднимается.
+
+### Добавлено
+
+- `tools/firefox-check.mjs` — прогон `dist/firefox` в реальном Firefox: geckodriver для навигации и замеров плюс RDP-клиент для установки аддона (`getRoot` → `installTemporaryAddon`, тем же путём, что `web-ext run`). Ставит `devtools.chrome.enabled` в профиль — без него `--start-debugger-server` игнорируется. Печатает JSON-отчёт (маркер, якорь, геометрия, режим, списки портала, пути скриншотов) и возвращает 0/1. Запуск: `node tools/firefox-check.mjs --binary firefox-esr --label esr`.
+
 ## [0.6.3] — 2026-12-13
 
 Кейсы фазы 6: MP3 на видео без звука, моно, 48 кГц Opus и очень коротком видео.
