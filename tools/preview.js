@@ -43,6 +43,9 @@ const stubScript = `
     { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
     { id: 'mp3_320', label: 'MP3 320', kind: 'audio', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
   ];
+  // Host permissions: сценарий ?scenario=noperm — разрешения отказаны
+  // (кейс фазы 8); request_permissions имитирует «Разрешить» пользователя.
+  let permissionsGranted = (new URLSearchParams(location.search).get('scenario') || '') !== 'noperm';
 
   globalThis.chrome = {
     runtime: {
@@ -51,6 +54,19 @@ const stubScript = `
       lastError: null,
       sendMessage: (message, callback) => {
         const reply = (data) => callback?.({ ok: true, data });
+        if (message.type === 'get_permissions') {
+          reply({
+            supported: true,
+            allGranted: permissionsGranted,
+            missing: permissionsGranted ? [] : ['*://*.youtube.com/*', '*://*.googlevideo.com/*'],
+          });
+          return;
+        }
+        if (message.type === 'request_permissions') {
+          permissionsGranted = true;
+          reply({ granted: true, supported: true, allGranted: true, missing: [] });
+          return;
+        }
         if (message.type === 'get_formats') {
           // Сценарий ?scenario=noaudio — видео без звука (кейс фазы 6):
           // список аудио пуст, контрол и popup объясняют причину.
