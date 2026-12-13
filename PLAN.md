@@ -306,7 +306,7 @@ ADR:
 - [x] `web-ext run` на стабильном Firefox и ESR
 - [x] выдача host-permissions (`permissions.request`) и экран при отказе
 - [x] background page не засыпает во время склейки/кодирования
-- [ ] `web-ext lint` — 0 ошибок
+- [x] `web-ext lint` — 0 ошибок
 - [ ] полная тест-матрица §6 в Firefox
 
 **Готово:** матрица проходит в Firefox, ошибок в `about:debugging` нет.
@@ -341,6 +341,12 @@ ADR:
 - Тесты `test/keep-alive.test.js` (4); `npm run test` — 110/110.
 - Харнесс `tools/firefox-check.mjs --job <audio|video>`: задача до конца (файл в каталоге загрузок профиля, ffprobe, размер против подписи ±3 %), таймаут простоя event page в профиле 20 с, чтение кольца журнала с страницы расширения (`GET_LOG_REPORT`). Прогон ESR 153.9.0: `ok: true` — `busy → done` за 14 с, `花冷え。- Spicy Queen (Music Video) [dcKxYScvUsU] MP3 192.mp3`, 5 622 386 Б, ffprobe mp3 234,266 с, sizeDelta 0,71 %; кольцо: 47 записей, `bg.boot` один (пробуждение сообщением `start_job` после выгрузки по простою до задачи, −1,1 с), `bg.keepalive` arm@+4 мс / disarm@+13 259 мс, `bg.suspend` и `job.stalled` — ноль. Таймлайн: `job.start → bg.keepalive(arm) → mp3.start → mp3.done → save.complete → bg.keepalive(disarm)`.
 - Находка харнесса: URL временного аддона — случайный UUID (каталог `storage/default/moz-extension+++<uuid>^…`), а не `addon.id`. С `broloader@local` навигация не проходит: `location.assign` отбивается с любого origin, а Marionette `POST /url` с чужим URL не двигает вкладку и забивает очередь команд до таймаута; с правильным UUID navigate отвечает за ~50 мс.
+
+Факт (13.12.2026), пункт 4. `web-ext lint` на собранном `dist/firefox` v0.8.0 (web-ext 10.8.0): **0 ошибок**, 0 notices, 2 предупреждения, exit 0. Предупреждения — те же два, что приняты осознанно в фазе 0 (`KEY_FIREFOX_UNSUPPORTED_BY_MIN_VERSION` и `KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION`: ключ `data_collection_permissions` требует Firefox 140 / 142 для Android, а `strict_min_version` по правилу `AGENTS.md` §2 равен 121.0). Прогон подтверждает финальный манифест фазы 8 — в том числе `alarms` из пункта 3: ни один из проходов фазы ошибок не добавил.
+
+- Ворота перед коммитом: `npm run build` — 0 warning'ов, `npm run test` — 110/110, `grep -rn "innerHTML\|eval(" dist` — пусто.
+- Эксперимент по предупреждениям (решение — за пользователем): `strict_min_version: "142.0"` даёт полностью чистый lint (0/0/0); удаление `data_collection_permissions` — нет, web-ext сам требует ключ (`MISSING_DATA_COLLECTION_PERMISSIONS`). Оба целевых браузера (stable 162.0, ESR 153.9.0) выше 142, расширение локальное (R8) — повышение порога технически бесплатно, но меняет правило `AGENTS.md` §2; отложено до указаний.
+- Наблюдение к фазе 9: размер `dist/firefox` — 1 977 153 Б (1,89 МиБ) против бюджета < 2 МБ (`dist/chrome` — 1 976 926 Б). Проходим, но запас небольшой.
 
 ### Фаза 9. Финализация (0,5 дня) — CP9 «v0.1.0»
 
@@ -484,7 +490,8 @@ ADR:
 | 13.12.2026 | 8 — Firefox, пункт 1 (`web-ext run`) | ✅ | `tools/firefox-check.mjs` — geckodriver + RDP-клиент (`getRoot` → `installTemporaryAddon`, путь как у `web-ext run`); Firefox 162.0 stable и 153.9.0 ESR: `dist/firefox` встаёт как temporary add-on, `marker=active`, блок в настоящем якоре, 2 контрола (`full` на stable при `free` 304 px / `compact` на ESR при `free` 220 px — режим по замеру подтверждён на втором браузере), портал в `body` с обоими списками и размерами, контейнер 52 px, переноса строки действий нет; литеральный `web-ext run` на обоих бинарниках; находка — `--start-debugger-server` требует **обоих** префов `devtools.debugger.remote-enabled` и `devtools.chrome.enabled`; скриншоты `docs/screenshots/phase8-firefox-*` |
 | 13.12.2026 | 8 — Firefox, пункт 2 (host-permissions) | ✅ | `shared/permissions.js`: паттерны из манифеста, `getHostPermissionState` (общий `contains`, при отказе поштучно), `requestHostPatterns`; сообщения `GET_PERMISSIONS`/`REQUEST_PERMISSIONS` в фоне, `bg.permissions` при installed/startup и после запроса; контролы до форматов проверяют права, при отказе `unavailable` с причиной, клик/Enter запрашивает разрешения (таймаут 120 с) и грузит список; popup — секция отказа с кнопкой «Разрешить» и статусом; ключи `errorHostPermissions`/`popupPermissions*` в обоих локалях; тесты 4 (107/107); превью `?scenario=noperm` — отказ → запрос → список, popup-экран → «Разрешить» → скрытие; регрессия firefox-check (stable 162) `ok: true`; отклонение — отказ проверен на стенде, geckodriver-прогон прав не отказывает |
 | 13.12.2026 | 8 — Firefox, пункт 3 (keep-alive) | ✅ | `src/background/keep-alive.js` + `chrome.alarms` (только Firefox, период 15 с): arm пока идёт задача с живым контроллером, зомби не армятся, при пустой очереди снимается безусловно; `bg.keepalive`/`bg.suspend`/`bg.boot` в журнале; тесты 4 (110/110); firefox-check `--job audio` на ESR 153.9.0: `busy → done` 14 с, ffprobe mp3 234,266 с, размер 0,71 % от подписи, boot один (пробуждение `start_job`), arm/disarm на границах задачи, suspend ноль; находка — URL временного аддона это UUID из `storage/default`, не `addon.id` |
-| — | 8 — Firefox | ⬜ | пункты 4–5 |
+| 13.12.2026 | 8 — Firefox, пункт 4 (web-ext lint) | ✅ | `web-ext lint -s dist/firefox` на v0.8.0 (web-ext 10.8.0): 0 ошибок / 2 предупреждения / 0 notices, exit 0 — предупреждения приняты в фазе 0 (`data_collection_permissions` требует Fx 140/142 против `strict_min_version` 121.0); эксперимент: `142.0` → lint 0/0/0, удаление ключа не помогает (`MISSING_DATA_COLLECTION_PERMISSIONS`) — решение за пользователем; ворота: build 0 warning, test 110/110, `innerHTML`/`eval` в `dist` отсутствуют; наблюдение к фазе 9 — `dist` 1,89 МиБ против бюджета 2 МБ |
+| — | 8 — Firefox | ⬜ | пункт 5 |
 | — | 9 — финализация | ⬜ | — |
 
 Правило: при завершении фазы ставить ✅, дописывать строку в журнал и фиксировать отклонения от плана.
