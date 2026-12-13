@@ -52,11 +52,14 @@ const stubScript = `
       sendMessage: (message, callback) => {
         const reply = (data) => callback?.({ ok: true, data });
         if (message.type === 'get_formats') {
+          // Сценарий ?scenario=noaudio — видео без звука (кейс фазы 6):
+          // список аудио пуст, контрол и popup объясняют причину.
+          const scenario = new URLSearchParams(location.search).get('scenario') || '';
           reply({
             title: 'HANABIE. - Spicy Queen',
             durationMs: 234200,
             video: VIDEO_PREVIEW,
-            audio: AUDIO_PREVIEW,
+            audio: scenario === 'noaudio' ? [] : AUDIO_PREVIEW,
           });
           return;
         }
@@ -122,6 +125,11 @@ const stubScript = `
           if (index >= 0) listeners.splice(index, 1);
         },
       },
+    },
+    tabs: {
+      // Стенд всегда «открыт» на watch-странице, чтобы popup показывал блок
+      // загрузки (кейсы фазы 6 проверяются и в popup тоже).
+      query: (queryInfo, callback) => callback([{ id: 1, url: 'http://localhost:8923/watch?v=dcKxYScvUsU' }]),
     },
     i18n: {
       getUILanguage: () => 'ru',
