@@ -48,6 +48,7 @@ npm run dev             # build --watch
 npm run lint:firefox    # web-ext lint -s dist/firefox
 npm run test            # node --test: форматы, размеры, имена файлов
 npm run preview         # tools/preview.js — макет контролов в живой странице
+node tools/firefox-check.mjs --binary firefox-esr --label esr   # прогон dist/firefox в Firefox
 ```
 
 - `dist/` — только артефакт, руками не править.
@@ -81,7 +82,7 @@ src/
   vendor/{mp4box,lamejs}
 _locales/{ru,en}/messages.json
 icons/{16,32,48,128}.png
-tools/{preview.js,measure-dom.js,make-icons.mjs}
+tools/{preview.js,measure-dom.js,make-icons.mjs,firefox-check.mjs}
 docs/screenshots/
 ```
 
