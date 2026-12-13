@@ -3,6 +3,20 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по SemVer.
 Правило проекта: новая функциональность поднимает минор, исправление — патч (`AGENTS.md` §3.1).
 
+## [0.8.0] — 2026-12-13
+
+Фаза 8, пункт 3: background page не засыпает во время задач — keep-alive event page в Firefox через `chrome.alarms`.
+
+### Добавлено
+
+- `src/background/keep-alive.js`: `syncKeepAlive(active)` ставит/снимает будильник keep-alive (период 0,25 мин = 15 с; Gecko не клипает период), `clearKeepAlive()` снимает безусловно, `onKeepAliveTick(handler)`. Permission `"alarms"` только в `manifests/firefox.json`, гейт `isFirefox` — в Chromium worker держит offscreen.
+- `background/jobs.js`: `isJobDriven`/`hasDrivenJob`/`keepAliveTick`/`activeJobCount` — будильник армится, пока идёт задача с живым контроллером; зомби-задачи (controller = null после выгрузки страницы) не армятся, при пустой очереди будильник снимается безусловно. Синхронизация в конце `updateJob` и сразу после назначения `job.controller` в `runJob`.
+- Журнал: `bg.keepalive` на arm/disarm, `bg.suspend` в `onSuspend` (до flush очереди задач), `bg.boot` на каждой загрузке страницы фона — счётчик boot'ов служит детектором выгрузок. Null-safety `api.` в путях `shared/messaging.js` и `background/youtube-api.js` вне расширения.
+- Тесты `test/keep-alive.test.js` (4).
+- `tools/firefox-check.mjs --job <audio|video>`: запускает задачу до конца (файл ищется в каталоге загрузок профиля, ffprobe, размер сверяется с подписью ±3 %), ставит в профиль таймаут простоя event page 20 с вместо дефолтных 30 и читает кольцо журнала с страницы расширения (`GET_LOG_REPORT`). URL страницы расширения — случайный UUID временного аддона из `storage/default` профиля, не `addon.id`; гейты — число boot'ов/suspend'ов в окне задачи и наличие `bg.keepalive`.
+
+Версия `0.8.0`. `npm run test` — 110/110, `web-ext lint` — 0 ошибок, firefox-check (ESR 153.9.0, `--job audio`) — `ok: true`.
+
 ## [0.7.0] — 2026-12-13
 
 Фаза 8, пункт 2: host-разрешения — проверка перед монтированием, запрос по клику, экран при отказе. Плюс инструмент firefox-check из предыдущего пункта фазы.

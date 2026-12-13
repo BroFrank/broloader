@@ -305,7 +305,7 @@ ADR:
 
 - [x] `web-ext run` на стабильном Firefox и ESR
 - [x] выдача host-permissions (`permissions.request`) и экран при отказе
-- [ ] background page не засыпает во время склейки/кодирования
+- [x] background page не засыпает во время склейки/кодирования
 - [ ] `web-ext lint` — 0 ошибок
 - [ ] полная тест-матрица §6 в Firefox
 
@@ -333,6 +333,14 @@ ADR:
 - Регрессия `tools/firefox-check.mjs` на Firefox 162.0 stable: `ok: true`, без ошибок — проверка разрешений на живом Firefox не ломает монтаж (temporary add-on получает host-права сразу).
 
 Отклонение от плана: матричный кейс «Firefox: отказ в host-permission» проверен на превью-стенде, а не в реальном Firefox — geckodriver ставит аддон как temporary add-on и host-права получает автоматически, отказ в Firefox воспроизвести прогоном нельзя (только руками в `about:debugging`). Поведение от браузера не зависит: `permissions.request` есть и в Chromium, и в Firefox.
+
+Факт (13.12.2026), пункт 3. Event page Firefox выгружается по простою (по умолчанию 30 с) и убивает конвейеры склейки/MP3 вместе со страницей. Механизм — `chrome.alarms`: `src/background/keep-alive.js`, permission `"alarms"` только в `manifests/firefox.json` (гейт `isFirefox`; в Chromium worker держит offscreen). Период 0,25 мин = 15 с — Gecko период не клипает.
+
+- `syncKeepAlive(active)` ставит/снимает будильник в конце `updateJob` и сразу после назначения `job.controller` в `runJob`; `keepAliveTick()` перечитывает очередь и синхронизируется; зомби-задачи (controller = null после выгрузки страницы) не армятся, при пустой очереди будильник снимается безусловно.
+- Журнал: `bg.keepalive` на arm/disarm, `bg.suspend` в `onSuspend` (до flush очереди), `bg.boot` на каждой загрузке страницы — счётчик boot'ов служит детектором выгрузок. Попутно null-safety `api.` в путях messaging/youtube-api вне расширения.
+- Тесты `test/keep-alive.test.js` (4); `npm run test` — 110/110.
+- Харнесс `tools/firefox-check.mjs --job <audio|video>`: задача до конца (файл в каталоге загрузок профиля, ffprobe, размер против подписи ±3 %), таймаут простоя event page в профиле 20 с, чтение кольца журнала с страницы расширения (`GET_LOG_REPORT`). Прогон ESR 153.9.0: `ok: true` — `busy → done` за 14 с, `花冷え。- Spicy Queen (Music Video) [dcKxYScvUsU] MP3 192.mp3`, 5 622 386 Б, ffprobe mp3 234,266 с, sizeDelta 0,71 %; кольцо: 47 записей, `bg.boot` один (пробуждение сообщением `start_job` после выгрузки по простою до задачи, −1,1 с), `bg.keepalive` arm@+4 мс / disarm@+13 259 мс, `bg.suspend` и `job.stalled` — ноль. Таймлайн: `job.start → bg.keepalive(arm) → mp3.start → mp3.done → save.complete → bg.keepalive(disarm)`.
+- Находка харнесса: URL временного аддона — случайный UUID (каталог `storage/default/moz-extension+++<uuid>^…`), а не `addon.id`. С `broloader@local` навигация не проходит: `location.assign` отбивается с любого origin, а Marionette `POST /url` с чужим URL не двигает вкладку и забивает очередь команд до таймаута; с правильным UUID navigate отвечает за ~50 мс.
 
 ### Фаза 9. Финализация (0,5 дня) — CP9 «v0.1.0»
 
@@ -475,7 +483,8 @@ ADR:
 | 13.12.2026 | 6 — кейсы MP3 | ✅ | «видео без звука, моно, 48 кГц Opus, очень короткое видео»: `test/mp3.test.js` (12) + кейсы пикера, 90 → 103; `getStereoChannels` экспортирован ради тестов; моно/48 кГц (itag 251) и 11 с (itag 140) — конвейер offscreen + `ffprobe` (44,1 кГц stereo 192 kb/s, размеры ±0,9 % подписи); без звука — превью-стенд `?scenario=noaudio`, причина в контроле и popup (`errorNoAudio`); версия `0.6.3` |
 | 13.12.2026 | 8 — Firefox, пункт 1 (`web-ext run`) | ✅ | `tools/firefox-check.mjs` — geckodriver + RDP-клиент (`getRoot` → `installTemporaryAddon`, путь как у `web-ext run`); Firefox 162.0 stable и 153.9.0 ESR: `dist/firefox` встаёт как temporary add-on, `marker=active`, блок в настоящем якоре, 2 контрола (`full` на stable при `free` 304 px / `compact` на ESR при `free` 220 px — режим по замеру подтверждён на втором браузере), портал в `body` с обоими списками и размерами, контейнер 52 px, переноса строки действий нет; литеральный `web-ext run` на обоих бинарниках; находка — `--start-debugger-server` требует **обоих** префов `devtools.debugger.remote-enabled` и `devtools.chrome.enabled`; скриншоты `docs/screenshots/phase8-firefox-*` |
 | 13.12.2026 | 8 — Firefox, пункт 2 (host-permissions) | ✅ | `shared/permissions.js`: паттерны из манифеста, `getHostPermissionState` (общий `contains`, при отказе поштучно), `requestHostPatterns`; сообщения `GET_PERMISSIONS`/`REQUEST_PERMISSIONS` в фоне, `bg.permissions` при installed/startup и после запроса; контролы до форматов проверяют права, при отказе `unavailable` с причиной, клик/Enter запрашивает разрешения (таймаут 120 с) и грузит список; popup — секция отказа с кнопкой «Разрешить» и статусом; ключи `errorHostPermissions`/`popupPermissions*` в обоих локалях; тесты 4 (107/107); превью `?scenario=noperm` — отказ → запрос → список, popup-экран → «Разрешить» → скрытие; регрессия firefox-check (stable 162) `ok: true`; отклонение — отказ проверен на стенде, geckodriver-прогон прав не отказывает |
-| — | 8 — Firefox | ⬜ | пункты 3–5 |
+| 13.12.2026 | 8 — Firefox, пункт 3 (keep-alive) | ✅ | `src/background/keep-alive.js` + `chrome.alarms` (только Firefox, период 15 с): arm пока идёт задача с живым контроллером, зомби не армятся, при пустой очереди снимается безусловно; `bg.keepalive`/`bg.suspend`/`bg.boot` в журнале; тесты 4 (110/110); firefox-check `--job audio` на ESR 153.9.0: `busy → done` 14 с, ffprobe mp3 234,266 с, размер 0,71 % от подписи, boot один (пробуждение `start_job`), arm/disarm на границах задачи, suspend ноль; находка — URL временного аддона это UUID из `storage/default`, не `addon.id` |
+| — | 8 — Firefox | ⬜ | пункты 4–5 |
 | — | 9 — финализация | ⬜ | — |
 
 Правило: при завершении фазы ставить ✅, дописывать строку в журнал и фиксировать отклонения от плана.
