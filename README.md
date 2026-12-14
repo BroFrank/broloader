@@ -1,65 +1,95 @@
 # BroLoader
 
-Локальное расширение для Brave (Chromium) и Firefox: на странице `youtube.com/watch` под плеером появляются два выпадающих списка — качество видео (MP4) и качество аудио (MP3). В каждом пункте указан размер будущего файла, выбор пункта сразу запускает скачивание.
+**English** · [Русский](README.ru.md)
 
-Расширение личное: не публикуется в магазинах и не обновляется автоматически. Никакой телеметрии, cookies и внешних серверов.
+A local browser extension for **Brave (Chromium)** and **Firefox**. On a `youtube.com/watch` page, two native-looking dropdown pills appear under the player, to the left of the like/share buttons:
 
-**Статус: версия 0.2.0 — реальное скачивание.** На странице `youtube.com/watch` под плеером появляются два селекта: видео (MP4 240p–1080p) и аудио (MP3 128/192/320). В каждом пункте указан размер файла, выбор сразу запускает скачивание с прогрессом и отменой. Список открывается в портале с непрозрачным фоном. Склейка MP4 и кодирование MP3 идут в offscreen (Chrome) или background page (Firefox). Объём и порядок работ — в [PLAN.md](PLAN.md), правила — в [AGENTS.md](AGENTS.md), изменения — в [CHANGELOG.md](CHANGELOG.md).
+- **Video** — MP4 qualities `1080p`, `720p`, `480p`, `360p`, `240p`;
+- **Audio** — `MP3 128`, `MP3 192`, `MP3 320`.
 
-Скриншоты: [контролы и список, 1280 px](docs/screenshots/downloads-open-1280.png), [живой YouTube, 878 px](docs/screenshots/phase2-live-878.png).
+Every option shows the **exact file size** before you pick it (`1080p · 118 МБ`). Choosing an option **starts the download immediately** — no extra "Download" button. The pill itself shows progress, then "Done ✓", or the reason if something fails.
 
-## Требования
+No telemetry, no cookies, no external servers: everything runs inside your browser.
 
-- Node.js 20 или новее
-- Brave / Chrome 116+ либо Firefox 121+
+![Closed controls on a YouTube watch page](docs/screenshots/phase8-matrix-closed-1440.png)
 
-## Команды
+![Video list with file sizes](docs/screenshots/phase8-matrix-list-1440.png)
+
+## Download
+
+Grab the latest release from [GitHub Releases](https://github.com/BroFrank/broloader/releases).
+
+> Release packages are coming soon. Until then, [build from source](#build-from-source).
+
+## Install
+
+### Requirements
+
+- Node.js 20 or newer
+- Brave / Chrome 116+ or Firefox 121+
+
+### Build from source
 
 ```bash
-npm install          # зависимости сборки (esbuild, web-ext)
-npm run build        # dist/chrome и dist/firefox
-npm run dev          # сборка в режиме наблюдения
-npm run icons        # перегенерировать icons/16..128.png
-npm run lint:firefox # web-ext lint -s dist/firefox
-npm run test         # node --test: размеры и другие чистые функции
-npm run preview      # локальный стенд с макетом страницы YouTube
+npm install
+npm run build    # produces dist/chrome and dist/firefox
 ```
-
-`dist/` — артефакт сборки, руками не правится и не коммитится.
-
-## Установка
 
 ### Brave / Chrome
 
 1. `npm run build`
-2. Открыть `brave://extensions` (или `chrome://extensions`).
-3. Включить «Режим разработчика».
-4. «Загрузить распакованное расширение» → выбрать `dist/chrome`.
-5. Обновлять после пересборки кнопкой «Обновить» на карточке расширения.
+2. Open `brave://extensions` (or `chrome://extensions`).
+3. Enable **Developer mode**.
+4. Click **Load unpacked** and select the `dist/chrome` folder.
+5. After a rebuild, refresh the extension with the ↻ button on its card.
 
 ### Firefox
 
 1. `npm run build`
-2. Открыть `about:debugging#/runtime/this-firefox`.
-3. «Загрузить временное дополнение…» → выбрать `dist/firefox/manifest.json`.
-4. Временное дополнение живёт до перезапуска браузера — после перезапуска загрузить заново.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and select `dist/firefox/manifest.json`.
+4. A temporary add-on lives until the browser restarts — load it again afterwards.
 
-Проверка манифеста: `npm run lint:firefox` (0 ошибок; два ожидаемых предупреждения — `data_collection_permissions` поддерживается с Firefox 140, а `strict_min_version` по правилам проекта равен 121).
+## Supported sites
 
-## Структура
+| Site | Status |
+|---|---|
+| [YouTube](https://www.youtube.com) | ✅ watch pages |
+| others | planned |
 
+## How it works
+
+- Stream URLs come from YouTube's InnerTube API (client chain `VISIONOS → IOS → ANDROID`), fetched from the extension context so `Range` requests are not blocked by CORS.
+- Video files are downloaded in 1 MiB `Range` chunks; MP4 muxing (video + AAC audio, H.264/AV1, no re-encode, faststart) is done with mp4box.js in the offscreen document (Chrome) or background page (Firefox).
+- MP3 is transcoded in the browser: `decodeAudioData` → local lamejs → 44.1 kHz stereo.
+- Download state lives in `storage.session`, so the task survives a page reload or a sleeping service worker.
+- Settings (default quality, MP3 bitrate, filename template, language, debug log) are kept in the popup.
+- A local diagnostic "black box" log (no telemetry) can be exported from the popup for troubleshooting.
+
+## Build commands
+
+```bash
+npm install          # build dependencies (esbuild, web-ext)
+npm run build        # dist/chrome and dist/firefox
+npm run dev          # watch mode
+npm run icons        # regenerate icons/16..128.png
+npm run lint:firefox # web-ext lint -s dist/firefox
+npm run test         # node --test: sizes and other pure functions
+npm run preview      # local stand with a YouTube-page mock
 ```
-manifests/       base.json + chrome.json / firefox.json, версия подставляется из package.json
-src/background/  фон: канал сообщений, InnerTube, форматы, задачи
-src/content/     инъекция контролов в страницу YouTube
-src/popup/       popup расширения
-src/offscreen/   склейка MP4 и кодирование MP3 (Chrome)
-src/shared/      общие модули (platform, messaging, bytes, …)
-_locales/        ru (по умолчанию) и en
-icons/           иконки 16/32/48/128
-tools/           генератор иконок, локальный стенд, контракт-сниппет DOM
-```
 
-## Лицензия
+`dist/` is a build artifact — do not edit or commit it.
 
-Личный проект, не для распространения.
+## Documentation
+
+- [PLAN.md](PLAN.md) — scope, phases, progress
+- [AGENTS.md](AGENTS.md) — rules for working on the code
+- [CHANGELOG.md](CHANGELOG.md) — version history
+
+## Disclaimer
+
+BroLoader is made for **educational purposes**. It is a personal project, not distributed through any store, and it may facilitate downloading content governed by [YouTube's Terms of Service](https://www.youtube.com/t/terms) — use it at your own risk and for personal, non-commercial use. BroLoader is not affiliated with, endorsed by, or associated with YouTube, Google, or Brave. All processing happens locally in your browser: no video data, identifiers, or analytics leave your machine.
+
+## License
+
+Personal project, not for redistribution. MP3 encoding uses [lamejs](https://github.com/zhuker/lamejs) (LGPL, see `src/vendor/lamejs`).
