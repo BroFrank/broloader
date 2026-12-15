@@ -4,12 +4,13 @@
 // entry — фаза 4). Разметка строится через createElement/textContent —
 // Trusted Types на youtube.com не разрешает innerHTML, а правило действует
 // и в popup.
-import { MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
+import { MESSAGE } from '../shared/constants.js';
 import { errorMessageKey } from '../shared/errors.js';
 import { getMessage } from '../shared/i18n.js';
-import { collectLogEnvironment } from '../shared/log-env.js';
-import { buildReport } from '../shared/log-report.js';
-import { readLogSnapshot, clearLogSnapshot } from '../shared/log-storage.js';
+import { LOG_KEYS, LOG_MESSAGE } from '../diagnostics/constants.js';
+import { collectLogEnvironment } from '../diagnostics/env.js';
+import { buildReport } from '../diagnostics/report.js';
+import { readLogSnapshot, clearLogSnapshot } from '../diagnostics/storage.js';
 import { logInfo, logWarn } from '../shared/log.js';
 import { sendToBackground, sendToTab } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
@@ -173,7 +174,7 @@ export function mountDiagnostics(container, options = {}) {
 
     try {
       const report = await sendToBackground(
-        MESSAGE.GET_LOG_REPORT,
+        LOG_MESSAGE.GET_REPORT,
         { page, videoId: mediaId, viewport },
         { timeoutMs: 8000 },
       );
@@ -280,7 +281,7 @@ export function mountDiagnostics(container, options = {}) {
     void (async () => {
       try {
         try {
-          await sendToBackground(MESSAGE.CLEAR_LOGS, {}, { timeoutMs: 3000 });
+          await sendToBackground(LOG_MESSAGE.CLEAR, {}, { timeoutMs: 3000 });
         } catch {
           // Фон недоступен: чистим те же ключи напрямую.
           await clearLogSnapshot();
@@ -302,8 +303,8 @@ export function mountDiagnostics(container, options = {}) {
   void (async () => {
     if (verboseToggle && localGet) {
       try {
-        const stored = await localGet({ [STORAGE_KEYS.DEBUG]: false });
-        verboseToggle.checked = stored?.[STORAGE_KEYS.DEBUG] === true;
+        const stored = await localGet({ [LOG_KEYS.DEBUG]: false });
+        verboseToggle.checked = stored?.[LOG_KEYS.DEBUG] === true;
       } catch {
         verboseToggle.checked = false;
       }
@@ -312,7 +313,7 @@ export function mountDiagnostics(container, options = {}) {
       const enabled = verboseToggle.checked;
       void (async () => {
         try {
-          await localSet?.({ [STORAGE_KEYS.DEBUG]: enabled });
+          await localSet?.({ [LOG_KEYS.DEBUG]: enabled });
           logInfo('popup', 'verbose', { enabled });
           setDiagnosticsStatus(translate(enabled ? 'popupVerboseOn' : 'popupVerboseOff'), 'muted');
         } catch (error) {

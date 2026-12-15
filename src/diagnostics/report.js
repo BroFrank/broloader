@@ -1,6 +1,6 @@
 // Сборка человекочитаемого отчёта из кольцевого журнала.
 // Модуль чистый: вход — записи и окружение, выход — Markdown + JSONL.
-import { sanitizeValue } from './log-redact.js';
+import { sanitizeValue } from './redact.js';
 
 const TIMELINE_LIMIT = 300;
 const SNAPSHOT_LIMIT = 8;

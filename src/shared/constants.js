@@ -24,12 +24,8 @@ export const MESSAGE = Object.freeze({
   OFFSCREEN_PROGRESS: 'offscreen_progress',
   OFFSCREEN_DONE: 'offscreen_done',
   OFFSCREEN_FAILED: 'offscreen_failed',
-  // Диагностический журнал: контент/offscreen/popup присылают записи в фон,
-  // фон пишет их в storage.local кольцевым буфером.
-  LOG_APPEND: 'log_append',
-  LOG_FLUSH: 'log_flush',
-  GET_LOG_REPORT: 'get_log_report',
-  CLEAR_LOGS: 'clear_logs',
+  // Сообщения диагностического журнала — в diagnostics/constants.js (T4.1),
+  // чтобы не попадать в release-бандл.
   CONTENT_PING: 'content_ping',
   // Host permissions (PLAN.md фаза 8): проверка и запрос живут в фоне —
   // контент и popup обращаются к нему единым каналом.
@@ -37,13 +33,10 @@ export const MESSAGE = Object.freeze({
   REQUEST_PERMISSIONS: 'request_permissions',
 });
 
-// Ключи storage.local.
+// Ключи storage.local. Ключи журнала (log:head, log:chunk:, log:errors) и флаг
+// подробного журнала (debug) — в diagnostics/constants.js (T4.1).
 export const STORAGE_KEYS = Object.freeze({
-  DEBUG: 'debug',
   JOBS: 'jobs',
-  LOG_HEAD: 'log:head',
-  LOG_CHUNK_PREFIX: 'log:chunk:',
-  LOG_ERRORS: 'log:errors',
 });
 
 // Префикс ключа кэша ответа InnerTube в storage.session.
@@ -60,4 +53,3 @@ export const MAX_PARALLEL_JOBS = 2;
 // Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData роняет offscreen
 // (разбор лога 10.12, пункт 6).
 export const MAX_MP3_DURATION_SEC = 2 * 60 * 60;
-export const LOG_PREFIX = 'broloader';

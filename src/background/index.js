@@ -1,6 +1,7 @@
 // Фон расширения. Chrome запускает его как service worker, Firefox — как event page.
 import { MESSAGE } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
+import { LOG_MESSAGE } from '../diagnostics/constants.js';
 import { initLogging, logError, logInfo, logWarn } from '../shared/log.js';
 import { onMessage } from '../shared/messaging.js';
 import { api } from '../shared/platform.js';
@@ -55,20 +56,20 @@ onMessage(async (message, sender) => {
     case MESSAGE.OFFSCREEN_FAILED:
       return handleOffscreenFailed(message.payload ?? {});
 
-    case MESSAGE.LOG_APPEND:
+    case LOG_MESSAGE.APPEND:
       return appendLogs(message.payload?.entries, { tabId: senderTabId });
 
-    case MESSAGE.LOG_FLUSH:
+    case LOG_MESSAGE.FLUSH:
       return flushLogs();
 
-    case MESSAGE.GET_LOG_REPORT:
+    case LOG_MESSAGE.GET_REPORT:
       return getLogReport({
         page: typeof message.payload?.page === 'string' ? message.payload.page : null,
         videoId: typeof message.payload?.videoId === 'string' ? message.payload.videoId : null,
         viewport: message.payload?.viewport ?? null,
       });
 
-    case MESSAGE.CLEAR_LOGS:
+    case LOG_MESSAGE.CLEAR:
       return clearLogs();
 
     case MESSAGE.GET_PERMISSIONS:

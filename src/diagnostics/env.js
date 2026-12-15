@@ -1,7 +1,7 @@
 // Окружение для отчёта: версия, браузер, локаль, страница.
 // Значения не секретные; URL очищается от query.
-import { api } from './platform.js';
-import { redactUrl } from './log-redact.js';
+import { api } from '../shared/platform.js';
+import { redactUrl } from './redact.js';
 
 function browserFromUserAgent() {
   const userAgent = globalThis.navigator?.userAgent ?? '';

@@ -1,8 +1,8 @@
 // Чтение и очистка кольцевого журнала из storage.local.
-// Запись делает только фон (background/log-store.js), поэтому чтение можно
+// Запись делает только фон (diagnostics/store.js), поэтому чтение можно
 // выполнять и из popup напрямую — отчёт останется доступен, даже если фон не отвечает.
-import { STORAGE_KEYS } from './constants.js';
-import { api, promisify } from './platform.js';
+import { LOG_KEYS } from './constants.js';
+import { api, promisify } from '../shared/platform.js';
 
 export const LOG_CHUNK_SIZE = 50;
 export const LOG_CHUNK_BYTES = 32 * 1024;
@@ -15,11 +15,11 @@ const localGet = promisify((...args) => api.storage.local.get(...args));
 const localRemove = promisify((...args) => api.storage.local.remove(...args));
 
 function isChunkKey(key) {
-  return key.startsWith(STORAGE_KEYS.LOG_CHUNK_PREFIX);
+  return key.startsWith(LOG_KEYS.CHUNK_PREFIX);
 }
 
 function chunkKey(id) {
-  return `${STORAGE_KEYS.LOG_CHUNK_PREFIX}${id}`;
+  return `${LOG_KEYS.CHUNK_PREFIX}${id}`;
 }
 
 function asEntries(value) {
@@ -52,11 +52,11 @@ export async function readLogSnapshot() {
   let errors = [];
 
   try {
-    const storedHead = await localGet({ [STORAGE_KEYS.LOG_HEAD]: null });
-    head = storedHead?.[STORAGE_KEYS.LOG_HEAD] ?? null;
-    const storedErrors = await localGet({ [STORAGE_KEYS.LOG_ERRORS]: [] });
-    errors = Array.isArray(storedErrors?.[STORAGE_KEYS.LOG_ERRORS])
-      ? storedErrors[STORAGE_KEYS.LOG_ERRORS]
+    const storedHead = await localGet({ [LOG_KEYS.HEAD]: null });
+    head = storedHead?.[LOG_KEYS.HEAD] ?? null;
+    const storedErrors = await localGet({ [LOG_KEYS.ERRORS]: [] });
+    errors = Array.isArray(storedErrors?.[LOG_KEYS.ERRORS])
+      ? storedErrors[LOG_KEYS.ERRORS]
       : [];
   } catch {
     return { head: null, entries: [], errors: [] };
@@ -120,8 +120,8 @@ export async function clearLogSnapshot() {
   try {
     const all = await localGet(null);
     const keys = Object.keys(all ?? {}).filter(
-      (key) => key === STORAGE_KEYS.LOG_HEAD
-        || key === STORAGE_KEYS.LOG_ERRORS
+      (key) => key === LOG_KEYS.HEAD
+        || key === LOG_KEYS.ERRORS
         || isChunkKey(key),
     );
     if (keys.length > 0) await localRemove(keys);

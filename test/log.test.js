@@ -1,16 +1,16 @@
 // Чистые функции диагностического журнала: очистка данных и сборка отчёта.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildJsonl, buildReport } from '../src/shared/log-report.js';
-import { pruneStaleErrors } from '../src/shared/log-storage.js';
-import { createDebugLimiter } from '../src/shared/log-throttle.js';
+import { buildJsonl, buildReport } from '../src/diagnostics/report.js';
+import { pruneStaleErrors } from '../src/diagnostics/storage.js';
+import { createDebugLimiter } from '../src/diagnostics/throttle.js';
 import {
   redactUrl,
   sanitizeData,
   sanitizeValue,
   serializeError,
   truncateString,
-} from '../src/shared/log-redact.js';
+} from '../src/diagnostics/redact.js';
 
 test('redactUrl: оставляет origin и путь, убирает query и hash', () => {
   assert.equal(
