@@ -7,6 +7,7 @@ import { sendToBackground } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
 import { getSettings, onSettingsChange } from '../shared/settings.js';
 import { SITE_STATUS, SITES, getSiteForUrl } from '../sites/index.js';
+import { mountDonateScreen } from './donate.js';
 import { mountDiagnostics } from './diagnostics.js';
 
 initLogging({ context: 'popup' });
@@ -49,6 +50,9 @@ function localizedError(error) {
 function applyStaticI18n() {
   for (const element of document.querySelectorAll('[data-i18n]')) {
     element.textContent = translate(element.dataset.i18n);
+  }
+  for (const element of document.querySelectorAll('[data-i18n-aria]')) {
+    element.setAttribute('aria-label', translate(element.dataset.i18nAria));
   }
   document.documentElement.lang = isRussian() ? 'ru' : 'en';
 }
@@ -373,6 +377,19 @@ void initPermissions();
 const diagnosticsSlot = document.getElementById('diagnostics-slot');
 if (diagnosticsSlot) mountDiagnostics(diagnosticsSlot, { detectSite });
 
+// --- Донат-экран: второй экран popup (кошельки, копирование, QR) ---
+// Скрывает основной экран целиком; «Назад»/Esc возвращают и ставят фокус
+// на кнопку доната (контракт T3.3).
+
+const donate = mountDonateScreen({
+  main: document.getElementById('screen-main'),
+  screen: document.getElementById('donate-screen'),
+  list: document.getElementById('wallet-list'),
+  status: document.getElementById('donate-status'),
+  donateButton: document.getElementById('donate'),
+  backButton: document.getElementById('donate-back'),
+});
+
 // --- Язык интерфейса ---
 // Оверрайд пока живёт в настройках (полное удаление настроек — T3.4):
 // берём language оттуда и перерисовываем тексты при его смене.
@@ -387,6 +404,9 @@ onSettingsChange((settings) => {
   setUiLanguage(settings.language);
   applyStaticI18n();
   rerenderDownloadSelects();
+  // Строки кошельков (копировать/QR) перестраиваются: динамические
+  // подписи несут свой ключ, applyStaticI18n их не перерисовывает.
+  donate.renderWallets();
 });
 
 void initLanguage();

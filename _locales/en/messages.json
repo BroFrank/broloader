@@ -32,6 +32,30 @@
   "popupDonate": {
     "message": "Donate"
   },
+  "popupDonateBack": {
+    "message": "Back"
+  },
+  "popupCopyAddress": {
+    "message": "Copy"
+  },
+  "popupCopied": {
+    "message": "Copied"
+  },
+  "popupCopyFail": {
+    "message": "Could not copy the address — copy it manually from the field."
+  },
+  "popupShowQr": {
+    "message": "Show QR"
+  },
+  "popupHideQr": {
+    "message": "Hide QR"
+  },
+  "popupQrAlt": {
+    "message": "QR code for the $WALLET$ address",
+    "placeholders": {
+      "wallet": { "content": "$1" }
+    }
+  },
   "popupPing": {
     "message": "Check connection"
   },

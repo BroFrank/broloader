@@ -8,50 +8,70 @@
   </head>
   <body>
     <main class="popup">
-      <header class="popup__header">
-        <img class="popup__logo" src="icons/48.png" alt="" width="32" height="32" />
-        <h1 class="popup__title" data-i18n="extName">BroLoader</h1>
-      </header>
+      <!-- Основной экран; донат-экран (T3.3) заменяет его целиком. -->
+      <div class="popup__screen" id="screen-main">
+        <header class="popup__header">
+          <img class="popup__logo" src="icons/48.png" alt="" width="32" height="32" />
+          <h1 class="popup__title" data-i18n="extName">BroLoader</h1>
+        </header>
 
-      <p class="popup__description" data-i18n="popupDescription"></p>
+        <p class="popup__description" data-i18n="popupDescription"></p>
 
-      <section class="popup__sites">
-        <h2 class="popup__section-title" data-i18n="popupSitesTitle"></h2>
-        <ul class="popup__site-list" id="site-list"></ul>
+        <section class="popup__sites">
+          <h2 class="popup__section-title" data-i18n="popupSitesTitle"></h2>
+          <ul class="popup__site-list" id="site-list"></ul>
+        </section>
+
+        <section class="popup__downloads" id="downloads" hidden>
+          <label class="popup__field">
+            <span class="popup__label" data-i18n="popupVideoLabel"></span>
+            <select class="popup__select" id="video-quality"></select>
+          </label>
+          <label class="popup__field">
+            <span class="popup__label" data-i18n="popupAudioLabel"></span>
+            <select class="popup__select" id="audio-quality"></select>
+          </label>
+          <p class="popup__status popup__download-status" id="download-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="popup__permissions" id="permissions" hidden>
+          <p class="popup__hint popup__hint--small" id="permissions-text"></p>
+          <button class="popup__button" id="permissions-allow" type="button" data-i18n="popupPermissionsAllow"></button>
+          <p class="popup__status popup__status--tight" id="permissions-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <p class="popup__status" id="page-status" role="status" aria-live="polite"></p>
+
+        <button class="popup__button popup__button--donate" id="donate" type="button" data-i18n="popupDonate"></button>
+
+        <!-- Диагностика: заполняется только dev-entry (popup-dev.js, фаза 4);
+             в release-сборке слот остаётся пустым. -->
+        <div class="popup__slot" id="diagnostics-slot"></div>
+
+        <dl class="popup__meta">
+          <dt data-i18n="popupVersionLabel"></dt>
+          <dd id="version"></dd>
+        </dl>
+
+        <p class="popup__hint popup__hint--small popup__disclaimer" data-i18n="popupDisclaimer"></p>
+      </div>
+
+      <!-- Донат-экран: кошельки, копирование, QR. Заполняется из WALLETS
+           в donate.js; скрыт, пока не нажата кнопка доната. -->
+      <section class="popup__screen popup__donate" id="donate-screen" hidden>
+        <button
+          class="popup__button popup__button--back"
+          id="donate-back"
+          type="button"
+          data-i18n-aria="popupDonateBack"
+        >
+          <span aria-hidden="true">←</span>
+          <span data-i18n="popupDonateBack"></span>
+        </button>
+        <h2 class="popup__section-title" data-i18n="popupDonate"></h2>
+        <ul class="popup__wallet-list" id="wallet-list"></ul>
+        <p class="popup__status popup__status--tight" id="donate-status" role="status" aria-live="polite"></p>
       </section>
-
-      <section class="popup__downloads" id="downloads" hidden>
-        <label class="popup__field">
-          <span class="popup__label" data-i18n="popupVideoLabel"></span>
-          <select class="popup__select" id="video-quality"></select>
-        </label>
-        <label class="popup__field">
-          <span class="popup__label" data-i18n="popupAudioLabel"></span>
-          <select class="popup__select" id="audio-quality"></select>
-        </label>
-        <p class="popup__status popup__download-status" id="download-status" role="status" aria-live="polite"></p>
-      </section>
-
-      <section class="popup__permissions" id="permissions" hidden>
-        <p class="popup__hint popup__hint--small" id="permissions-text"></p>
-        <button class="popup__button" id="permissions-allow" type="button" data-i18n="popupPermissionsAllow"></button>
-        <p class="popup__status popup__status--tight" id="permissions-status" role="status" aria-live="polite"></p>
-      </section>
-
-      <p class="popup__status" id="page-status" role="status" aria-live="polite"></p>
-
-      <button class="popup__button popup__button--donate" id="donate" type="button" data-i18n="popupDonate"></button>
-
-      <!-- Диагностика: заполняется только dev-entry (popup-dev.js, фаза 4);
-           в release-сборке слот остаётся пустым. -->
-      <div class="popup__slot" id="diagnostics-slot"></div>
-
-      <dl class="popup__meta">
-        <dt data-i18n="popupVersionLabel"></dt>
-        <dd id="version"></dd>
-      </dl>
-
-      <p class="popup__hint popup__hint--small popup__disclaimer" data-i18n="popupDisclaimer"></p>
     </main>
     <script src="popup.js"></script>
   </body>

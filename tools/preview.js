@@ -192,6 +192,16 @@ const stubScript = `
       onChanged: { addListener: () => {} },
     },
   };
+
+  // Заглушка буфера обмена (T3.3): страница стенда часто не в фокусе,
+  // настоящий writeText упал бы — записываем значение как успех.
+  globalThis.__previewCopied = [];
+  if (typeof navigator !== 'undefined') {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { globalThis.__previewCopied.push(String(text)); } },
+    });
+  }
 `;
 
 const previewHtml = `<!DOCTYPE html>

@@ -570,7 +570,7 @@ preference, но не как пользовательскую настройку
     `popup.html` все тексты через `data-i18n`. Скриншот вида:
     `dist/screenshots/t3.2-preview-popup.png` (стенд `/popup`, 360×720).
 
-- [ ] **T3.3. Донат-экран внутри popup.**
+- [x] **T3.3. Донат-экран внутри popup.**
   - По клику на кнопку доната показать второй экран (не новое окно):
     - стрелка «Назад» (кнопка с `aria-label`), возвращает на стартовый экран и фокус;
     - список кошельков: название монеты, сокращённый/полный адрес, кнопка «Копировать»,
@@ -582,6 +582,24 @@ preference, но не как пользовательскую настройку
   - Никаких `alert`/`confirm`/`prompt`.
   - **Ворота:** копирование и QR работают в Chromium и Firefox; `Esc`/клик вне не ломает
     popup; фокус возвращается на кнопку доната.
+  - Итог: основной контент popup обёрнут в `#screen-main`, донат-экран — второй
+    `<section id="donate-screen">` (скрыт через `hidden`). Модуль
+    `src/popup/donate.js` (`mountDonateScreen` + чистая `shortenAddress`): три
+    кошелька из `WALLETS` (Solana/Bitcoin/Ethereum), адрес усечён
+    (`HZAvWSQXwH…tPqQo5Z6`), полный — в `title` и буфер обмена; «Копировать» —
+    `navigator.clipboard.writeText`, статус `role="status"` («Скопировано» 2,5 с,
+    при отказе — понятный текст); QR — локальный `<img>` из `qr/*.svg`,
+    одновременно открыт максимум один, состояние переживает перерисовку при смене
+    языка. «Назад»/`Esc` возвращают на старт с фокусом на `#donate`. В манифест
+    добавлено право `clipboardWrite` (Firefox без него отклонял `writeText`;
+    Chromium — проходил и без). Ключи ru/en: `popupDonateBack`,
+    `popupCopyAddress`, `popupCopied`, `popupCopyFail`, `popupShowQr`,
+    `popupHideQr`, `popupQrAlt`. Проверка: кейс `popup_donate` в
+    `tools/chromium-final.mjs` (Brave headless, OK) и одноразовый прогон в
+    Firefox (OK); скриншоты `dist/screenshots/t3.3-popup-donate.png`,
+    `dist/screenshots/t3.3-ff-donate.png`. В превью-стенде — заглушка
+    `navigator.clipboard` (пишет в `__previewCopied`). Ворота: build без
+    warning'ов, тесты 141/141, `web-ext lint` 0 ошибок.
 
 - [ ] **T3.4. Удалить YouTube-настройки из данных и контролов.**
   - Удалить `src/shared/settings.js` и `test/settings.test.js`.
