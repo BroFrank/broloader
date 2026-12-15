@@ -1,5 +1,10 @@
 // Общие константы фона, контента и popup.
 
+// Сайт сообщения по умолчанию: фон принимает siteId в GET_FORMATS/START_JOB/
+// GET_JOBS, но senders ещё его не шлют (совместимость — T2.3). Переименование
+// videoId в mediaId — отдельная будущая задача при появлении второго сайта.
+export const DEFAULT_SITE_ID = 'youtube';
+
 // Типы сообщений единого канала (shared/messaging.js).
 export const MESSAGE = Object.freeze({
   PING: 'ping',

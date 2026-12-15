@@ -276,7 +276,7 @@
     принятых предупреждения, `content/*` в background-бандле отсутствует
     (`grep broloader-trigger|broloader-portal` по `dist/*/background.js` — 0).
 
-- [ ] **T2.3. Перевести фон на адаптер.**
+- [x] **T2.3. Перевести фон на адаптер.** (2026-12-15)
   - `src/background/index.js`: в `GET_FORMATS`/`START_JOB`/`GET_JOBS` принимать
     `siteId` (по умолчанию `'youtube'`) и передавать в `jobs.js`.
   - `src/background/jobs.js`: вместо прямых импортов `sites/youtube/*` использовать
@@ -286,6 +286,26 @@
     совместимость; переименование в `mediaId` — отдельная будущая задача при втором сайте.
   - **Ворота:** тесты `jobs`/`keep-alive`/`picker` зелёные; `GET_FORMATS` из preview
     работает; YouTube-поведение не изменилось.
+  - Итог: `src/background/index.js` — `GET_FORMATS`/`GET_JOBS`/`START_JOB` принимают
+    `siteId` из payload; дефолт `'youtube'` — новая константа `DEFAULT_SITE_ID`
+    в `shared/constants.js`. Поля сообщений (`videoId`, `kind`, `id`, `tabId`) не
+    тронуты. `src/background/jobs.js` — прямых импортов `sites/youtube/*` больше нет:
+    все функции сайта (`resolvePlayer`, `buildFormatOptions`, `findOption`, `isTooBig`,
+    `isMp3TooLong`, `describeFormats`, `publicOptions`, `pickLowerVideoOption`,
+    `filenameTokens`) вызываются через `getBackgroundSite(siteId)` (хелпер `siteFor`,
+    неизвестный `siteId` — ошибка `UNKNOWN`); `siteId` пишется в задачу и в снапшот
+    `storage.session` (задачи из старых сессий считаются youtube); `getJobs`
+    фильтрует по `siteId`; `jobFilename` строит токены через адаптер (`filenameTokens`,
+    проводка T2.2). `src/sites/youtube/background.js` — реэкспорт `publicOptions`
+    (очистка пунктов перед отправкой в content script). Ворота: build без
+    warning'ов; 130/130 тестов; `web-ext lint` — 0 ошибок / 2 принятых предупреждения;
+    превью-стенд отвечает (в нём `get_formats` перехватывает заглушка, content не менялся);
+    живой прогон `chromium-final.mjs --only widths,cold_spa,portal,mp4_1080p` (Brave,
+    `dist/chrome`) — 4/4 ok: размеры в контролах (GET_FORMATS через адаптер), задача
+    1080p — 123 491 320 Б (0,19 % подписи), h264+aac, faststart; общий `ok:false`
+    лишь потому, что partial-прогон не включает `report_ring`. По пути найдена и
+    исправлена отдельным коммитом старая ошибка: `clearKeepAlive()` в `keepAliveTick`
+    вызывался без импорта.
 
 - [ ] **T2.4. Перевести content entry на адаптер.**
   - `src/content/index.js` определяет сайт по `location.href` через `getSiteForUrl`.

@@ -40,10 +40,11 @@ onMessage(async (message, sender) => {
       };
 
     case MESSAGE.GET_FORMATS:
-      return resolveFormats(message.payload?.videoId, tabId);
+      // siteId необязателен: senders ещё его не шлют, по умолчанию youtube.
+      return resolveFormats(message.payload?.videoId, tabId, message.payload?.siteId);
 
     case MESSAGE.GET_JOBS:
-      return getJobs(message.payload?.videoId);
+      return getJobs(message.payload?.videoId, message.payload?.siteId);
 
     case MESSAGE.START_JOB:
       return startJob({ ...(message.payload ?? {}), tabId });
