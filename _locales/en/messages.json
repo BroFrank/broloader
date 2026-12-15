@@ -14,6 +14,24 @@
   "popupHint": {
     "message": "Download video and MP3 right from the watch page."
   },
+  "popupDescription": {
+    "message": "BroLoader adds two lists — video and audio — to the YouTube watch page and shows the file size for every item. Picking an item starts the download right away."
+  },
+  "popupSitesTitle": {
+    "message": "Supported sites"
+  },
+  "siteStatusAvailable": {
+    "message": "ready"
+  },
+  "siteStatusPlanned": {
+    "message": "planned"
+  },
+  "siteStatusDisabled": {
+    "message": "disabled"
+  },
+  "popupDonate": {
+    "message": "Donate"
+  },
   "popupPing": {
     "message": "Check connection"
   },

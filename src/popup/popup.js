@@ -1,22 +1,13 @@
 import { formatDataSize } from '../shared/bytes.js';
-import { MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
+import { MESSAGE } from '../shared/constants.js';
 import { errorMessageKey } from '../shared/errors.js';
 import { getMessage, getUiLanguage, setUiLanguage } from '../shared/i18n.js';
-import { collectLogEnvironment } from '../shared/log-env.js';
-import { buildReport } from '../shared/log-report.js';
-import { readLogSnapshot, clearLogSnapshot } from '../shared/log-storage.js';
 import { initLogging, logInfo, logWarn } from '../shared/log.js';
-import { sendToBackground, sendToTab } from '../shared/messaging.js';
+import { sendToBackground } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
-import {
-  AUDIO_BITRATES,
-  LANGUAGES,
-  VIDEO_QUALITY_LABELS,
-  getSettings,
-  onSettingsChange,
-  setSettings,
-} from '../shared/settings.js';
-import { getSiteForUrl } from '../sites/index.js';
+import { getSettings, onSettingsChange } from '../shared/settings.js';
+import { SITE_STATUS, SITES, getSiteForUrl } from '../sites/index.js';
+import { mountDiagnostics } from './diagnostics.js';
 
 initLogging({ context: 'popup' });
 
@@ -29,20 +20,10 @@ function detectSite(url) {
 }
 
 const tabsQuery = api.tabs ? promisify((...args) => api.tabs.query(...args)) : null;
-const localGet = api.storage?.local
-  ? promisify((...args) => api.storage.local.get(...args))
-  : null;
-const localSet = api.storage?.local
-  ? promisify((...args) => api.storage.local.set(...args))
-  : null;
 
 // Все строки интерфейса берутся из _locales, в разметке лежат только ключи.
 function translate(key, substitutions) {
   return getMessage(key, substitutions) || key;
-}
-
-function translateOr(key, fallback) {
-  return getMessage(key) || fallback;
 }
 
 function isRussian() {
@@ -59,17 +40,16 @@ function formatSize(bytes) {
 
 function localizedError(error) {
   const key = errorMessageKey(error?.code);
-  return translateOr(key, error?.message || error?.code || translate('errorUnknown'));
+  // Пустой ключ (неизвестный код) — показываем текст самой ошибки.
+  return getMessage(key) || error?.message || error?.code || translate('errorUnknown');
 }
 
-const hint = document.getElementById('hint');
-
-// Статические тексты: перерисовываются при смене языка в настройках.
+// Статические тексты: перерисовываются при смене языка. data-i18n есть и у
+// узлов, построенных JS (список сайтов, диагностика), — они переводятся здесь же.
 function applyStaticI18n() {
   for (const element of document.querySelectorAll('[data-i18n]')) {
     element.textContent = translate(element.dataset.i18n);
   }
-  if (hint) hint.textContent = translate('popupHint');
   document.documentElement.lang = isRussian() ? 'ru' : 'en';
 }
 
@@ -78,19 +58,43 @@ applyStaticI18n();
 const version = document.getElementById('version');
 if (version) version.textContent = api.runtime.getManifest().version;
 
-const status = document.getElementById('status');
-const pingButton = document.getElementById('ping');
+// --- Список поддерживаемых сайтов: единственный источник — реестр SITES ---
+
+const siteList = document.getElementById('site-list');
+
+const SITE_STATUS_KEYS = Object.freeze({
+  [SITE_STATUS.AVAILABLE]: 'siteStatusAvailable',
+  [SITE_STATUS.PLANNED]: 'siteStatusPlanned',
+  [SITE_STATUS.DISABLED]: 'siteStatusDisabled',
+});
+
+function renderSites() {
+  if (!siteList) return;
+  siteList.replaceChildren();
+  for (const site of SITES) {
+    const item = document.createElement('li');
+    item.className = 'popup__site';
+    const name = document.createElement('span');
+    name.className = 'popup__site-name';
+    name.textContent = site.name;
+    const status = document.createElement('span');
+    status.className = 'popup__site-status';
+    status.dataset.tone = site.status;
+    const key = SITE_STATUS_KEYS[site.status] ?? '';
+    if (key) status.dataset.i18n = key;
+    status.textContent = key ? translate(key) : site.status;
+    item.append(name, status);
+    siteList.appendChild(item);
+  }
+}
+
+renderSites();
+
 const downloads = document.getElementById('downloads');
 const videoSelect = document.getElementById('video-quality');
 const audioSelect = document.getElementById('audio-quality');
 const downloadStatus = document.getElementById('download-status');
 const pageStatus = document.getElementById('page-status');
-
-function setStatus(text, tone) {
-  if (!status) return;
-  status.textContent = text;
-  status.dataset.tone = tone;
-}
 
 function setDownloadStatus(text, tone) {
   if (!downloadStatus) return;
@@ -103,22 +107,6 @@ function setPageStatus(text, tone) {
   pageStatus.textContent = text;
   pageStatus.dataset.tone = tone;
 }
-
-async function checkConnection() {
-  if (!pingButton) return;
-  pingButton.disabled = true;
-  setStatus(translate('popupPingPending'), 'pending');
-  try {
-    const data = await sendToBackground(MESSAGE.PING);
-    setStatus(translate('popupPingOk', [data?.version ?? translate('popupUnknownVersion')]), 'ok');
-  } catch (error) {
-    setStatus(translate('popupPingFail', [localizedError(error)]), 'error');
-  } finally {
-    pingButton.disabled = false;
-  }
-}
-
-pingButton?.addEventListener('click', checkConnection);
 
 // --- Скачивание из popup: путь для режима hidden, когда в шапке YouTube нет места ---
 
@@ -261,7 +249,7 @@ async function initDownloads() {
 
   const { site, mediaId } = detectSite(tab?.url);
   // Не наш сайт или на нём нечего качать (главная, Shorts) — секция
-  // скрыта, остальной popup (пинг, диагностика) работает как обычно.
+  // скрыта, остальной popup (запасное скачивание, донат) работает как обычно.
   if (!site || !mediaId) {
     setPageStatus(translate('popupNotWatchPage'), 'muted');
     return;
@@ -313,7 +301,7 @@ async function initDownloads() {
 
 void initDownloads();
 
-// --- Host permissions (PLAN.md фаза 8): экран при отказе — объяснение и кнопка ---
+// --- Host permissions: экран при отказе — объяснение и кнопка ---
 // Без host-разрешений фон не вытащит googlevideo: загрузки не работают. Экран
 // показывает причину и просит разрешения тем же каналом, что и контролы.
 
@@ -378,302 +366,27 @@ async function initPermissions() {
 
 void initPermissions();
 
-// --- Диагностика: журнал, отчёт для агента, проверка content script ---
+// --- Диагностика (dev-инструмент): заполняет #diagnostics-slot ---
+// В release-сборке слот останется пустым: модуль diagnostics.js и проводка
+// ниже выедут из popup-бандла вместе с разделением entry (фаза 4).
 
-const diagnosticsStatus = document.getElementById('diagnostics-status');
-const verboseToggle = document.getElementById('verbose');
-const probeButton = document.getElementById('probe');
-const reportButton = document.getElementById('report');
-const copyButton = document.getElementById('copy');
-const clearButton = document.getElementById('clear');
+const diagnosticsSlot = document.getElementById('diagnostics-slot');
+if (diagnosticsSlot) mountDiagnostics(diagnosticsSlot, { detectSite });
 
-function setDiagnosticsStatus(text, tone) {
-  if (!diagnosticsStatus) return;
-  diagnosticsStatus.textContent = text;
-  diagnosticsStatus.dataset.tone = tone;
+// --- Язык интерфейса ---
+// Оверрайд пока живёт в настройках (полное удаление настроек — T3.4):
+// берём language оттуда и перерисовываем тексты при его смене.
+
+async function initLanguage() {
+  const settings = await getSettings();
+  setUiLanguage(settings.language);
+  applyStaticI18n();
 }
 
-async function findActiveTab() {
-  if (!tabsQuery) return null;
-  try {
-    const tabs = await tabsQuery({ active: true, currentWindow: true });
-    return Array.isArray(tabs) ? tabs[0] ?? null : null;
-  } catch {
-    return null;
-  }
-}
-
-function reportFilename() {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  return `broloader-log-${stamp}.md`;
-}
-
-function downloadText(filename, text) {
-  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
-
-async function buildDiagnosticsReport() {
-  const tab = await findActiveTab();
-  const page = tab?.url ?? null;
-  const { mediaId } = detectSite(page);
-  const viewport = {
-    width: window.innerWidth,
-    height: window.innerHeight,
-    dpr: window.devicePixelRatio,
-  };
-
-  try {
-    const report = await sendToBackground(
-      MESSAGE.GET_LOG_REPORT,
-      { page, videoId: mediaId, viewport },
-      { timeoutMs: 8000 },
-    );
-    if (report && typeof report.markdown === 'string') return report;
-  } catch (error) {
-    // Фон мог не ответить: читаем storage.local напрямую тем же кольцевым API.
-    logWarn('popup', 'report_bg_failed', {
-      code: error?.code ?? null,
-      message: error?.message ?? String(error),
-    });
-  }
-
-  const snapshot = await readLogSnapshot();
-  const meta = await collectLogEnvironment({ page, videoId: mediaId, viewport });
-  return buildReport({ ...snapshot, meta });
-}
-
-probeButton?.addEventListener('click', async () => {
-  probeButton.disabled = true;
-  setDiagnosticsStatus(translate('popupProbePending'), 'pending');
-  const tab = await findActiveTab();
-  const { mediaId: videoId } = detectSite(tab?.url);
-  if (!tab || !videoId) {
-    setDiagnosticsStatus(translate('popupProbeNoPage'), 'muted');
-    probeButton.disabled = false;
-    return;
-  }
-  try {
-    const data = await sendToTab(tab.id, MESSAGE.CONTENT_PING, {}, { timeoutMs: 3000 });
-    logInfo('popup', 'probe', {
-      videoId,
-      tabId: tab.id,
-      active: data?.active === true,
-      marker: data?.marker === true,
-    });
-    setDiagnosticsStatus(
-      translate('popupProbeOk', [data?.videoId ?? videoId, data?.marker ? '✓' : '—']),
-      data?.active ? 'ok' : 'error',
-    );
-  } catch (error) {
-    logWarn('popup', 'probe_failed', {
-      videoId,
-      tabId: tab.id,
-      code: error?.code ?? null,
-      message: error?.message ?? String(error),
-    });
-    setDiagnosticsStatus(translate('popupProbeFail', [localizedError(error)]), 'error');
-  } finally {
-    probeButton.disabled = false;
-  }
-});
-
-reportButton?.addEventListener('click', async () => {
-  reportButton.disabled = true;
-  setDiagnosticsStatus(translate('popupReportBuilding'), 'pending');
-  try {
-    const report = await buildDiagnosticsReport();
-    downloadText(reportFilename(), report.markdown);
-    const count = Array.isArray(report.entries) ? report.entries.length : 0;
-    const errors = Array.isArray(report.errors) ? report.errors.length : 0;
-    logInfo('popup', 'report_downloaded', { entries: count, errors });
-    if (count === 0) setDiagnosticsStatus(translate('popupReportEmpty'), 'muted');
-    else setDiagnosticsStatus(translate('popupReportSaved', [String(count), String(errors)]), 'ok');
-  } catch (error) {
-    logWarn('popup', 'report_failed', {
-      code: error?.code ?? null,
-      message: error?.message ?? String(error),
-    });
-    setDiagnosticsStatus(translate('popupReportFailed', [localizedError(error)]), 'error');
-  } finally {
-    reportButton.disabled = false;
-  }
-});
-
-copyButton?.addEventListener('click', async () => {
-  copyButton.disabled = true;
-  setDiagnosticsStatus(translate('popupReportBuilding'), 'pending');
-  try {
-    const report = await buildDiagnosticsReport();
-    await navigator.clipboard.writeText(report.markdown);
-    logInfo('popup', 'report_copied', {
-      entries: Array.isArray(report.entries) ? report.entries.length : 0,
-    });
-    setDiagnosticsStatus(translate('popupLogCopied'), 'ok');
-  } catch (error) {
-    logWarn('popup', 'copy_failed', {
-      code: error?.code ?? null,
-      message: error?.message ?? String(error),
-    });
-    setDiagnosticsStatus(translate('popupLogCopyFail'), 'error');
-  } finally {
-    copyButton.disabled = false;
-  }
-});
-
-clearButton?.addEventListener('click', async () => {
-  clearButton.disabled = true;
-  try {
-    try {
-      await sendToBackground(MESSAGE.CLEAR_LOGS, {}, { timeoutMs: 3000 });
-    } catch {
-      // Фон недоступен: чистим те же ключи напрямую.
-      await clearLogSnapshot();
-    }
-    logInfo('popup', 'logs_cleared', {});
-    setDiagnosticsStatus(translate('popupLogCleared'), 'ok');
-  } catch (error) {
-    logWarn('popup', 'clear_failed', {
-      code: error?.code ?? null,
-      message: error?.message ?? String(error),
-    });
-    setDiagnosticsStatus(translate('popupLogClearFail'), 'error');
-  } finally {
-    clearButton.disabled = false;
-  }
-});
-
-async function initDiagnostics() {
-  if (verboseToggle && localGet) {
-    try {
-      const stored = await localGet({ [STORAGE_KEYS.DEBUG]: false });
-      verboseToggle.checked = stored?.[STORAGE_KEYS.DEBUG] === true;
-    } catch {
-      verboseToggle.checked = false;
-    }
-  }
-  verboseToggle?.addEventListener('change', async () => {
-    const enabled = verboseToggle.checked;
-    try {
-      await localSet?.({ [STORAGE_KEYS.DEBUG]: enabled });
-      logInfo('popup', 'verbose', { enabled });
-      setDiagnosticsStatus(translate(enabled ? 'popupVerboseOn' : 'popupVerboseOff'), 'muted');
-    } catch (error) {
-      logWarn('popup', 'verbose_failed', {
-        enabled,
-        message: error?.message ?? String(error),
-      });
-      setDiagnosticsStatus(translate('popupVerboseFail'), 'error');
-    }
-  });
-}
-
-void initDiagnostics();
-
-// --- Настройки (PLAN.md фаза 7): storage.sync — переживают перезапуск браузера ---
-
-const settingVideo = document.getElementById('setting-video');
-const settingAudio = document.getElementById('setting-audio');
-const settingTemplate = document.getElementById('setting-template');
-const settingLanguage = document.getElementById('setting-language');
-const settingsStatus = document.getElementById('settings-status');
-
-function setSettingsStatus(text, tone) {
-  if (!settingsStatus) return;
-  settingsStatus.textContent = text;
-  settingsStatus.dataset.tone = tone;
-}
-
-const LANGUAGE_NAMES = { ru: 'Русский', en: 'English' };
-
-function fillSettingsOptions() {
-  if (settingVideo) {
-    settingVideo.replaceChildren();
-    for (const label of VIDEO_QUALITY_LABELS) {
-      const item = document.createElement('option');
-      item.value = label;
-      item.textContent = label;
-      settingVideo.appendChild(item);
-    }
-  }
-  if (settingAudio) {
-    settingAudio.replaceChildren();
-    for (const bitrate of AUDIO_BITRATES) {
-      const item = document.createElement('option');
-      item.value = `mp3_${bitrate}`;
-      item.textContent = `MP3 ${bitrate}`;
-      settingAudio.appendChild(item);
-    }
-  }
-  if (settingLanguage) {
-    settingLanguage.replaceChildren();
-    const browser = document.createElement('option');
-    browser.value = '';
-    browser.textContent = translate('popupLanguageBrowser');
-    settingLanguage.appendChild(browser);
-    for (const language of LANGUAGES) {
-      const item = document.createElement('option');
-      item.value = language;
-      item.textContent = LANGUAGE_NAMES[language] ?? language;
-      settingLanguage.appendChild(item);
-    }
-  }
-}
-
-function fillSettingsControls(settings) {
-  if (settingVideo) settingVideo.value = settings.defaultVideo;
-  if (settingAudio) settingAudio.value = settings.defaultAudio;
-  if (settingTemplate) settingTemplate.value = settings.filenameTemplate;
-  if (settingLanguage) settingLanguage.value = settings.language;
-}
-
-async function saveSettings(patch) {
-  const next = await setSettings(patch);
-  setSettingsStatus(translate('popupSettingsSaved'), 'ok');
-  return next;
-}
-
-settingVideo?.addEventListener('change', () => {
-  void saveSettings({ defaultVideo: settingVideo.value });
-});
-
-settingAudio?.addEventListener('change', () => {
-  void saveSettings({ defaultAudio: settingAudio.value });
-});
-
-settingTemplate?.addEventListener('change', async () => {
-  const next = await saveSettings({ filenameTemplate: settingTemplate.value });
-  // Нормализация могла вернуть дефолт (пусто/слишком длинно) — показываем факт.
-  settingTemplate.value = next.filenameTemplate;
-});
-
-settingLanguage?.addEventListener('change', () => {
-  void saveSettings({ language: settingLanguage.value });
-});
-
-// Настройки меняются и извне: запомненное качество с контролов, другая вкладка.
 onSettingsChange((settings) => {
   setUiLanguage(settings.language);
-  fillSettingsOptions();
-  fillSettingsControls(settings);
   applyStaticI18n();
   rerenderDownloadSelects();
 });
 
-async function initSettings() {
-  const settings = await getSettings();
-  setUiLanguage(settings.language);
-  fillSettingsOptions();
-  fillSettingsControls(settings);
-  applyStaticI18n();
-}
-
-void initSettings();
+void initLanguage();

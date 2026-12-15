@@ -296,6 +296,14 @@ const server = http.createServer(async (req, res) => {
       res.end(data);
       return;
     }
+    // Статика popup: иконки (логотип) и QR доната — из dist.
+    if (name.startsWith('/icons/') || name.startsWith('/qr/')) {
+      const data = await readFile(path.join(DIST, name.slice(1)));
+      const type = name.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+      res.writeHead(200, { 'Content-Type': type });
+      res.end(data);
+      return;
+    }
     res.writeHead(404);
     res.end('Not found');
   } catch {

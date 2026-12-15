@@ -536,7 +536,7 @@ preference, но не как пользовательскую настройку
     Продукт пока не меняется (popup использует кошельки в T3.3) — записи в
     `CHANGELOG.md` нет.
 
-- [ ] **T3.2. Новая разметка popup (release-вид).**
+- [x] **T3.2. Новая разметка popup (release-вид).**
   - `src/popup/popup.html`:
     - заголовок/логотип (иконка расширения, не `innerHTML`);
     - описание проекта (локализованный ключ);
@@ -548,6 +548,27 @@ preference, но не как пользовательскую настройку
     - пустой контейнер `#diagnostics-slot` — его заполняет только `popup-dev.js`.
   - Удалить секцию `popup__settings` целиком.
   - **Ворота:** в `popup.html` нет `innerHTML`; все тексты — `data-i18n`.
+  - Итог: `popup.html` переписан — шапка (логотип `icons/48.png` + `extName`),
+    описание (`popupDescription`), список сайтов из `SITES` (`#site-list`,
+    рендерит `popup.js`: название + локализованный статус
+    `siteStatusAvailable|Planned|Disabled`), секции скачивания и permissions —
+    без изменений, кнопка `#donate` (обработчик — T3.3), версия, пустой
+    `#diagnostics-slot`, дисклеймер. Секция `popup__settings` удалена
+    (проводка настроек в `popup.js` тоже; язык интерфейса пока берётся из
+    `getSettings()` + `onSettingsChange` — полное удаление это T3.4).
+    Диагностика (пинг, probe, отчёт, копирование, очистка, подробный журнал)
+    вынесена в `src/popup/diagnostics.js` (`mountDiagnostics(container,
+    { detectSite })`): строит DOM через `createElement`/`textContent`, те же
+    id/классы, что были — `tools/chromium-final.mjs` (`probe_popup`,
+    `report_ring`) не тронут до разделения entry в T4.4. Новые ключи ru/en:
+    `popupDescription`, `popupSitesTitle`, `siteStatus*` (3), `popupDonate`
+    (101 ключ в каждом локеале, parity проверен). `popup.css`: шапка/логотип/
+    описание/сайты/донат/слот; `.popup__settings`/`.popup__input` удалены.
+    `tools/preview.js`: маршрут статики `/icons/…`, `/qr/…`. Ворота:
+    build без warning'ов, 141/141 тестов, `web-ext lint` — 0 ошибок /
+    2 принятых предупреждения, `innerHTML`/`eval(` в `dist` — 0; в
+    `popup.html` все тексты через `data-i18n`. Скриншот вида:
+    `dist/screenshots/t3.2-preview-popup.png` (стенд `/popup`, 360×720).
 
 - [ ] **T3.3. Донат-экран внутри popup.**
   - По клику на кнопку доната показать второй экран (не новое окно):

@@ -14,6 +14,24 @@
   "popupHint": {
     "message": "Скачивайте видео и MP3 прямо со страницы просмотра."
   },
+  "popupDescription": {
+    "message": "BroLoader добавляет на страницу YouTube два списка — видео и аудио — и указывает размер файла у каждого пункта. Выбор пункта сразу запускает загрузку."
+  },
+  "popupSitesTitle": {
+    "message": "Поддерживаемые сайты"
+  },
+  "siteStatusAvailable": {
+    "message": "работает"
+  },
+  "siteStatusPlanned": {
+    "message": "в планах"
+  },
+  "siteStatusDisabled": {
+    "message": "выключен"
+  },
+  "popupDonate": {
+    "message": "Поддержать проект"
+  },
   "popupPing": {
     "message": "Проверить связь"
   },
