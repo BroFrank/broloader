@@ -5,11 +5,12 @@ import { MESSAGE } from '../../../shared/constants.js';
 import { sendToBackground } from '../../../shared/messaging.js';
 import { formatDataSize } from '../../../shared/bytes.js';
 import { errorMessageKey } from '../../../shared/errors.js';
-import { getMessage, getUiLanguage, setUiLanguage } from '../../../shared/i18n.js';
+import { getMessage, getUiLanguage } from '../../../shared/i18n.js';
 import { logDebug, logInfo, logWarn } from '../../../shared/log.js';
 import { pickMode } from '../../../shared/mode.js';
 import { createProgressSmoother } from '../../../shared/progress.js';
-import { cachedSettings, getSettings, onSettingsChange, setSettings } from '../../../shared/settings.js';
+import { DEFAULT_AUDIO_ID } from '../constants.js';
+import { cachedPreferences, loadPreferences, rememberSelection } from '../preferences.js';
 import { createPortal, hidePortal, positionPortal, removePortal, showPortal } from './portal.js';
 
 // Режимы по замеру: полный, только иконка, скрыт (управление в popup).
@@ -97,15 +98,9 @@ let settleTimer = null;
 let layoutObserver = null;
 let modeTimer = 0;
 
-// Настройки: оверрайд языка и качество по умолчанию (PLAN.md фаза 7).
-// Читаются асинхронно один раз; кэш обновляется на storage.onChanged,
-// поэтому контент видит и запись popup, и запомненное качество.
-void getSettings().then(() => setUiLanguage(cachedSettings().language));
-onSettingsChange((settings) => {
-  setUiLanguage(settings.language);
-  if (!mounted) return;
-  for (const cb of mounted.comboboxes) cb.applyDefaultSelection();
-});
+// Предпочтения: последнее выбранное качество (внутренняя память, не настройка —
+// T3.4). Загружаются один раз до первого списка; запись — при выборе в startJob.
+const preferencesReady = loadPreferences();
 
 // Дебаунс пересчёта режима: YouTube перекладывает строку действий пачками
 // (иконки, счётчики), и каждый замер мог переворачивать режим — блок прыгал
@@ -396,9 +391,10 @@ function createCombobox(kind) {
     cb.starting = true;
     cb.smoother.set(0);
     setState('busy', { pct: 0 });
-    // Запоминаем выбранный пункт как значение по умолчанию (PLAN.md фаза 7):
-    // видео — по label, аудио — по id. Запись асинхронная, задачу не ждёт.
-    void setSettings(kind === 'audio' ? { defaultAudio: fmt.id } : { defaultVideo: fmt.label });
+    // Запоминаем выбранный пункт как значение по умолчанию (внутренняя
+    // память выбора, T3.4): видео и аудио — по id. Запись асинхронная,
+    // задачу не ждёт.
+    rememberSelection(kind, fmt.id);
     logInfo('ui', 'start', {
       kind,
       id: fmt.id,
@@ -493,29 +489,21 @@ function createCombobox(kind) {
     return true;
   }
 
-  // Пункт по умолчанию: настройка (запоминаемое качество) в пределах лимита,
-  // иначе первый свободный пункт — первое нажатие не должно сразу упираться
-  // в TOO_BIG (разбор лога 10.12, пункт 6).
+  // Пункт по умолчанию: последнее решение (предпочтение) в пределах лимита,
+  // у аудио — mp3_192, иначе первый свободный пункт — первое нажатие не должно
+  // сразу упираться в TOO_BIG (разбор лога 10.12, пункт 6).
   function preferredFormat() {
-    const settings = cachedSettings();
+    const prefs = cachedPreferences();
     const isBlocked = (format) => Boolean(format.tooBig || format.tooLong);
-    if (kind === 'audio') {
-      return cb.formats.find((format) => format.id === settings.defaultAudio && !isBlocked(format))
-        ?? cb.formats.find((format) => !isBlocked(format))
-        ?? null;
+    const wanted = kind === 'audio'
+      ? [prefs.lastAudio, DEFAULT_AUDIO_ID]
+      : [prefs.lastVideo];
+    for (const id of wanted) {
+      if (!id) continue;
+      const remembered = cb.formats.find((format) => format.id === id && !isBlocked(format));
+      if (remembered) return remembered;
     }
-    return cb.formats.find((format) => format.label === settings.defaultVideo && !isBlocked(format))
-      ?? cb.formats.find((format) => !isBlocked(format))
-      ?? null;
-  }
-
-  // Применяет качество по умолчанию после смены настроек в popup.
-  // Во время загрузки/открытого списка выбор не трогаем.
-  function applyDefaultSelection() {
-    if (!cb.formats.length) return;
-    const state = trigger.dataset.state;
-    if (state === 'busy' || state === 'open' || state === 'done') return;
-    cb.selectedId = (preferredFormat() ?? cb.formats[0])?.id ?? null;
+    return cb.formats.find((format) => !isBlocked(format)) ?? null;
   }
 
   /**
@@ -644,7 +632,6 @@ function createCombobox(kind) {
   cb.onProgress = onProgress;
   cb.restoreJob = restoreJob;
   cb.setFormats = setFormats;
-  cb.applyDefaultSelection = applyDefaultSelection;
   cb.cancel = cancel;
   cb.destroy = destroy;
 
@@ -804,6 +791,9 @@ async function loadFormats(videoId, comboboxes, token) {
     sendToBackground(MESSAGE.GET_JOBS, { videoId }),
   ]);
   if (!isCurrent()) return;
+  // Предпочтения должны быть в кэше до setFormats: от них зависит пункт
+  // по умолчанию (загрузка из storage.local идёт параллельно с запросом).
+  await preferencesReady;
 
   if (formats.status === 'fulfilled') {
     const audioList = formats.value?.audio ?? [];

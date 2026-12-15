@@ -1,6 +1,7 @@
 // Имя файла: {title} [{videoId}] {quality}.{ext} (AGENTS.md §10).
-// Шаблон настраивается (PLAN.md фаза 7): токены {title}, {videoId}, {quality}, {ext};
-// неизвестные токены остаются в имени как есть.
+// Шаблон дефолтный и единственный (T3.4: настройка удалена); параметр template
+// в buildFilename оставлен для тестов. Токены {title}, {videoId}, {quality},
+// {ext}; неизвестные токены остаются в имени как есть.
 export const DEFAULT_FILENAME_TEMPLATE = '{title} [{videoId}] {quality}.{ext}';
 const TOKEN = /\{(title|videoId|quality|ext)\}/g;
 const MAX_LENGTH = 180;

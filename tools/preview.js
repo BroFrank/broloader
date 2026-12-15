@@ -28,7 +28,6 @@ const stubScript = `
   const MESSAGES = ${JSON.stringify(ruMessages)};
   const listeners = [];
   const jobs = new Map();
-  const syncStore = {};
   const VIDEO_PREVIEW = [
     // Сверхлимитный пункт для проверки пометки в списке (разбор лога 10.12, п. 6).
     { id: '1440p', label: '1440p', kind: 'video', sizeBytes: 4724464025, tooBig: true },
@@ -38,7 +37,7 @@ const stubScript = `
     { id: '360p', label: '360p', kind: 'video', sizeBytes: 20 * 1024 * 1024 },
     { id: '240p', label: '240p', kind: 'video', sizeBytes: 6868906 + 3791401 },
   ];
-  // Порядок как в фоне: высокое качество сверху (AUDIO_BITRATES в settings.js).
+  // Порядок как в фоне: высокое качество сверху (AUDIO_BITRATES в src/sites/youtube/constants.js).
   const AUDIO_PREVIEW = [
     { id: 'mp3_320', label: 'MP3 320', kind: 'audio', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
     { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
@@ -171,24 +170,24 @@ const stubScript = `
       },
     },
     storage: {
-      local: {
-        get: (defaults, callback) => callback(defaults),
-        set: (value, callback) => callback?.(),
-      },
-      // Настройки (storage.sync) в памяти: popup-настройки работают как настоящие.
-      sync: {
-        get: (defaults, callback) => {
-          const result = {};
-          for (const key of Object.keys(defaults ?? {})) {
-            result[key] = Object.hasOwn(syncStore, key) ? syncStore[key] : null;
-          }
-          callback(result);
-        },
-        set: (value, callback) => {
-          Object.assign(syncStore, value);
-          callback?.();
-        },
-      },
+      // Предпочтения контролов (storage.local) в памяти: запись переживает
+      // перезагрузку страницы стенда.
+      local: (() => {
+        const localStore = {};
+        return {
+          get: (defaults, callback) => {
+            const result = {};
+            for (const key of Object.keys(defaults ?? {})) {
+              result[key] = Object.hasOwn(localStore, key) ? localStore[key] : null;
+            }
+            callback(result);
+          },
+          set: (value, callback) => {
+            Object.assign(localStore, value);
+            callback?.();
+          },
+        };
+      })(),
       onChanged: { addListener: () => {} },
     },
   };

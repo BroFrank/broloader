@@ -607,7 +607,7 @@ preference, но не как пользовательскую настройку
     `navigator.clipboard` (пишет в `__previewCopied`). Ворота: build без
     warning'ов, тесты 141/141, `web-ext lint` 0 ошибок.
 
-- [ ] **T3.4. Удалить YouTube-настройки из данных и контролов.**
+- [x] **T3.4. Удалить YouTube-настройки из данных и контролов.**
   - Удалить `src/shared/settings.js` и `test/settings.test.js`.
   - `AUDIO_BITRATES`, `DEFAULT_AUDIO_ID` перенести в `src/sites/youtube/background/picker.js`
     (или в `src/sites/youtube/constants.js`); порядок по убыванию из T2.8 сохраняется.
@@ -623,6 +623,14 @@ preference, но не как пользовательскую настройку
   - `src/background/index.js`: убрать прогрев/подписку настроек.
   - `src/background/jobs.js`: убрать `getSettings`/`cachedSettings`.
   - **Ворота:** `grep -rn "shared/settings\|cachedSettings\|getSettings\|setSettings\|onSettingsChange" src test` пуст; тесты зелёные.
+  - Готово 15.12.2026: константы — `src/sites/youtube/constants.js`, предпочтения —
+    `src/sites/youtube/preferences.js` (тест `test/preferences.test.js`); гейт-греп пуст;
+    build без warning'ов, тесты 143/143, `web-ext lint` 0 ошибок. Живой прогон Brave
+    (`tools/chromium-final.mjs --only widths,portal,cold_spa`): дефолт видео `1080p`
+    (`selected: true`), портал/Esc/клик вне в норме. Превью-стенд: аудио-дефолт `mp3_192`,
+    выбор `MP3 320` → `busy` → `idle · 8,9 МБ`, переоткрытие списка — `✓ MP3 320`
+    (предпочтение запомнено); `/popup` без ошибок консоли. Скриншот
+    `dist/screenshots/t3.4-controls.png`.
 
 - [ ] **T3.5. Локали ru/en.**
   - Удалить ключи настроек (`popupSettings*`, `popupLanguageBrowser` и т.п.).

@@ -6,7 +6,6 @@ import { buildFilename } from '../shared/filename.js';
 import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
 import { broadcastToTabs, sendToBackground } from '../shared/messaging.js';
 import { api, isFirefox } from '../shared/platform.js';
-import { cachedSettings, getSettings } from '../shared/settings.js';
 import { cancelDownload, saveFile } from './download.js';
 import { clearKeepAlive, syncKeepAlive } from './keep-alive.js';
 import { runMp3 } from './mp3.js';
@@ -384,11 +383,8 @@ async function produce(job, type, payload, direct) {
 
 function jobFilename(job) {
   // Токены имени (title/videoId/quality/ext) даёт адаптер сайта; шаблон —
-  // из настроек (cachedSettings).
-  return buildFilename({
-    ...siteFor(job.siteId).filenameTokens(job),
-    template: cachedSettings().filenameTemplate,
-  });
+  // дефолтный (AGENTS.md §10), настройка шаблона удалена в T3.4.
+  return buildFilename(siteFor(job.siteId).filenameTokens(job));
 }
 
 function revokeBlob(job) {
@@ -619,8 +615,6 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
   // сразу, а не после resolvePlayer.
   const site = siteFor(siteId);
   await loadJobs();
-  // Настройки нужны до создания задачи (шаблон имени); кэш держится в фоне.
-  await getSettings();
   if (kind !== 'video' && kind !== 'audio') {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.UNKNOWN });
     throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип: ${kind}`);

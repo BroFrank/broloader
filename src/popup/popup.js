@@ -1,11 +1,10 @@
 import { formatDataSize } from '../shared/bytes.js';
 import { MESSAGE } from '../shared/constants.js';
 import { errorMessageKey } from '../shared/errors.js';
-import { getMessage, getUiLanguage, setUiLanguage } from '../shared/i18n.js';
+import { getMessage, getUiLanguage } from '../shared/i18n.js';
 import { initLogging, logInfo, logWarn } from '../shared/log.js';
 import { sendToBackground } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
-import { getSettings, onSettingsChange } from '../shared/settings.js';
 import { SITE_STATUS, SITES, getSiteForUrl } from '../sites/index.js';
 import { mountDonateScreen } from './donate.js';
 import { mountDiagnostics } from './diagnostics.js';
@@ -118,7 +117,6 @@ let activeTab = null;
 let activeSiteId = null;
 let activeVideoId = null;
 const currentJobs = new Map(); // kind -> jobId
-const renderJobs = new Map(); // kind -> job, для перерисовки select при смене языка
 let lastVideoOptions = [];
 let lastAudioOptions = [];
 
@@ -161,7 +159,6 @@ function selectFor(kind) {
 function applyJob(job) {
   if (!job) return;
   currentJobs.set(job.kind, job.jobId);
-  renderJobs.set(job.kind, job);
   const select = selectFor(job.kind);
   if (select) {
     if (job.optionId) select.value = job.optionId;
@@ -206,12 +203,10 @@ api.runtime.onMessage.addListener((message) => {
 
   if (payload.state === 'done' || payload.progress >= 100) {
     currentJobs.delete(payload.kind);
-    renderJobs.delete(payload.kind);
     resetSelect(payload.kind);
     setDownloadStatus(translate('popupDownloadDone'), 'ok');
   } else if (payload.state === 'error') {
     currentJobs.delete(payload.kind);
-    renderJobs.delete(payload.kind);
     resetSelect(payload.kind);
     const reason = payload.error?.code
       ? localizedError(payload.error)
@@ -219,7 +214,6 @@ api.runtime.onMessage.addListener((message) => {
     setDownloadStatus(translate('popupDownloadError', [reason]), 'error');
   } else if (payload.state === 'cancelled') {
     currentJobs.delete(payload.kind);
-    renderJobs.delete(payload.kind);
     resetSelect(payload.kind);
     setDownloadStatus(translate('popupDownloadCancelled'), 'muted');
   } else {
@@ -227,19 +221,6 @@ api.runtime.onMessage.addListener((message) => {
   }
   return undefined;
 });
-
-// Перерисовка select'ов загрузки при смене языка: пункты и размеры строятся
-// заново, активная задача возвращается в свой select.
-function rerenderDownloadSelects() {
-  fillSelect(videoSelect, lastVideoOptions);
-  fillSelect(audioSelect, lastAudioOptions);
-  for (const [kind, job] of renderJobs) {
-    const select = selectFor(kind);
-    if (!select) continue;
-    if (job.optionId) select.value = job.optionId;
-    select.disabled = true;
-  }
-}
 
 async function initDownloads() {
   if (!downloads || !videoSelect || !audioSelect || !tabsQuery) return;
@@ -381,7 +362,7 @@ if (diagnosticsSlot) mountDiagnostics(diagnosticsSlot, { detectSite });
 // Скрывает основной экран целиком; «Назад»/Esc возвращают и ставят фокус
 // на кнопку доната (контракт T3.3).
 
-const donate = mountDonateScreen({
+mountDonateScreen({
   main: document.getElementById('screen-main'),
   screen: document.getElementById('donate-screen'),
   list: document.getElementById('wallet-list'),
@@ -391,22 +372,5 @@ const donate = mountDonateScreen({
 });
 
 // --- Язык интерфейса ---
-// Оверрайд пока живёт в настройках (полное удаление настроек — T3.4):
-// берём language оттуда и перерисовываем тексты при его смене.
-
-async function initLanguage() {
-  const settings = await getSettings();
-  setUiLanguage(settings.language);
-  applyStaticI18n();
-}
-
-onSettingsChange((settings) => {
-  setUiLanguage(settings.language);
-  applyStaticI18n();
-  rerenderDownloadSelects();
-  // Строки кошельков (копировать/QR) перестраиваются: динамические
-  // подписи несут свой ключ, applyStaticI18n их не перерисовывает.
-  donate.renderWallets();
-});
-
-void initLanguage();
+// Только язык браузера (T3.4): оверрайда из настроек больше нет,
+// тексты отрисованы один раз в applyStaticI18n() при открытии popup.

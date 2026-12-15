@@ -2,7 +2,7 @@
 // Вызывается через getBackgroundSite('youtube') из src/background/sites.js;
 // проводка в jobs.js — T2.3. DOM-модули (content/*) сюда не тянуть:
 // у фона нет document, а у контентного адаптера — фоновых модулей.
-import { DEFAULT_AUDIO_ID } from '../../shared/settings.js';
+import { DEFAULT_AUDIO_ID } from './constants.js';
 
 export { resolvePlayer } from './background/api.js';
 export {
