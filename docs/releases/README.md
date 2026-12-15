@@ -1,9 +1,10 @@
 # Release Archive
 
-> **Status:** current (phase 6, T6.4, 2026-12-15). How BroLoader releases are
-> recorded here. Code (phase 7): `tools/changelog.mjs` (T7.1),
-> `tools/release.mjs` (T7.2), `.github/workflows/release.yml` (T7.3) — those
-> files do not exist yet, so they are code spans, not links.
+> **Status:** current (phase 7, T7.1, 2026-12-15). How BroLoader releases are
+> recorded here. Code: [`../../tools/changelog.mjs`](../../tools/changelog.mjs)
+> (T7.1 — version and changelog functions) exists; still planned:
+> `tools/release.mjs` (T7.2), `.github/workflows/release.yml` (T7.3) — code
+> spans until they land.
 
 ## What lives where
 

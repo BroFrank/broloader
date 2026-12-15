@@ -222,6 +222,7 @@ workflow build `dist/chrome`/`dist/firefox`, pack the zip archives and publish
 the Release. Manual `git tag`/`git push` outside these commands is forbidden.
 (Implementation of the commands and workflow: phase 7, T7.1–T7.5.)
 
-Code (planned, phase 7): `tools/release.mjs`, `tools/changelog.mjs`,
+Code: [`tools/changelog.mjs`](../tools/changelog.mjs) exists (T7.1 — version and
+changelog functions). Planned (phase 7): `tools/release.mjs`,
 `.github/workflows/release.yml`, `.opencode/commands/release.md` and
 `release_patch.md`.

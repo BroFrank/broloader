@@ -48,7 +48,8 @@ assets/
 _locales/{ru,en}/messages.json
 icons/           16/32/48/128.png (generated from assets/logo/b2.png by tools/make-icons.mjs)
 tools/           preview, measure-dom, firefox-check, chromium-final, icons,
-                 verify-release (release-гас: журнал/DOM/удалённый код/размер)
+                 verify-release (release-гас: журнал/DOM/удалённый код/размер),
+                 changelog (версия/архив релизов — T7.1)
 test/            node --test unit tests (formats, sizes, filenames, …)
 docs/            this documentation (English); releases/ — release archive
                  (README.md — формат, 0.x.md — история 0.1.0–0.8.1 и бэклог,

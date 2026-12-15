@@ -1225,7 +1225,7 @@ preference, но не как пользовательскую настройку
 GitHub Release. `/release` и `/release_patch` делают версию, тег, релиз и очистку
 `CHANGELOG.md`; историю сохраняют в `docs/releases/`.
 
-- [ ] **T7.1. Инструменты версии и changelog.**
+- [x] **T7.1. Инструменты версии и changelog.** (2026-12-15)
   - `tools/changelog.mjs`:
     - `nextVersion(current, 'major'|'patch')` — `0.8.1 → 1.0.0` / `0.8.1 → 0.8.2`;
     - `extractUnreleased(text)` — тело `## [Unreleased]`, ошибка если пусто;
@@ -1235,6 +1235,33 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
   - `test/release.test.js`: bump, извлечение, пустой changelog, архивирование,
     версия в lock-файле.
   - **Ворота:** тесты зелёные; функции чистые, без git/fs в тестах (или с temp-dir).
+  - Итог: создан `tools/changelog.mjs` — пять функций контракта T7.1 плюс две
+    чистые вспомогательные (`renderReleaseNotes`, `renderResetChangelog` —
+    рендер, отделён от записи, чтобы тестировать без fs). Чистые:
+    `nextVersion` (SemVer, `major` = `x+1.0.0`, `patch` = `z+1`; мусор — понятная
+    ошибка), `extractUnreleased` (тело до следующего заголовка `## `; пустая
+    секция и отсутствие секции — ошибка «нечего архивировать»). С fs — все
+    принимают `{ root }` (в тестах temp-каталог): `archiveRelease` пишет
+    `docs/releases/vX.Y.Z.md` (формат — `docs/releases/README.md`; повторный
+    вызов падает — история не перезаписывается), `resetChangelog` оставляет
+    преампюлу CHANGELOG и обнуляет секцию (идемпотентна),
+    `updatePackageVersion` правит `package.json` и оба поля lock-файла
+    (`version` и `packages[""]`, зависимости не трогает) форматом npm —
+    2 пробела + `'\n'` (сверено с файлами репозитория). CLI-guard как в
+    `verify-release.mjs` (модуль импортируется из тестов без побочек):
+    `bump <version> <major|patch>`, `extract` — проверены вручную.
+    `test/release.test.js` — 13 тестов на temp-каталоге (`/tmp/opencode`,
+    fallback `os.tmpdir()`): bump (мажор/патч/мусор), извлечение (тело,
+    отрезка следующего `## `, `###` не режет, пустая/отсутствующая секция),
+    рендер заметки, архивирование + запрет перезаписи, сброс CHANGELOG
+    (сохранение преамбулы, идемпотентность), версия в обоих файлах +
+    сохранность чужих полей + формат npm + случай без lock-файла.
+    Документы: `docs/releases/README.md` и `docs/decisions.md` — `changelog.mjs`
+    больше не «planned» (стала ссылкой), `docs/README.md` — дерево `tools/`.
+    Продукт не менялся (инструмент) — записи в `CHANGELOG.md` нет (по аналогии
+    с T4.2–T4.5). Ворота: build без warning'ов, 163/163 тестов,
+    `web-ext lint` — 0 ошибок / 2 принятых предупреждения, `innerHTML`/`eval(`
+    в `dist` — 0.
 
 - [ ] **T7.2. `tools/package.mjs` и `tools/release.mjs`.**
   - `tools/package.mjs`:
