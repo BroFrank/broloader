@@ -15,6 +15,7 @@
     "qr": "node tools/make-qr.mjs",
     "lint:firefox": "web-ext lint -s dist/firefox",
     "test": "node --test",
+    "test:popup": "node tools/popup-preview-check.mjs",
     "preview": "node tools/preview.js"
   },
   "devDependencies": {
