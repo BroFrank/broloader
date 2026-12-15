@@ -42,8 +42,11 @@ src/
       innertube.js   InnerTube client (shared between content and background)
       url.js         video id parsing
   vendor/        mp4box.js, lamejs (bundled, no remote code)
+assets/
+  logo/b2.png    icon source (512×512 RGBA); icons are generated from it
+  qr/            donate QR codes (solana, bitcoin, ethereum) as local SVGs
 _locales/{ru,en}/messages.json
-icons/           16/32/48/128.png (generated from B2.png by tools/make-icons.mjs)
+icons/           16/32/48/128.png (generated from assets/logo/b2.png by tools/make-icons.mjs)
 tools/           preview, measure-dom, firefox-check, chromium-final, icons,
                  verify-release (release-гас: журнал/DOM/удалённый код/размер)
 test/            node --test unit tests (formats, sizes, filenames, …)
