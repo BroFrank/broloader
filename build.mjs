@@ -25,6 +25,7 @@ const STATIC_FILES = [
   ['src/offscreen/offscreen.html', 'offscreen.html'],
   ['src/sites/youtube/content/style.css', 'content.css'],
   ['icons', 'icons'],
+  ['assets/qr', 'qr'],
   ['_locales', '_locales'],
 ];
 

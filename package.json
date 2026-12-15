@@ -12,6 +12,7 @@
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
     "icons": "node tools/make-icons.mjs",
+    "qr": "node tools/make-qr.mjs",
     "lint:firefox": "web-ext lint -s dist/firefox",
     "test": "node --test",
     "preview": "node tools/preview.js"
@@ -19,6 +20,7 @@
   "devDependencies": {
     "esbuild": "^0.28.2",
     "mp4box": "^2.5.0",
+    "qrcode": "^1.5.4",
     "web-ext": "^10.8.0"
   }
 }
