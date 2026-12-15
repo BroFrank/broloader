@@ -16,7 +16,8 @@ const BROWSERS = ['chrome', 'firefox'];
 
 // Точки входа esbuild: имя в dist -> исходник.
 // Фон расщеплён (T4.3): index.js — проводка без журнала, index-dev.js —
-// плюс log-store и log-сообщения. Popup расщепляется в T4.4.
+// плюс log-store и log-сообщения. Popup расщеплён (T4.4): popup.js —
+// release-вид, popup-dev.js — плюс диагностика в #diagnostics-slot.
 const ENTRY_POINTS = RELEASE
   ? {
       background: 'src/background/index.js',
@@ -79,6 +80,26 @@ const DIAGNOSTIC_KEYS_EXACT = ['popupDownloadReport', 'popupCopyReport', 'popupC
 
 const isDiagnosticKey = (key) =>
   DIAGNOSTIC_KEYS_EXACT.includes(key) || DIAGNOSTIC_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+
+// Локали, вшитые в бандлы: shared/i18n.js импортирует _locales JSON прямо,
+// и esbuild инлайнит таблицу в каждый бандл (content, popup). В release
+// режем и вшитые таблицы тем же фильтром, что и копируемые _locales: иначе
+// diag-строки (popupDiagnostics*, popupVerbose*, …) остаются в архиве через
+// JSON-таблицу, даже когда кода диагностики в бандле уже нет (гейт T4.4/T4.5).
+function releaseLocalesPlugin() {
+  return {
+    name: 'broloader-release-locales',
+    setup(build) {
+      build.onLoad({ filter: /_locales\/(ru|en)\/messages\.json$/ }, async (args) => {
+        const messages = JSON.parse(await readFile(args.path, 'utf8'));
+        const filtered = Object.fromEntries(
+          Object.entries(messages).filter(([key]) => !isDiagnosticKey(key)),
+        );
+        return { contents: JSON.stringify(filtered), loader: 'json' };
+      });
+    },
+  };
+}
 
 const isPlainObject = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -228,7 +249,9 @@ async function main() {
       legalComments: 'none',
       logLevel: 'warning',
       define: { __BROLOADER_DEV__: JSON.stringify(!RELEASE) },
-      plugins: RELEASE ? [releaseAliasPlugin(), staticPlugin(browser, manifestJson)] : [staticPlugin(browser, manifestJson)],
+      plugins: RELEASE
+        ? [releaseAliasPlugin(), releaseLocalesPlugin(), staticPlugin(browser, manifestJson)]
+        : [staticPlugin(browser, manifestJson)],
     });
 
     if (WATCH) {

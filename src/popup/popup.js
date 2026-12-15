@@ -1,3 +1,7 @@
+// Popup, release-точка входа (T4.4): описание, список сайтов, запасное
+// скачивание, разрешения, донат и версия. Без диагностики: в dev-сборке
+// точкой входа служит popup-dev.js, который монтирует диагностику в
+// #diagnostics-slot поверх этого модуля.
 import { formatDataSize } from '../shared/bytes.js';
 import { MESSAGE } from '../shared/constants.js';
 import { errorMessageKey } from '../shared/errors.js';
@@ -7,14 +11,14 @@ import { sendToBackground } from '../shared/messaging.js';
 import { api, promisify } from '../shared/platform.js';
 import { SITE_STATUS, SITES, getSiteForUrl } from '../sites/index.js';
 import { mountDonateScreen } from './donate.js';
-import { mountDiagnostics } from './diagnostics.js';
 
 initLogging({ context: 'popup' });
 
 // Сайт страницы и его медиа-идентификатор через реестр: popup не знает
 // ничего о YouTube напрямую (videoId остаётся именем поля — временная
-// совместимость сообщений до появления второго сайта).
-function detectSite(url) {
+// совместимость сообщений до появления второго сайта). Экспортируется для
+// dev-entry: диагностика получает его через options и о сайте тоже не знает.
+export function detectSite(url) {
   const site = getSiteForUrl(url ?? '');
   return { site, mediaId: site?.parsePage(url ?? '') ?? null };
 }
@@ -351,12 +355,9 @@ async function initPermissions() {
 
 void initPermissions();
 
-// --- Диагностика (dev-инструмент): заполняет #diagnostics-slot ---
-// В release-сборке слот останется пустым: модуль diagnostics.js и проводка
-// ниже выедут из popup-бандла вместе с разделением entry (фаза 4).
-
-const diagnosticsSlot = document.getElementById('diagnostics-slot');
-if (diagnosticsSlot) mountDiagnostics(diagnosticsSlot, { detectSite });
+// --- Диагностика (dev-инструмент) ---
+// #diagnostics-slot заполняет только dev-точка входа (popup-dev.js): пинг
+// фона, probe, отчёты и подробный журнал. В release-сборке слот пуст.
 
 // --- Донат-экран: второй экран popup (кошельки, копирование, QR) ---
 // Скрывает основной экран целиком; «Назад»/Esc возвращают и ставят фокус
