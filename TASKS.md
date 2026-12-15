@@ -749,7 +749,7 @@ preference, но не как пользовательскую настройку
     `src/diagnostics/`. CHANGELOG: записи не потребовалось — перенос модулей,
     поведение не меняется.
 
-- [ ] **T4.2. Добавить режимы сборки.**
+- [x] **T4.2. Добавить режимы сборки.** (2026-12-15, коммит `781d58c`)
   - `build.mjs`: `const RELEASE = process.argv.includes('--release')`.
   - `package.json`: `"build": "node build.mjs"`, `"build:release": "node build.mjs --release"`.
   - В release:
@@ -768,6 +768,28 @@ preference, но не как пользовательскую настройку
     архив не содержал даже строк журнала. Dev-сборка копирует полный набор.
   - **Ворота:** `npm run build` и `npm run build:release` собираются без warning'ов;
     оба локаля содержат одинаковый набор ключей до и после фильтра.
+  - Итог: `build.mjs` — флаг `RELEASE` (`--release`); точки входа по режиму
+    (release — `background/index.js`, `popup/popup.js`; dev — `index-dev.js`,
+    `popup-dev.js`, заготовки-обёртки, расщепление — T4.3/T4.4);
+    `define: { __BROLOADER_DEV__: !RELEASE }`; alias-плагин подменяет
+    `src/shared/log.js` → `diagnostics/noop.js` и `src/background/log-store.js`
+    → `diagnostics/store-noop.js` (совпадение по резолвнутому пути модуля,
+    а не по сигнатуре импорта — потребители пишут его по-разному);
+    `_locales` копируются через `writeLocales`: dev — как есть, release — без
+    ключей `popupDiagnostics*`/`popupVerbose*`/`popupProbe*`/`popupReport*`/
+    `popupLog*`/`popupPing*` + `popupDownloadReport`/`popupCopyReport`/
+    `popupClearLogs` (27 ключей: 98 → 72). `package.json`: `build:release`.
+    Продукт (dev-артефакт) не менялся, `build:release` — инструмент — записи
+    в `CHANGELOG.md` нет. Ворота: обе сборки без warning'ов; 144/144 тестов;
+    `web-ext lint` — 0 ошибок / 2 принятых предупреждения; паритет ru/en —
+    до и после фильтра (98/98 и 72/72, diag-ключей в release — 0); алиасы
+    активны (кольцевой буфер `store.js`/`pruneStaleErrors` в release-фоне
+    отсутствует); `innerHTML`/`eval(`/`new Function` в `dist` — 0.
+    Остаток (по плану фазы): строки `log:head`/`log:chunk:`/`log:errors`/
+    `log_append`/`broloader-log`/`popupDiagnostics` пока остаются в release-
+    бандлах — фон тянет их через прямой импорт `diagnostics/constants.js`
+    (`LOG_MESSAGE`), popup — через `popup/diagnostics.js`; уберёт T4.3
+    (фон) и T4.4 (popup), проверка — T4.5 (`verify:release`).
 
 - [ ] **T4.3. Разделить background entry.**
   - `src/background/app.js` — общая проводка: `onMessage`, core-сообщения, site adapters,
