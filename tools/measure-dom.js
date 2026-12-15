@@ -10,6 +10,7 @@ console.log(`[measure] видео: ${VIDEO_ID}`);
 console.log('[measure] ширины для ручной проверки:', WIDTHS.join(', '));
 console.log('[measure] откройте https://www.youtube.com/watch?v=' + VIDEO_ID);
 console.log('[measure] и выполните код ниже в консоли DevTools:');
+console.log('[measure] ожидание: |likeHeight - pillHeight| <= 1');
 console.log();
 
 console.log(`
@@ -25,12 +26,24 @@ console.log(`
   const free = t.getBoundingClientRect().left - c.getBoundingClientRect().left;
   const total = a?.scrollWidth ?? 0;
 
+  // Высота пилюль против высоты кнопок действий (контракт T2.7): первые
+  // видимые button/yt-button-shape/a и первая пилюля, округление до 0,5 px.
+  const half = (value) => (value === null || value === undefined ? null : Math.round(value * 2) / 2);
+  const likeBtn = t.querySelector('button, yt-button-shape, a');
+  const pill = a?.querySelector('.broloader-trigger');
+  const likeHeight = likeBtn?.getBoundingClientRect().height ?? null;
+  const pillHeight = pill?.getBoundingClientRect().height ?? null;
+
   return {
     present: !!a,
     free: Math.round(free),
     total,
     gap: Math.round(free - total),
     wrapped: c.getBoundingClientRect().height > 60,
+    containerHeight: Math.round(c.getBoundingClientRect().height),
+    likeHeight: half(likeHeight),
+    pillHeight: half(pillHeight),
+    heightDelta: half(likeHeight !== null && pillHeight !== null ? likeHeight - pillHeight : null),
     modes: [...document.querySelectorAll('.broloader-trigger')].map((el) => el.dataset.mode),
     portalCount: portals.length,
     portalInBody: portals[0]?.parentElement === document.body,

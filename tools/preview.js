@@ -214,7 +214,9 @@ const previewHtml = `<!DOCTYPE html>
   }
   #top-level-buttons-computed { display: flex; gap: 8px; }
   #top-level-buttons-computed button {
-    height: 36px;
+    /* Реальная высота кнопок действий YouTube (замер T2.7 на живой странице,
+       15.12.2026: 40 px, не 36): переопределяется через ?likeheight=<px>. */
+    height: var(--preview-like-height, 40px);
     padding: 0 18px;
     border: 0;
     border-radius: 18px;
@@ -242,6 +244,13 @@ const previewHtml = `<!DOCTYPE html>
   </ytd-watch-metadata>
 </div>
 <script>${stubScript}</script>
+<script>
+  // ?likeheight=<px> — высота кнопок строки действий для замера пилюль (T2.7).
+  const likeHeight = new URLSearchParams(location.search).get('likeheight');
+  if (likeHeight && Number(likeHeight) > 0) {
+    document.documentElement.style.setProperty('--preview-like-height', Number(likeHeight) + 'px');
+  }
+</script>
 <script src="/content.js"></script>
 </body>
 </html>`;

@@ -392,7 +392,7 @@
 и адаптеров, чтобы правки сразу шли в `src/sites/youtube/…`, и до фазы 3, чтобы
 финальные прогоны и скриншоты проверяли уже исправленный вид.
 
-- [ ] **T2.7. Выровнять высоту пилюль по кнопкам действий YouTube.**
+- [x] **T2.7. Выровнять высоту пилюль по кнопкам действий YouTube.** (2026-12-15)
   - **Проблема:** `.broloader-trigger` жёстко `height: 36px`, а кнопки
     `#top-level-buttons-computed` в новом интерфейсе выше (замерить на живой странице:
     `document.querySelector('#top-level-buttons-computed button')?.getBoundingClientRect().height`).
@@ -421,6 +421,26 @@
     лайки не смещаются; `npm run preview` показывает выровненные пилюли;
     `npm run build`, `npm test`, `npm run lint:firefox`.
   - **Коммит:** `fix(ui): высота пилюль совпадает с кнопками действий youtube`.
+  - Итог: живой замер (Brave headless + CDP, `dist/chrome`, видео `dcKxYScvUsU`):
+    кнопки действий нового интерфейса — **40 px**, пилюли были жёстко 36.
+    `syncPillHeight(block, anchor)` в `controls.js` берёт первую видимую
+    `button`/`yt-button-shape`/`a` внутри `#top-level-buttons-computed`,
+    округляет до 0,5 px, клипает диапазоном 28–48 px (дефолт 36) и пишет
+    `--broloader-pill-height` в блок; вызывается из `recalculateModeForBlock()`
+    и в раннем выходе `mountControls` (повторный монтаж), поэтому обновляется
+    на SPA-переходах и при смене масштаба. `style.css`: `height` и
+    `border-radius` пилюли — `var(--broloader-pill-height, 36px)`, нижний
+    радиус прогресс-бара тот же, у `#broloader-actions` добавлен
+    `align-items: center`. Превью: кнопки макета — реальная высота 40 px
+    (замер, не 36) с оверрайдом `?likeheight=<px>`; стенд проверен на
+    40/48/32 — пилюля равна кнопке, delta 0. `tools/measure-dom.js` печатает
+    `likeHeight`/`pillHeight`/`heightDelta`/`containerHeight`, ожидание
+    `|likeHeight − pillHeight| ≤ 1`. Ворота: живой прогон 896/1280/1440 ×
+    light/dark — `heightDelta` 0 во всех шести замерах, `wrapped === false`,
+    контейнер 52 px (≤ 60), лайки не смещены; скриншоты
+    `dist/screenshots/t2.7-{896,1280,1440}-{light,dark}.png`. Build без
+    warning'ов, 135/135 тестов, `web-ext lint` — 0 ошибок / 2 принятых
+    предупреждения, `innerHTML`/`eval(` в `dist` — 0.
 
 - [ ] **T2.8. Аудио-список: высокое качество сверху.**
   - **Проблема:** видео идёт по убыванию (`1080p` сверху), а аудио — по возрастанию

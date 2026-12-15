@@ -25,6 +25,8 @@ html[dark] {
 #broloader-actions {
   display: flex;
   gap: 8px;
+  /* Блок не растягивает строку действий и не сдвигает лайки по вертикали. */
+  align-items: center;
 }
 
 #broloader-actions[data-mode="hidden"] {
@@ -36,9 +38,11 @@ html[dark] {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
+  /* Высота — по замеру кнопок действий YouTube (syncPillHeight в controls.js);
+     36 px — запас, если замер ещё не случился. */
+  height: var(--broloader-pill-height, 36px);
   padding: 0 12px;
-  border-radius: 18px;
+  border-radius: calc(var(--broloader-pill-height, 36px) / 2);
   background-color: var(--yt-spec-badge-chip-background, var(--broloader-chip-bg));
   color: var(--yt-spec-text-primary, var(--broloader-text));
   font: 500 14px/1 Roboto, Arial, sans-serif;
@@ -152,7 +156,7 @@ html[dark] {
   width: 0;
   height: 2px;
   background-color: var(--yt-spec-brand-blue-text, #3ea6ff);
-  border-radius: 0 0 18px 18px;
+  border-radius: 0 0 calc(var(--broloader-pill-height, 36px) / 2) calc(var(--broloader-pill-height, 36px) / 2);
 }
 
 .broloader-trigger[data-state="busy"] .broloader-progress-bar {

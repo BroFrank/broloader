@@ -19,6 +19,36 @@ const VIDEO_PATH = 'M3 6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1.5l3-1.8a.8.8 0 0 1 1.2.
 const AUDIO_PATH = 'M14 2v8.5a3 3 0 1 1-2-2.8V3l-6 1v9a3 3 0 1 1 2-2.8V4Z';
 const CHEVRON_PATH = 'M8 11.5L3.5 7a.75.75 0 0 1 1-1L8 9.5l3.5-3.5a.75.75 0 0 1 1 1Z';
 
+// Высота пилюли — только по замеру кнопок строки действий (T2.7): новый
+// интерфейс YouTube выше прежних 36 px, магическое число бы устарело.
+// Диапазон 28–48 px страхует от мусорных замеров (скрытые шаблоны, зум).
+const PILL_HEIGHT_MIN = 28;
+const PILL_HEIGHT_MAX = 48;
+const PILL_HEIGHT_DEFAULT = 36;
+
+// Читает высоту первой видимой кнопки #top-level-buttons-computed и пишет
+// результат в --broloader-pill-height блока (style.css подставляет её в
+// height/border-radius). Вызывается из recalculateModeForBlock и после
+// повторного монтажа, чтобы высота жила на SPA-переходах и при смене масштаба.
+function syncPillHeight(block, anchor = null) {
+  if (!block) return;
+  const topButtons = (anchor ?? block.parentElement)?.querySelector?.('#top-level-buttons-computed');
+  let height = PILL_HEIGHT_DEFAULT;
+  if (topButtons) {
+    for (const el of topButtons.querySelectorAll('button, yt-button-shape, a')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0) {
+        height = rect.height;
+        break;
+      }
+    }
+  }
+  // Округление до 0,5 px: дробная высота даёт дрейф пилюли относительно строки.
+  height = Math.round(height * 2) / 2;
+  height = Math.min(PILL_HEIGHT_MAX, Math.max(PILL_HEIGHT_MIN, height));
+  block.style.setProperty('--broloader-pill-height', `${height}px`);
+}
+
 const missingKeys = new Set();
 
 function translate(key, substitutions) {
@@ -825,6 +855,7 @@ export function mountControls(block, videoId = null) {
   ) {
     // После SPA-перехода якорь мог быть заменён: перепривязываем наблюдатель.
     observeLayout(block);
+    syncPillHeight(block);
     return;
   }
 
@@ -913,6 +944,7 @@ export function unmountControls(reason = 'manual') {
 export function recalculateModeForBlock(block) {
   const previous = block.dataset.mode;
   const anchor = block.parentElement;
+  syncPillHeight(block, anchor);
   if (!anchor) {
     applyModeForBlock(block, 'hidden');
     if (previous !== 'hidden') {

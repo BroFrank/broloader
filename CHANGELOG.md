@@ -7,6 +7,15 @@
 
 ### Исправлено
 
+- Высота пилюль контролов YouTube синхронизируется с кнопками строки действий:
+  `syncPillHeight` (`src/sites/youtube/content/controls.js`) меряет первую видимую
+  кнопку `#top-level-buttons-computed` (замер на живой странице — 40 px против
+  прежних жёстких 36) и пишет `--broloader-pill-height` в блок; `style.css`
+  подставляет переменную в `height`/`border-radius` пилюли и прогресс-бара.
+  Пересчёт — на монтировании, SPA-переходах, resize и смене масштаба.
+- Превью (`tools/preview.js`): кнопки макета имеют реальную высоту YouTube
+  (40 px) с оверрайдом `?likeheight=<px>`. `tools/measure-dom.js` печатает
+  `likeHeight`/`pillHeight`/`heightDelta` — ожидание контракта `|delta| ≤ 1`.
 - `background/jobs.js`: `keepAliveTick` вызывал `clearKeepAlive()` без импорта — на свежей странице Firefox будильник keep-alive, оставшийся от зомби-задачи прежнего экземпляра, не снимался (страница просыпалась бы раз в период вечно; ошибка глоталась `catch` в `index.js`). Добавлен импорт, тест `keepAliveTick` в `test/keep-alive.test.js`.
 
 ## [0.8.1] — 2026-12-14
