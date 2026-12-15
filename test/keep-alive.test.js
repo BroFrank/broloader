@@ -2,7 +2,7 @@
 // и предикат «задача ведётся этой страницей» (shared/background).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isJobDriven } from '../src/background/jobs.js';
+import { isJobDriven, keepAliveTick } from '../src/background/jobs.js';
 import {
   KEEP_ALIVE_ALARM,
   KEEP_ALIVE_PERIOD_MINUTES,
@@ -44,4 +44,10 @@ test('isJobDriven: ведётся только задача с живым кон
   assert.equal(isJobDriven({ state: 'cancelled', controller: {} }), false);
   assert.equal(isJobDriven(null), false);
   assert.equal(isJobDriven(undefined), false);
+});
+
+test('keepAliveTick: пустая очередь — без исключения', async () => {
+  // Ветка зомби вызывает clearKeepAlive(); без импорта это ReferenceError,
+  // который keepAliveTick пробрасывал бы наружу (index.js его глотал молча).
+  await assert.doesNotReject(keepAliveTick());
 });

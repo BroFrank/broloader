@@ -8,7 +8,7 @@ import { broadcastToTabs, sendToBackground } from '../shared/messaging.js';
 import { api, isFirefox } from '../shared/platform.js';
 import { cachedSettings, getSettings } from '../shared/settings.js';
 import { cancelDownload, saveFile } from './download.js';
-import { syncKeepAlive } from './keep-alive.js';
+import { clearKeepAlive, syncKeepAlive } from './keep-alive.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
 import { getBackgroundSite } from './sites.js';
