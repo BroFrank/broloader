@@ -307,7 +307,7 @@
     исправлена отдельным коммитом старая ошибка: `clearKeepAlive()` в `keepAliveTick`
     вызывался без импорта.
 
-- [ ] **T2.4. Перевести content entry на адаптер.**
+- [x] **T2.4. Перевести content entry на адаптер.** (2026-12-15)
   - `src/content/index.js` определяет сайт по `location.href` через `getSiteForUrl`.
   - Для поддерживаемого сайта вызывает `getContentSite(site.id).init()`; для остальных —
     тихий выход.
@@ -316,6 +316,24 @@
     подключён сборкой.
   - **Ворота:** на `youtube.com/watch` один блок, на главной/Shorts — ничего;
     `npm run preview` работает.
+  - Итог: `src/content/index.js` больше не импортирует модули YouTube — только
+    реестры `src/sites/index.js` (метаданные) и `src/content/sites.js`
+    (контентные адаптеры). Сайт определяется по `location.href` через
+    `getSiteForUrl`; для поддерживаемого `onMessage` делегирует сообщения
+    `adapter.handleMessage` (PLAYER_FETCH, CONTENT_PING) и вызывается
+    `adapter.init()` (injector + портал); для чужого — тихий выход без
+    инъекций и ответов. Маркер `data-broloader`, лог `content.boot`
+    (дополнен полем `site`) и ловушки unhandled errors остались в entry —
+    они общие. `src/sites/youtube/content.js` и `src/content/sites.js` —
+    без изменений по коду (проводка им соответствовала с T2.2). Тест
+    границы в `test/sites.test.js`: content entry не тянет `sites/youtube/*`
+    напрямую. Ворота: build без warning'ов, 132/132 тестов, `web-ext lint` —
+    0 ошибок / 2 принятых предупреждения; превью-стенд — один блок, два
+    контрола, размеры «· 118 МБ»/«· 5,4 МБ», портал в `body`, Esc и клик вне
+    закрывают с возвратом фокуса, на `/` блок не монтируется; живой прогон
+    Brave `--only widths,cold_spa,portal` — 3/3 ok (896–2560 px, cold load +
+    5 SPA-переходов, портал); общий `ok:false` лишь потому, что partial-прогон
+    не включает `report_ring`.
 
 - [ ] **T2.5. Перевести popup на реестр сайтов (без смены UI).**
   - Вместо `parseVideoId(tab.url)` — `getSiteForUrl(tab.url)` + `site.parsePage(url)`;

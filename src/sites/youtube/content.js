@@ -1,6 +1,6 @@
 // Контентный адаптер YouTube: монтирование UI сайта, ответы на сообщения
 // и уборка (контракт — T2.2). Вызывается через getContentSite('youtube')
-// из src/content/sites.js; проводка в content/index.js — T2.4.
+// из src/content/sites.js; проводку в content/index.js делает T2.4.
 // SPA-события и наблюдатели живут внутри injector, портал — своя страховка
 // на pagehide. Фоновые модули (api.js, jobs, log-store) сюда не тянуть.
 import { MESSAGE } from '../../shared/constants.js';

@@ -1,50 +1,24 @@
-// Content script страницы просмотра YouTube.
-import { MESSAGE } from '../shared/constants.js';
-import { fetchPlayerResponse } from '../sites/youtube/innertube.js';
+// Entry point of the content script: determines the site from the URL and
+// delegates to its adapter. No site modules are imported here — only the
+// site registry (src/sites/index.js) and the content adapter registry
+// (src/content/sites.js), so a second site is wired in without touching
+// this file (AGENTS.md §4).
+import { getSiteForUrl } from '../sites/index.js';
 import { initLogging, logError, logInfo } from '../shared/log.js';
 import { onMessage } from '../shared/messaging.js';
 import { api } from '../shared/platform.js';
-import { parseVideoId } from '../sites/youtube/url.js';
-import { initInjector } from '../sites/youtube/content/injector.js';
-import { initPortal } from '../sites/youtube/content/portal.js';
+import { getContentSite } from './sites.js';
 
 initLogging({ context: 'content' });
 
 const MARKER_ATTRIBUTE = 'data-broloader';
 
-// Маркер подтверждает загрузку контент-скрипта.
+// The marker confirms the content script has loaded: the tools and the
+// CONTENT_PING response read it.
 document.documentElement.setAttribute(MARKER_ATTRIBUTE, 'active');
 
-logInfo('content', 'boot', {
-  page: `${location.origin}${location.pathname}`,
-  videoId: parseVideoId(location.href),
-  readyState: document.readyState,
-  marker: true,
-});
-
-// InnerTube-запрос выполняет страница: из extension-origin YouTube отдаёт 403.
-// Фон просит player этим сообщением, сам решает, что качать, и кэширует ответ.
-// force пробрасывается в цепочку: повторный резолв после 403 обязан
-// обойти кэши страницы и получить свежие ссылки, а не те же устаревшие.
-onMessage(async (message) => {
-  if (message.type === MESSAGE.PLAYER_FETCH) {
-    return fetchPlayerResponse(message.payload?.videoId, {
-      force: message.payload?.force === true,
-    });
-  }
-  if (message.type === MESSAGE.CONTENT_PING) {
-    return {
-      active: true,
-      page: `${location.origin}${location.pathname}`,
-      videoId: parseVideoId(location.href),
-      marker: document.documentElement.getAttribute(MARKER_ATTRIBUTE) === 'active',
-    };
-  }
-  return null;
-});
-
-// Необработанные ошибки страницы не должны теряться между перезагрузками.
-// Ловим только свои файлы: чужие ошибки YouTube забили бы журнал.
+// Unhandled page errors must not be lost between reloads.
+// We only catch our own files: YouTube's errors would flood the log.
 const EXTENSION_ORIGIN = api.runtime.getURL('');
 
 function isExtensionError(event) {
@@ -64,7 +38,24 @@ window.addEventListener('unhandledrejection', (event) => {
   logError('content', 'unhandled_rejection', event?.reason ?? 'unknown');
 });
 
-// Инъекция блока и контролов: injector сам монтирует контролы,
-// когда появляется якорь, и переживает SPA-переходы без пересоздания.
-initInjector();
-initPortal();
+// Site from the URL (registry src/sites/index.js): the content script is
+// only loaded on a supported site, but the check is made just in case.
+// For an unsupported site — a quiet exit: no injection, no message replies.
+const site = getSiteForUrl(location.href);
+const adapter = site ? getContentSite(site.id) : null;
+
+logInfo('content', 'boot', {
+  site: site?.id ?? null,
+  page: `${location.origin}${location.pathname}`,
+  videoId: site?.parsePage(location.href) ?? null,
+  readyState: document.readyState,
+  marker: true,
+});
+
+if (site && adapter) {
+  // The page issues the InnerTube request and the adapter answers it
+  // (AGENTS.md §8); block injection and SPA events live inside the
+  // adapter (initContentSite → injector).
+  onMessage((message) => adapter.handleMessage(message));
+  adapter.init();
+}

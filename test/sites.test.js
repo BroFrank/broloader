@@ -57,6 +57,21 @@ test('реестр неизменяем', () => {
   }
 });
 
+test('content entry не импортирует модули сайта напрямую', async () => {
+  // Граница «сайт ↔ ядро» (T2.4): src/content/index.js знает только реестры
+  // сайтов (src/sites/index.js) и контентных адаптеров (src/content/sites.js),
+  // конкретные модули сайта приходят через адаптер.
+  const source = await readFile(new URL('../src/content/index.js', import.meta.url), 'utf8');
+  for (const line of source.split('\n')) {
+    if (!/^\s*(?:import|export)\b/.test(line)) continue;
+    assert.doesNotMatch(
+      line,
+      /['"][^'"]*sites\/youtube\//,
+      `content/index.js импортирует модуль сайта напрямую: ${line}`,
+    );
+  }
+});
+
 test('в реестре нет DOM и сетевых импортов', async () => {
   const files = ['src/sites/index.js', 'src/sites/youtube/url.js'];
   const forbidden = [
