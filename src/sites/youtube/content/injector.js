@@ -15,6 +15,11 @@ let missingLoggedAt = 0;
 let missingCount = 0;
 let lastInjectKey = null;
 
+// Полная уборка выполнена: отложенные проходы и SPA-события блок не
+// смонтируют заново. Сбрасывается в initInjector (повторный init после
+// cleanup допустим).
+let tornDown = false;
+
 // Состояние polling'а. Не стартует без videoId: раньше он крутился на главной
 // и в Shorts и писал ложный retry_exhausted (разбор лога 10.12, §3).
 let pollTimer = null;
@@ -110,6 +115,18 @@ function cleanup() {
   pollSucceeded = false;
   // Пересозданный блок — новое событие: запись в журнал должна повториться.
   lastInjectKey = null;
+}
+
+// Полная уборка (контентный адаптер): блок, контролы, портал, polling,
+// наблюдатель. Отличается от cleanup() на переходах тем, что гасит всё
+// живое и запрещает отложенным проходам смонтировать блок заново.
+export function cleanupInjector() {
+  tornDown = true;
+  cleanup();
+  stopPolling();
+  observer?.disconnect();
+  observer = null;
+  observerScheduled = false;
 }
 
 // Гарантирует, что блок есть в правильном якоре и контролы смонтированы.
@@ -233,6 +250,7 @@ const SPA_EVENTS = [
 ];
 
 function onSpaEvent(event) {
+  if (tornDown) return;
   logDebug('ui', 'spa', {
     event: event.type,
     videoId: parseVideoId(location.href),
@@ -266,6 +284,7 @@ function scheduleObserverPass() {
   observerScheduled = true;
   setTimeout(() => {
     observerScheduled = false;
+    if (tornDown) return;
     lastObserverPass = Date.now();
     // Главная, Shorts, поиск: видео нет, блок не монтируется — мутации не важны.
     if (!parseVideoId(location.href)) return;
@@ -281,6 +300,7 @@ function startObserver() {
 
 // Инициализация injector. Вызывается из content/index.js.
 export function initInjector() {
+  tornDown = false;
   for (const event of SPA_EVENTS) {
     window.addEventListener(event, onSpaEvent);
   }

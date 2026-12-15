@@ -1,10 +1,19 @@
 // Реестр контентных адаптеров: по одному на сайт, для content/index.js.
-// Контентный адаптер монтирует контролы сайта и умеет убирать их;
-// сетевые и фоновые модули в него не попадают.
-import { initContentSite } from '../sites/youtube/content.js';
+// Контентный адаптер монтирует контролы сайта, отвечает на сообщения
+// сайта (PLAYER_FETCH, CONTENT_PING) и умеет убирать их; фоновые и
+// popup-модули в него не попадают. Контракт — T2.2, проводка — T2.4.
+import {
+  cleanupContentSite,
+  handleContentMessage,
+  initContentSite,
+} from '../sites/youtube/content.js';
 
 const ADAPTERS = Object.freeze({
-  youtube: Object.freeze({ init: initContentSite }),
+  youtube: Object.freeze({
+    init: initContentSite,
+    handleMessage: handleContentMessage,
+    cleanup: cleanupContentSite,
+  }),
 });
 
 /**

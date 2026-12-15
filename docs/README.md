@@ -30,8 +30,8 @@ src/
   sites/
     index.js     site registry: metadata + pure functions (popup source)
     youtube/     site-specific code:
-      background.js  background adapter (фасад над api/picker)
-      content.js     content adapter (монтирует injector/portal)
+      background.js  background adapter: resolvePlayer/format options/limits/filename tokens
+      content.js     content adapter: init/handleMessage (PLAYER_FETCH, CONTENT_PING)/cleanup
       background/    api, formats, picker
       content/       injector, controls, portal, style.css
       innertube.js   InnerTube client (shared between content and background)

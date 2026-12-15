@@ -248,7 +248,7 @@
     warning'ов, 117/117 тестов, `web-ext lint` — 0 ошибок / 2 принятых
     предупреждения. Дерево в `docs/README.md` обновлено.
 
-- [ ] **T2.2. Разделить YouTube-адаптеры по контекстам.**
+- [x] **T2.2. Разделить YouTube-адаптеры по контекстам.** (2026-12-15)
   - `src/sites/youtube/background.js`: `resolvePlayer`, `buildFormatOptions`,
     `findOption`, `pickLowerVideoOption`, `isTooBig`, `isMp3TooLong`,
     `describeFormats`, `defaultAudioId`, `filenameTokens`.
@@ -257,6 +257,24 @@
   - `src/sites/youtube/innertube.js` остаётся общим для content/background.
   - Не тянуть DOM-модули в background и сетевые модули в content.
   - **Ворота:** сборка не тянет `content/*` в background-бандл; тесты адаптера.
+  - Итог: фоновый адаптер — полный контракт T2.2 (семь функций-реэкспортов из
+    `background/api.js` и `background/picker.js` плюс новые `defaultAudioId()`
+    = `mp3_192` и `filenameTokens(job)` = токены `{title, videoId, quality, ext}`
+    для `buildFilename`; проводка в `jobs.js` — T2.3). Контентный адаптер —
+    `initContentSite()` (injector + portal; SPA-события и наблюдатели живут
+    внутри injector), `handleContentMessage()` (ответы `PLAYER_FETCH` и
+    `CONTENT_PING`, неизвестный тип — null; дублирует проводку
+    `content/index.js` до T2.4) и `cleanupContentSite()` — новая
+    `cleanupInjector()` в `injector.js`: блок, контролы, портал, polling,
+    MutationObserver, плюс флаг `tornDown`, чтобы отложенные проходы и
+    SPA-события не смонтировали блок заново после уборки. Реестры обновлены:
+    `src/content/sites.js` отдаёт `{ init, handleMessage, cleanup }`,
+    `src/background/sites.js` — адаптер-пространство имён. Границы проверены
+    тестами: фоновый адаптер не импортирует `content/*`, контентный —
+    фоновых модулей. Новый `test/site-youtube.test.js` — 13 тестов. Ворота:
+    build без warning'ов, 130/130 тестов, `web-ext lint` — 0 ошибок / 2
+    принятых предупреждения, `content/*` в background-бандле отсутствует
+    (`grep broloader-trigger|broloader-portal` по `dist/*/background.js` — 0).
 
 - [ ] **T2.3. Перевести фон на адаптер.**
   - `src/background/index.js`: в `GET_FORMATS`/`START_JOB`/`GET_JOBS` принимать
