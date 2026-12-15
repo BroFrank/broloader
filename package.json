@@ -17,6 +17,7 @@
     "lint:firefox": "web-ext lint -s dist/firefox",
     "test": "node --test",
     "test:popup": "node tools/popup-preview-check.mjs",
+    "verify:release": "node tools/verify-release.mjs",
     "preview": "node tools/preview.js"
   },
   "devDependencies": {
