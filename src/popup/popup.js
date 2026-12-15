@@ -16,9 +16,17 @@ import {
   onSettingsChange,
   setSettings,
 } from '../shared/settings.js';
-import { parseVideoId } from '../sites/youtube/url.js';
+import { getSiteForUrl } from '../sites/index.js';
 
 initLogging({ context: 'popup' });
+
+// Сайт страницы и его медиа-идентификатор через реестр: popup не знает
+// ничего о YouTube напрямую (videoId остаётся именем поля — временная
+// совместимость сообщений до появления второго сайта).
+function detectSite(url) {
+  const site = getSiteForUrl(url ?? '');
+  return { site, mediaId: site?.parsePage(url ?? '') ?? null };
+}
 
 const tabsQuery = api.tabs ? promisify((...args) => api.tabs.query(...args)) : null;
 const localGet = api.storage?.local
@@ -115,6 +123,7 @@ pingButton?.addEventListener('click', checkConnection);
 // --- Скачивание из popup: путь для режима hidden, когда в шапке YouTube нет места ---
 
 let activeTab = null;
+let activeSiteId = null;
 let activeVideoId = null;
 const currentJobs = new Map(); // kind -> jobId
 const renderJobs = new Map(); // kind -> job, для перерисовки select при смене языка
@@ -182,7 +191,7 @@ async function startFromSelect(kind, select) {
   try {
     const data = await sendToBackground(
       MESSAGE.START_JOB,
-      { videoId: activeVideoId, kind, id: optionId, tabId: activeTab.id },
+      { videoId: activeVideoId, siteId: activeSiteId, kind, id: optionId, tabId: activeTab.id },
       { timeoutMs: 30000 },
     );
     currentJobs.set(kind, data?.jobId ?? null);
@@ -250,21 +259,24 @@ async function initDownloads() {
     tab = null;
   }
 
-  const videoId = parseVideoId(tab?.url ?? '');
-  if (!videoId) {
+  const { site, mediaId } = detectSite(tab?.url);
+  // Не наш сайт или на нём нечего качать (главная, Shorts) — секция
+  // скрыта, остальной popup (пинг, диагностика) работает как обычно.
+  if (!site || !mediaId) {
     setPageStatus(translate('popupNotWatchPage'), 'muted');
     return;
   }
 
   activeTab = tab;
-  activeVideoId = videoId;
+  activeSiteId = site.id;
+  activeVideoId = mediaId;
   downloads.hidden = false;
   setDownloadStatus(translate('popupLoadingFormats'), 'pending');
 
   try {
     const data = await sendToBackground(
       MESSAGE.GET_FORMATS,
-      { videoId, tabId: tab.id },
+      { videoId: mediaId, siteId: activeSiteId, tabId: tab.id },
       { timeoutMs: 60000 },
     );
     lastVideoOptions = data?.video ?? [];
@@ -279,14 +291,17 @@ async function initDownloads() {
 
     // Если загрузка уже идёт, показываем её прогресс после повторного открытия.
     try {
-      const jobs = await sendToBackground(MESSAGE.GET_JOBS, { videoId });
+      const jobs = await sendToBackground(
+        MESSAGE.GET_JOBS,
+        { videoId: mediaId, siteId: activeSiteId },
+      );
       for (const job of Array.isArray(jobs) ? jobs : []) applyJob(job);
     } catch {
       // Список задач — подсказка, а не условие работы.
     }
   } catch (error) {
     logWarn('popup', 'formats_failed', {
-      videoId,
+      videoId: mediaId,
       code: error?.code ?? null,
       message: error?.message ?? String(error),
     });
@@ -409,7 +424,7 @@ function downloadText(filename, text) {
 async function buildDiagnosticsReport() {
   const tab = await findActiveTab();
   const page = tab?.url ?? null;
-  const videoId = parseVideoId(page ?? '');
+  const { mediaId } = detectSite(page);
   const viewport = {
     width: window.innerWidth,
     height: window.innerHeight,
@@ -419,7 +434,7 @@ async function buildDiagnosticsReport() {
   try {
     const report = await sendToBackground(
       MESSAGE.GET_LOG_REPORT,
-      { page, videoId, viewport },
+      { page, videoId: mediaId, viewport },
       { timeoutMs: 8000 },
     );
     if (report && typeof report.markdown === 'string') return report;
@@ -432,7 +447,7 @@ async function buildDiagnosticsReport() {
   }
 
   const snapshot = await readLogSnapshot();
-  const meta = await collectLogEnvironment({ page, videoId, viewport });
+  const meta = await collectLogEnvironment({ page, videoId: mediaId, viewport });
   return buildReport({ ...snapshot, meta });
 }
 
@@ -440,7 +455,7 @@ probeButton?.addEventListener('click', async () => {
   probeButton.disabled = true;
   setDiagnosticsStatus(translate('popupProbePending'), 'pending');
   const tab = await findActiveTab();
-  const videoId = parseVideoId(tab?.url ?? '');
+  const { mediaId: videoId } = detectSite(tab?.url);
   if (!tab || !videoId) {
     setDiagnosticsStatus(translate('popupProbeNoPage'), 'muted');
     probeButton.disabled = false;

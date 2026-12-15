@@ -335,12 +335,26 @@
     5 SPA-переходов, портал); общий `ok:false` лишь потому, что partial-прогон
     не включает `report_ring`.
 
-- [ ] **T2.5. Перевести popup на реестр сайтов (без смены UI).**
+- [x] **T2.5. Перевести popup на реестр сайтов (без смены UI).** (2026-12-15)
   - Вместо `parseVideoId(tab.url)` — `getSiteForUrl(tab.url)` + `site.parsePage(url)`;
     в сообщения фона добавлять `siteId`, `videoId` оставить как media id.
   - Если сайт не поддерживается — запасное скачивание скрыто, остальное работает.
   - Пока сохранить текущую разметку popup; новый вид — фаза 3.
   - **Ворота:** fallback-скачивание на YouTube работает; на чужой странице — без ошибок.
+  - Итог: `src/popup/popup.js` больше не импортирует `sites/youtube/url.js` — сайт
+    и медиа-идентификатор определяются хелпером `detectSite(url)` через реестр
+    `getSiteForUrl` + `site.parsePage`. Три места прежнего `parseVideoId`
+    (initDownloads, отчёт диагностики, probe) переведены на него. В сообщения
+    `GET_FORMATS`/`GET_JOBS`/`START_JOB` добавлен `siteId` (поля `videoId`,
+    `kind`, `id`, `tabId` не тронуты — временная совместимость). Чужая страница:
+    `getSiteForUrl` → null → секция загрузки скрыта, статус `popupNotWatchPage`,
+    пинг/права/диагностика работают. Разметка popup не менялась. Ворота:
+    build без warning'ов; 132/132 тестов; `web-ext lint` — 0 ошибок / 2 принятых
+    предупреждения; живой прогон Brave (headless CDP): popup на watch-странице —
+    select'ы наполнены (видео 6 / аудио 4 пункта с placeholders), запуск `mp3_128`
+    из popup → «Готово ✓», файл в каталоге загрузок; на `example.com` — секция
+    скрыта, без единого `Runtime.exceptionThrown`. `probe_popup`
+    (chromium-final, Brave) — ok: probe отвечает, ping соединён.
 
 - [ ] **T2.6. Тесты и документация границы.**
   - `test/sites.test.js`, при необходимости `test/site-youtube.test.js`.
