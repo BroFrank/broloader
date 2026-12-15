@@ -9,7 +9,7 @@ import {
   pickLowerVideoOption,
   publicOptions,
   streamBytes,
-} from '../src/background/picker.js';
+} from '../src/sites/youtube/background/picker.js';
 
 const DURATION_MS = 234200;
 

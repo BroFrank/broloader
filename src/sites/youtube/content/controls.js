@@ -1,15 +1,15 @@
 // Контролы: два combobox (video/audio) с общим порталом списка.
 // Пункты приходят из фона (GET_FORMATS): UI не решает, что качать (AGENTS.md §5.9).
-import { api } from '../shared/platform.js';
-import { MESSAGE } from '../shared/constants.js';
-import { sendToBackground } from '../shared/messaging.js';
-import { formatDataSize } from '../shared/bytes.js';
-import { errorMessageKey } from '../shared/errors.js';
-import { getMessage, getUiLanguage, setUiLanguage } from '../shared/i18n.js';
-import { logDebug, logInfo, logWarn } from '../shared/log.js';
-import { pickMode } from '../shared/mode.js';
-import { createProgressSmoother } from '../shared/progress.js';
-import { cachedSettings, getSettings, onSettingsChange, setSettings } from '../shared/settings.js';
+import { api } from '../../../shared/platform.js';
+import { MESSAGE } from '../../../shared/constants.js';
+import { sendToBackground } from '../../../shared/messaging.js';
+import { formatDataSize } from '../../../shared/bytes.js';
+import { errorMessageKey } from '../../../shared/errors.js';
+import { getMessage, getUiLanguage, setUiLanguage } from '../../../shared/i18n.js';
+import { logDebug, logInfo, logWarn } from '../../../shared/log.js';
+import { pickMode } from '../../../shared/mode.js';
+import { createProgressSmoother } from '../../../shared/progress.js';
+import { cachedSettings, getSettings, onSettingsChange, setSettings } from '../../../shared/settings.js';
 import { createPortal, hidePortal, positionPortal, removePortal, showPortal } from './portal.js';
 
 // Режимы по замеру: полный, только иконка, скрыт (управление в popup).

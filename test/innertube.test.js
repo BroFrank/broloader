@@ -1,7 +1,7 @@
 // Чистые функции InnerTube-клиента (AGENTS.md §10).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fetchPlayerResponse, parseYtcfg } from '../src/shared/innertube.js';
+import { fetchPlayerResponse, parseYtcfg } from '../src/sites/youtube/innertube.js';
 
 const HTML = `<!doctype html><html><head><script>var ytcfg={"VISITOR_DATA":"Cgt2aXNpdG9yMTIz","INNERTUBE_API_KEY":"AIzaTESTKEY","OTHER":"x"};</script></head></html>`;
 

@@ -23,7 +23,7 @@ const STATIC_FILES = [
   ['src/popup/popup.html', 'popup.html'],
   ['src/popup/popup.css', 'popup.css'],
   ['src/offscreen/offscreen.html', 'offscreen.html'],
-  ['src/content/style.css', 'content.css'],
+  ['src/sites/youtube/content/style.css', 'content.css'],
   ['icons', 'icons'],
   ['_locales', '_locales'],
 ];

@@ -16,7 +16,7 @@ import {
   onSettingsChange,
   setSettings,
 } from '../shared/settings.js';
-import { parseVideoId } from '../shared/url.js';
+import { parseVideoId } from '../sites/youtube/url.js';
 
 initLogging({ context: 'popup' });
 

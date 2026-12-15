@@ -2,9 +2,9 @@
 // Запросы к /youtubei/v1/player из service worker YouTube отклоняет с 403 "Sorry…":
 // у расширения другой origin. Content script выполняет их same-origin и возвращает
 // сырой ответ, а выбор форматов и кэш остаются в фоне.
-import { PLAYER_CACHE_TTL_MS, PLAYER_FAIL_CACHE_TTL_MS } from './constants.js';
-import { BroLoaderError, ERROR_CODES } from './errors.js';
-import { logInfo, logWarn } from './log.js';
+import { PLAYER_CACHE_TTL_MS, PLAYER_FAIL_CACHE_TTL_MS } from '../../shared/constants.js';
+import { BroLoaderError, ERROR_CODES } from '../../shared/errors.js';
+import { logInfo, logWarn } from '../../shared/log.js';
 
 const REQUEST_TIMEOUT_MS = 8000;
 

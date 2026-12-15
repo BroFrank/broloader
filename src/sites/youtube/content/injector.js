@@ -1,6 +1,6 @@
 // Инъекция блока контролов в страницу YouTube (AGENTS.md §7).
-import { logDebug, logInfo, logWarn } from '../shared/log.js';
-import { parseVideoId } from '../shared/url.js';
+import { logDebug, logInfo, logWarn } from '../../../shared/log.js';
+import { parseVideoId } from '../url.js';
 import { mountControls, recalculateModeForBlock, unmountControls } from './controls.js';
 import { removePortal } from './portal.js';
 

@@ -1,12 +1,12 @@
 // Content script страницы просмотра YouTube.
 import { MESSAGE } from '../shared/constants.js';
-import { fetchPlayerResponse } from '../shared/innertube.js';
+import { fetchPlayerResponse } from '../sites/youtube/innertube.js';
 import { initLogging, logError, logInfo } from '../shared/log.js';
 import { onMessage } from '../shared/messaging.js';
 import { api } from '../shared/platform.js';
-import { parseVideoId } from '../shared/url.js';
-import { initInjector } from './injector.js';
-import { initPortal } from './portal.js';
+import { parseVideoId } from '../sites/youtube/url.js';
+import { initInjector } from '../sites/youtube/content/injector.js';
+import { initPortal } from '../sites/youtube/content/portal.js';
 
 initLogging({ context: 'content' });
 

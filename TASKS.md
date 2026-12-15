@@ -149,7 +149,7 @@
 После фазы YouTube-код лежит в `src/sites/youtube/`, общий — в `src/shared/` и
 `src/background/`.
 
-- [ ] **T1.1. Перенести YouTube-код в `src/sites/youtube/`.**
+- [x] **T1.1. Перенести YouTube-код в `src/sites/youtube/`.** (2026-12-15)
   - `src/background/youtube-api.js` → `src/sites/youtube/background/api.js`
   - `src/background/formats.js` → `src/sites/youtube/background/formats.js`
   - `src/background/picker.js` → `src/sites/youtube/background/picker.js`
@@ -162,7 +162,7 @@
   - Использовать `git mv`, чтобы сохранить историю.
   - **Ворота:** файлы на новых местах, старых путей нет.
 
-- [ ] **T1.2. Обновить импорты, сборку и тесты.**
+- [x] **T1.2. Обновить импорты, сборку и тесты.** (2026-12-15)
   - `src/background/jobs.js`: новые пути `api/formats/picker`.
   - `src/background/index.js`: новые пути, если используются.
   - `src/content/index.js`: новые пути `injector`, `innertube`, `url`.

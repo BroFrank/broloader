@@ -11,8 +11,8 @@ import { cancelDownload, saveFile } from './download.js';
 import { syncKeepAlive } from './keep-alive.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
-import { buildFormatOptions, describeFormats, findOption, isMp3TooLong, isTooBig, pickLowerVideoOption, publicOptions } from './picker.js';
-import { resolvePlayer } from './youtube-api.js';
+import { buildFormatOptions, describeFormats, findOption, isMp3TooLong, isTooBig, pickLowerVideoOption, publicOptions } from '../sites/youtube/background/picker.js';
+import { resolvePlayer } from '../sites/youtube/background/api.js';
 
 const ACTIVE_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
 const STALL_MS = 25000;

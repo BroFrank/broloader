@@ -1,11 +1,11 @@
 // Кэш player и запрос к контексту страницы (AGENTS.md §8).
 // Сам InnerTube-запрос делает content script: из extension-origin YouTube
 // отвечает 403 "Sorry…", а same-origin запрос со страницы проходит.
-import { MESSAGE, PLAYER_CACHE_PREFIX, PLAYER_CACHE_TTL_MS } from '../shared/constants.js';
-import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
-import { logInfo, logWarn } from '../shared/log.js';
-import { sendToTab } from '../shared/messaging.js';
-import { api, promisify } from '../shared/platform.js';
+import { MESSAGE, PLAYER_CACHE_PREFIX, PLAYER_CACHE_TTL_MS } from '../../../shared/constants.js';
+import { BroLoaderError, ERROR_CODES } from '../../../shared/errors.js';
+import { logInfo, logWarn } from '../../../shared/log.js';
+import { sendToTab } from '../../../shared/messaging.js';
+import { api, promisify } from '../../../shared/platform.js';
 import { normalizePlayer } from './formats.js';
 
 // Цепочка клиентов занимает до 8 с на клиента: даём странице запас.
