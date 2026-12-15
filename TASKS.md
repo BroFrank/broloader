@@ -1263,7 +1263,7 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
     `web-ext lint` — 0 ошибок / 2 принятых предупреждения, `innerHTML`/`eval(`
     в `dist` — 0.
 
-- [ ] **T7.2. `tools/package.mjs` и `tools/release.mjs`.**
+- [x] **T7.2. `tools/package.mjs` и `tools/release.mjs`.** (2026-12-15)
   - `tools/package.mjs`:
     - читает `dist/chrome`, `dist/firefox`;
     - создаёт `dist/broloader-chrome-vX.Y.Z.zip` и `dist/broloader-firefox-vX.Y.Z.zip`
@@ -1287,6 +1287,40 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
     `"release:patch": "node tools/release.mjs --patch"`,
     `"release:dry": "node tools/release.mjs --major --dry-run"`.
   - **Ворота:** `--dry-run` ничего не пишет и не пушит; `test/release.test.js` зелёный.
+  - Итог: создан `tools/package.mjs` — `packageDist({ root, version })` пакует
+    `dist/chrome` и `dist/firefox` в `dist/broloader-<browser>-vX.Y.Z.zip`
+    (fflate — dev-зависимость, в рантайм-бандл не попадает; `manifest.json` в
+    корне архива, имена записей сортируются — архив воспроизводим), один проход
+    собирает нарушения содержимого (`node_modules`/`docs`/`test`, `*.map`,
+    `*.log`) и валяет с полным перечнем; версия манифеста обязана равняться
+    версии пакета (иначе подсказка пересобрать), нет `dist/<browser>` —
+    подсказка `build:release`; печатает размеры и SHA256; CLI `--version`/
+    `--json`. Смоук на реальной release-сборке: оба архива 0,35 МиБ / 18
+    файлов, `manifest.json` в корне.
+    Создан `tools/release.mjs` — `parseArgs` + `release(opts)`: проверки
+    (чистый `git status`, ветка `main` или явный `--branch`, свободный тег,
+    origin, gh, непустой `Unreleased`) → ворота `test`/`build:release`/
+    `lint:firefox`/`verify:release` → `archiveRelease` + `updatePackageVersion`
+    + коммит `chore(release): vX.Y.Z` → аннотированный тег и push → опрос
+    workflow `release.yml` по sha тега (полл 10 с, до 20 мин) и `gh release
+    view` (оба zip на месте) → сброс CHANGELOG, коммит и push только после
+    успеха. Провал workflow: changelog не чистится, печатается инструкция
+    (`gh run rerun`/перевыпуск тега с явного разрешения), тег не удаляется,
+    force-push запрещён. `--dry-run` гоняет ворота по-настоящему и печатает
+    план, ничего не записывая; `--no-wait` останавливается после push и
+    печатает инструкции (ручной сброс — новая команда `reset` в
+    `tools/changelog.mjs`). Скрипты `release`/`release:patch`/`release:dry`.
+    Тесты: `test/package.test.js` — 6 тестов (round-trip через `unzipSync`,
+    sha256 и размер сверены с файлом, запрещённое содержимое с перечнем,
+    отсутствие браузера, рассогласование версии манифеста, версия по
+    умолчанию из package.json); `test/release.test.js` — +2 теста `parseArgs`.
+    Демо: `npm run release:dry -- --branch refactor/multi-site` — проверки и
+    ворота зелёные (171/171 тестов, `web-ext lint` 0 ошибок / 2 принятых,
+    `verify:release` 20/20), план напечатан; после прогона дерево чистое,
+    тегов нет, версия 0.8.1. Документы: `docs/releases/README.md` (status +
+    lifecycle), `docs/build.md` (команды), `docs/decisions.md` (ADR-17),
+    `docs/README.md` (дерево `tools/`). Продукт не менялся (инструмент) —
+    записи в `CHANGELOG.md` нет (по аналогии с T7.1).
 
 - [ ] **T7.3. GitHub Actions.**
   - `.github/workflows/release.yml`:
