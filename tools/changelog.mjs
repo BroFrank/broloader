@@ -16,6 +16,7 @@
 // CLI:
 //   node tools/changelog.mjs bump 0.8.1 major   # → 1.0.0
 //   node tools/changelog.mjs extract            # тело Unreleased из CHANGELOG.md
+//   node tools/changelog.mjs reset              # сброс CHANGELOG (шаг 8 --no-wait)
 
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -119,10 +120,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     } else if (command === 'extract') {
       const text = await readFile(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
       process.stdout.write(`${extractUnreleased(text)}\n`);
+    } else if (command === 'reset') {
+      // Ручной сброс после --no-wait: релизный сценарий (tools/release.mjs)
+      // ждёт успеха workflow только в боевом режиме с ожиданием.
+      const result = await resetChangelog();
+      process.stdout.write(`CHANGELOG сброшен: ${result.file} (${result.bytes} Б)\n`);
     } else {
       if (command) console.error(`Неизвестная команда: ${command}`);
       console.error('usage: node tools/changelog.mjs bump <version> <major|patch>');
       console.error('       node tools/changelog.mjs extract');
+      console.error('       node tools/changelog.mjs reset');
       process.exit(command ? 2 : 0);
     }
   } catch (error) {

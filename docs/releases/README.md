@@ -1,10 +1,12 @@
 # Release Archive
 
-> **Status:** current (phase 7, T7.1, 2026-12-15). How BroLoader releases are
+> **Status:** current (phase 7, T7.2, 2026-12-15). How BroLoader releases are
 > recorded here. Code: [`../../tools/changelog.mjs`](../../tools/changelog.mjs)
-> (T7.1 — version and changelog functions) exists; still planned:
-> `tools/release.mjs` (T7.2), `.github/workflows/release.yml` (T7.3) — code
-> spans until they land.
+> (T7.1 — version and changelog functions),
+> [`../../tools/package.mjs`](../../tools/package.mjs) (T7.2 — zip archives) and
+> [`../../tools/release.mjs`](../../tools/release.mjs) (T7.2 — the release
+> scenario) exist; still planned: `.github/workflows/release.yml` (T7.3) and the
+> OpenCode commands (T7.4) — code spans until they land.
 
 ## What lives where
 
@@ -78,10 +80,16 @@ Rules:
    version, writes `docs/releases/vX.Y.Z.md` from `Unreleased`, commits
    `chore(release): vX.Y.Z`, tags `vX.Y.Z` and pushes.
 3. GitHub Actions builds `dist/chrome` and `dist/firefox`, packages the two zip
-   archives and publishes the GitHub Release with `vX.Y.Z.md` as the body.
+   archives (`tools/package.mjs`, T7.2) and publishes the GitHub Release with
+   `vX.Y.Z.md` as the body.
 4. Only after the workflow succeeds is `CHANGELOG.md` reset to the header plus an
    empty `Unreleased` and committed. If the workflow failed, `Unreleased` is left
    untouched and the tag is not deleted without an explicit decision.
+
+`tools/release.mjs` also takes `--dry-run` (checks and gates run for real, but
+nothing is written or pushed — only the plan is printed) and `--no-wait` (stops
+after the tag push; the CHANGELOG reset is then manual —
+`node tools/changelog.mjs reset`, commit and push).
 
 Tags are created by the release commands only — no manual `git tag` or
 `git push` (`AGENTS.md` §14.4).

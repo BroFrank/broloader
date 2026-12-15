@@ -1,8 +1,9 @@
 # Build
 
-> **Status:** current (phase 6, T6.3, 2026-12-15). Code: `build.mjs`,
-> `manifests/`, `tools/make-icons.mjs`, `tools/make-qr.mjs`. The rules are
-> `AGENTS.md` §2–§3; the code is the source of truth.
+> **Status:** current (phase 7, T7.2, 2026-12-15). Code: `build.mjs`,
+> `manifests/`, `tools/make-icons.mjs`, `tools/make-qr.mjs`, `tools/package.mjs`,
+> `tools/release.mjs`. The rules are `AGENTS.md` §2–§3; the code is the source
+> of truth.
 
 One codebase, two generated manifests, two build modes. Vanilla ES2022 +
 JSDoc, bundled by esbuild into IIFE (Firefox `background.scripts` cannot do
@@ -17,6 +18,9 @@ ESM). Node ≥ 20.
 | `npm run dev` | `build --watch` (inline sourcemaps) |
 | `npm run lint:firefox` | `web-ext lint -s dist/firefox` |
 | `npm run verify:release` | release gate (`tools/verify-release.mjs`) |
+| `npm run release` | release scenario (`tools/release.mjs --major`): gates, version, tag, GitHub Release |
+| `npm run release:patch` | the same, patch bump (`--patch`) |
+| `npm run release:dry` | dry run: checks and gates for real, plan printed, nothing written or pushed |
 | `npm run test` | `node --test` unit tests |
 | `npm run preview` | local stand (`tools/preview.js`, port 8923) |
 | `npm run icons` | regenerate `icons/*.png` from `assets/logo/b2.png` |

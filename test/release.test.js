@@ -1,5 +1,6 @@
 // Инструменты версии и changelog (T7.1): bump, извлечение Unreleased,
-// архивирование заметки, сброс CHANGELOG и версия в package-lock.
+// архивирование заметки, сброс CHANGELOG и версия в package-lock. Плюс
+// разбор аргументов релизного сценария (T7.2, tools/release.mjs parseArgs).
 // Функции с fs гоняются на temp-каталоге (/tmp/opencode — рабочий temp этого
 // окружения; fallback на os.tmpdir()), git и файлы репозитория не трогают.
 import assert from 'node:assert/strict';
@@ -17,6 +18,7 @@ import {
   resetChangelog,
   updatePackageVersion,
 } from '../tools/changelog.mjs';
+import { parseArgs } from '../tools/release.mjs';
 
 const TMP_BASE = existsSync('/tmp/opencode') ? '/tmp/opencode' : os.tmpdir();
 
@@ -177,4 +179,26 @@ test('updatePackageVersion: lock-файла нет — package.json всё ра�
   assert.equal(result.lockUpdated, false);
   const pkgAfter = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   assert.equal(pkgAfter.version, '0.8.2');
+});
+
+// --- parseArgs (T7.2, tools/release.mjs) -------------------------------------
+
+test('parseArgs: тип bump обязателен, остальное — флаги', () => {
+  assert.deepEqual(parseArgs(['node', 'release.mjs', '--major']), {
+    kind: 'major', dryRun: false, noWait: false, branch: 'main',
+  });
+  assert.equal(parseArgs(['node', 'r.mjs', '--patch']).kind, 'patch');
+  assert.equal(parseArgs(['x', 'r.mjs', '--patch', '--dry-run']).dryRun, true);
+  assert.equal(parseArgs(['x', 'r.mjs', '--major', '--no-wait']).noWait, true);
+  assert.equal(parseArgs(['x', 'r.mjs', '--major', '--branch', 'refactor/x']).branch, 'refactor/x');
+  // Один и тот же тип дважды — не ошибка.
+  assert.equal(parseArgs(['x', 'r.mjs', '--major', '--major']).kind, 'major');
+});
+
+test('parseArgs: ошибки — нет типа, два типа, --branch без значения, мусор', () => {
+  assert.throws(() => parseArgs(['x', 'r.mjs', '--dry-run']), /тип bump/);
+  assert.throws(() => parseArgs(['x', 'r.mjs', '--major', '--patch']), /один тип/);
+  assert.throws(() => parseArgs(['x', 'r.mjs', '--major', '--branch']), /требует значение/);
+  assert.throws(() => parseArgs(['x', 'r.mjs', '--major', '--branch', '--dry-run']), /требует значение/);
+  assert.throws(() => parseArgs(['x', 'r.mjs', '--major', '--wat']), /Неизвестный аргумент/);
 });
