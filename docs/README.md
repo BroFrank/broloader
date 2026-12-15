@@ -44,7 +44,8 @@ src/
   vendor/        mp4box.js, lamejs (bundled, no remote code)
 _locales/{ru,en}/messages.json
 icons/           16/32/48/128.png (generated from B2.png by tools/make-icons.mjs)
-tools/           preview, measure-dom, firefox-check, chromium-final, icons
+tools/           preview, measure-dom, firefox-check, chromium-final, icons,
+                 verify-release (release-гас: журнал/DOM/удалённый код/размер)
 test/            node --test unit tests (formats, sizes, filenames, …)
 docs/            this documentation (English); will grow in phase 6.
                  docs/screenshots/ is temporary — removed in T6.5.

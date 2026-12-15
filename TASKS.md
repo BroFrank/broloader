@@ -874,7 +874,7 @@ preference, но не как пользовательскую настройку
     raw-ключа i18n, исключений нет — ok; скриншот
     `dist/screenshots/t4.4-release-popup.png`.
 
-- [ ] **T4.5. Инструмент проверки release-сборки.**
+- [x] **T4.5. Инструмент проверки release-сборки.** (2026-12-15)
   - `tools/verify-release.mjs`:
     - версия манифеста = `package.json`;
     - нет строк `log:head`, `log:errors`, `log:chunk:`, `LOG_APPEND`, `broloader-log`,
@@ -885,6 +885,35 @@ preference, но не как пользовательскую настройку
     - оба манифеста содержат нужные фоны и иконки.
   - `package.json`: `"verify:release": "node tools/verify-release.mjs"`.
   - **Ворота:** dev-сборка может содержать log-строки; release — нет.
+  - Итог: `tools/verify-release.mjs` — экспортирует `verify({ mode })`, CLI-обвязка
+    под guard `process.argv[1] === import.meta.url` (файл можно импортировать из
+    тестов и релизного workflow, T7.2). 10 проверок на браузер, 20 всего:
+    версия (`package.json`), `manifest_version`, локали, фон (chrome —
+    `service_worker`, firefox — `scripts`, и не оба сразу), иконки, пути манифеста,
+    размер, `no_log_strings`, `no_dom_hacks`, `no_remote_code`. Сканирование —
+    только текстовые расширения (`.js .mjs .json .html .css .svg .txt`),
+    регистронезависимо, `\b` перед `eval` (иначе ловило «retrieval(»); размер —
+    по файлам, как `du -sb`, ином каталогов не считает. Аргументы: `--mode
+    release|dev`, `--json`, `--report <file>`; выход 0/1/2. `--report` пишет
+    всегда JSON (даже с `--json`-выводом) — его читают скрипты, не человек.
+    Режим `dev` гоняет тот же структурный набор, но требует `log:head`/`log:errors`/
+    `LOG_APPEND` в бандле — доказательство, что алиасы T4.2 что-то отрезали, а не
+    что журнал просто никогда не собирался. Нюанс, найденный негативным прогоном:
+    иконки проверяются в обеих картах отдельно (`icons` и `action.default_icon`) —
+    48 px бывает только во второй, и общая склейка карт это скрывала.
+    Итоги прогонов: release (1,79 МиБ chrome / 1,79 МиБ firefox, 18 файлов) —
+    20/20, exit 0; dev (1,90 МиБ) с `--mode dev` — 20/20 (`log_present` ok).
+    Негатив (портка dist: версия 9.9.9, +3 МиБ в content.js, дописанные
+    `innerHTML`/`new Function`/`import('https://…')`, удалённые `default_locale`,
+    `background.scripts`, иконка 48, файл `missing.js`) — падает каждая
+    соответствующая проверка, exit 1; нет `dist` — 0/2 с подсказкой
+    «выполни npm run build:release», exit 1; неизвестный аргумент — exit 2.
+    Ворота: `build:release` и `build` без warning'ов; `verify:release` — 20/20;
+    144/144 тестов; `web-ext lint` — 0 ошибок / 2 принятых предупреждения.
+    Документация: `AGENTS.md` §3 (команды), §10.1 (проверка журнала), §14.1
+    (зелёное состояние), `README.md`/`README.ru.md` (команды сборки),
+    `docs/README.md` (дерево `tools/`). CHANGELOG: записи нет (инструмент,
+    продукт не менялся — по аналогии с T4.2–T4.4; запись фазы в T4.6).
 
 - [ ] **T4.6. Тесты и документация.**
   - `test/log-noop.test.js`: no-op API не пишет в storage, не бросает.

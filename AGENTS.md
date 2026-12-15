@@ -48,6 +48,8 @@
 node -v                 # >= 20
 npm install
 npm run build           # dev-сборка: dist/chrome + dist/firefox (с журналом)
+npm run build:release   # релизная сборка: без журнала и диагностики
+npm run verify:release  # ворота релизной сборки (tools/verify-release.mjs)
 npm run dev             # build --watch
 npm run lint:firefox    # web-ext lint -s dist/firefox
 npm run test            # node --test: форматы, размеры, имена файлов
@@ -57,8 +59,7 @@ node tools/firefox-check.mjs --binary firefox-esr --label esr   # прогон d
 
 - `npm run build` — **dev-сборка**: журнал и диагностика включены.
   `npm run build:release` — **релизная сборка**: без кода журнала, без
-  диагностического UI и log-строк (команда появится в T4.2, проверка —
-  `verify:release`; фиксировать в задачах и коммитах до этого — не нужно).
+  диагностического UI и log-строк; проверяется `npm run verify:release`.
 - `dist/` — только артефакт, руками не править.
 - Манифесты не дублируются: `base.json` + оверрайды, версия из `package.json`.
 - Бюджет пакета: **< 2 МБ** (mp4box.js + lamejs укладываются). Новые тяжёлые зависимости — только после обсуждения.
@@ -303,7 +304,8 @@ return 'hidden';                          // в баре ничего, упра�
 
 - Журнал живёт **только в dev-сборке** (`npm run build`). Релизная сборка
   (`npm run build:release`) не содержит кода журнала, diagnostic-UI и log-строк;
-  проверка — `verify:release` (появится в T4.5).
+  проверка — `npm run verify:release` (`tools/verify-release.mjs`: запрещённые
+  строки журнала, DOM-хаки, удалённый код, размер < 2 МБ, манифесты).
 - Все записи — только через `shared/log.js`: `logInfo`, `logWarn`, `logError`, `logErrorFrom`, `logDebug`. `warn`/`error` и ключевые переходы пишутся **всегда**, `debug` — только при флаге `debug` в `storage.local` и не чаще раза в секунду на одно `scope.event` (потолок потока, `shared/log-throttle.js`). В обычном режиме консоль молчит.
 - Журнал локальный: кольцевой буфер в `storage.local` (`log:head`, `log:chunk:<n>`, `log:errors`), примерно 800 событий / 256 КБ / 100 ошибок; буфер ошибок обрезается по окну кольца — записи старше самой старой записи кольца удаляются (`pruneStaleErrors`). Никакой телеметрии и внешних отправок.
 - Пишет только фон (`background/log-store.js`). Content/offscreen/popup присылают записи сообщением `LOG_APPEND`; popup для отчёта может читать storage напрямую.
@@ -399,7 +401,7 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 - После каждой завершённой задачи из `TASKS.md` — обязательно (исторические чекпоинты CP0–CP9 — в `PLAN.md`, ссылка временная, до T6.5).
 - После каждой логически законченной правки; не копить работу «на потом».
 - Один коммит = одно изменение. Не смешивать фичу, рефакторинг и документацию в одном коммите.
-- Коммит делается только из зелёного состояния: `npm run build`, `npm run test`, `npm run lint:firefox` (если менялся манифест/фон), `grep -rn "innerHTML\|eval(" dist` — пусто.
+- Коммит делается только из зелёного состояния: `npm run build`, `npm run test`, `npm run lint:firefox` (если менялся манифест/фон), `npm run verify:release` (если менялся журнал, диагностика или сборка), `grep -rn "innerHTML\|eval(" dist` — пусто.
 - Если правка экспериментальная и ломает сборку — ветка `wip/<тема>`, в `main` такое не попадает.
 
 ### 14.2 Формат сообщения

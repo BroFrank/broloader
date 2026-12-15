@@ -51,6 +51,8 @@ npm run build    # produces dist/chrome and dist/firefox
 ```bash
 npm install          # build dependencies (esbuild, web-ext)
 npm run build        # dist/chrome and dist/firefox
+npm run build:release # release build: no logging or diagnostics
+npm run verify:release # release gate (tools/verify-release.mjs)
 npm run dev          # watch mode
 npm run icons        # regenerate icons/16..128.png
 npm run lint:firefox # web-ext lint -s dist/firefox

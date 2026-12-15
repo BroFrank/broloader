@@ -51,6 +51,8 @@ npm run build    # создаст dist/chrome и dist/firefox
 ```bash
 npm install          # зависимости сборки (esbuild, web-ext)
 npm run build        # dist/chrome и dist/firefox
+npm run build:release # релизная сборка: без журнала и диагностики
+npm run verify:release # ворота релизной сборки (tools/verify-release.mjs)
 npm run dev          # сборка в режиме наблюдения
 npm run icons        # перегенерировать icons/16..128.png
 npm run lint:firefox # web-ext lint -s dist/firefox
