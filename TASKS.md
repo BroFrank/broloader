@@ -208,7 +208,7 @@
 сайтов и адаптеры. Поведение YouTube сохраняется, сообщения остаются совместимыми:
 `siteId` по умолчанию `youtube`, `videoId` пока остаётся именем медиа-идентификатора.
 
-- [ ] **T2.1. Добавить реестр сайтов.**
+- [x] **T2.1. Добавить реестр сайтов.** (2026-12-15)
   - `src/sites/index.js`: только метаданные и чистые функции, без DOM и сетевых импортов:
     ```js
     export const SITES = Object.freeze([
@@ -233,6 +233,20 @@
     в него не попадают.
   - **Ворота:** `test/sites.test.js` проверяет `getSiteMeta('youtube')`, неизвестный id,
     match по URL, `parsePage`, отсутствие DOM/сетевых импортов в реестре.
+  - Итог: создан реестр `src/sites/index.js` (`SITES`, `SITE_STATUS`,
+    `getSiteMeta`, `getSiteForUrl` с компилятором Chrome match pattern;
+    `parsePage` делегирует `parseVideoId`). `matches` — `*://*.youtube.com/*`
+    (www/m/music) плюс `localhost`/`127.0.0.1` для стенда `tools/preview.js`,
+    как допускает `url.js`. Реестр фоновых и контентных адаптеров создан:
+    `src/background/sites.js` и `src/content/sites.js` импортируют
+    `sites/youtube/background.js` / `sites/youtube/content.js` — на T2.1 это
+    тонкие фасады над существующими `background/api.js`, `background/picker.js`
+    и `content/injector.js`+`content/portal.js`; полное наполнение — T2.2.
+    Ни один из реестров адаптеров пока никем не импортируется (проводка —
+    T2.3/T2.4), поведение не изменилось. `test/sites.test.js` — 7 тестов,
+    в том числе проверка «нет DOM/сетевых импортов». Ворота: build без
+    warning'ов, 117/117 тестов, `web-ext lint` — 0 ошибок / 2 принятых
+    предупреждения. Дерево в `docs/README.md` обновлено.
 
 - [ ] **T2.2. Разделить YouTube-адаптеры по контекстам.**
   - `src/sites/youtube/background.js`: `resolvePlayer`, `buildFormatOptions`,

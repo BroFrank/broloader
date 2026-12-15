@@ -21,13 +21,17 @@ build.mjs        esbuild build: dev → dist/chrome + dist/firefox
 manifests/       base.json + chrome/firefox overrides (version from package.json)
 src/
   background/    service worker / background page: jobs, download, mux, mp3,
-                 keep-alive, log store
-  content/       content script entry (mounts the site content adapter)
+                 keep-alive, log store; sites.js — реестр фоновых адаптеров
+  content/       content script entry (mounts the site content adapter);
+                 sites.js — реестр контентных адаптеров
   offscreen/     offscreen document (Chrome): MP3 encoding, MP4 muxing
   popup/         browser action popup: fallback download, diagnostics
   shared/        platform, messaging, bytes, filename, i18n, logging utils, …
   sites/
+    index.js     site registry: metadata + pure functions (popup source)
     youtube/     site-specific code:
+      background.js  background adapter (фасад над api/picker)
+      content.js     content adapter (монтирует injector/portal)
       background/    api, formats, picker
       content/       injector, controls, portal, style.css
       innertube.js   InnerTube client (shared between content and background)
