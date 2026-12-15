@@ -21,12 +21,16 @@ build.mjs        esbuild build: dev → dist/chrome + dist/firefox
 manifests/       base.json + chrome/firefox overrides (version from package.json)
 src/
   background/    service worker / background page: jobs, download, mux, mp3,
-                 keep-alive, log store; sites.js — реестр фоновых адаптеров
+                 keep-alive; sites.js — реестр фоновых адаптеров
   content/       content script entry (mounts the site content adapter);
                  sites.js — реестр контентных адаптеров
+  diagnostics/   dev journal (T4.1): public API (index.js), ring-buffer store,
+                 report/storage/env/redact/throttle, constants; noop.js and
+                 store-noop.js — no-op версии для release-сборки (T4.2);
+                 фасады-реэкспорты: shared/log.js, background/log-store.js
   offscreen/     offscreen document (Chrome): MP3 encoding, MP4 muxing
   popup/         browser action popup: fallback download, diagnostics
-  shared/        platform, messaging, bytes, filename, i18n, logging utils, …
+  shared/        platform, messaging, bytes, filename, i18n, …
   sites/
     index.js     site registry: metadata + pure functions (popup source)
     youtube/     site-specific code:

@@ -714,7 +714,7 @@ preference, но не как пользовательскую настройку
 сборка без кода журнала, диагностического UI и log-констант. В релизе не должно быть
 строк `log:head`, `log:errors`, `LOG_APPEND`, `broloader-log`, `popupDiagnostics`.
 
-- [ ] **T4.1. Вынести диагностику в отдельный модуль.**
+- [x] **T4.1. Вынести диагностику в отдельный модуль.** (2026-12-15)
   - Создать `src/diagnostics/`:
     - `index.js` — публичный API `logInfo/logWarn/logError/logErrorFrom/logDebug/initLogging/flushLog`;
     - `store.js` — бывший `src/background/log-store.js`;
@@ -730,6 +730,24 @@ preference, но не как пользовательскую настройку
     остальные log-сообщения) в `src/diagnostics/constants.js`, чтобы они не попадали
     в release-бандл.
   - **Ворота:** dev-сборка пишет журнал как раньше; тесты `test/log.test.js` обновлены.
+  - **Коммит:** `refactor(bg): диагностика вынесена в src/diagnostics` (`4db4d58`).
+  - Итог: выбран путь фасада — `src/shared/log.js` и `src/background/log-store.js`
+    остались тонкими реэкспортами над `src/diagnostics/index.js` и `store.js`; все
+    потребители импортируют прежние пути (T4.2 подменит фасады no-op'ами через
+    alias). `git mv` сохранил историю пяти модулей; `index.js` и `store.js` влились
+    в `diagnostics/` как новые файлы (старые пути заняты фасадами — цепочка
+    `--follow` идёт через фасад `shared/log.js`). Log-only константы — в
+    `diagnostics/constants.js` (`LOG_PREFIX`, `LOG_MESSAGE`, `LOG_KEYS`); из
+    `shared/constants.js` удалены (`STORAGE_KEYS` теперь только `JOBS`).
+    `noop.js`/`store-noop.js` — smoke в Node: экспорты на месте,
+    `isDebugEnabled()` → `false`, вызовы не падают. `test/log.test.js` переведён
+    на `src/diagnostics/*`. Ворота: build без warning'ов; 144/144; lint — 0
+    ошибок / 2 принятых предупреждения; dev-бандлы содержат `log:head`,
+    `log:chunk:`, `log:errors`, `log_append`, `get_log_report`; `grep` по
+    старым путям `shared/log-*` и по `STORAGE_KEYS.LOG_*`/`MESSAGE.LOG_*`/
+    `LOG_PREFIX` вне `diagnostics/` пуст. `docs/README.md`: дерево отражает
+    `src/diagnostics/`. CHANGELOG: записи не потребовалось — перенос модулей,
+    поведение не меняется.
 
 - [ ] **T4.2. Добавить режимы сборки.**
   - `build.mjs`: `const RELEASE = process.argv.includes('--release')`.
