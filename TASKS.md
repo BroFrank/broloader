@@ -791,7 +791,7 @@ preference, но не как пользовательскую настройку
     (`LOG_MESSAGE`), popup — через `popup/diagnostics.js`; уберёт T4.3
     (фон) и T4.4 (popup), проверка — T4.5 (`verify:release`).
 
-- [ ] **T4.3. Разделить background entry.**
+- [x] **T4.3. Разделить background entry.** (2026-12-15, коммит `9afb373`)
   - `src/background/app.js` — общая проводка: `onMessage`, core-сообщения, site adapters,
     permissions, jobs.
   - `src/background/index.js` — release: `app.js` без log-store и log-сообщений.
@@ -800,6 +800,33 @@ preference, но не как пользовательскую настройку
   - `onSuspend`/`onInstalled`/`onStartup` логирование — только в dev-ветке.
   - **Ворота:** release-фон не импортирует `diagnostics/store.js`, `storage.local`
     log-ключи не пишутся.
+  - Итог: создан `src/background/app.js` — общая проводка (единый канал
+    `onMessage` с core-сообщениями, задания, host-разрешения, будильник
+    keep-alive) плюс точка расширения `setExtraMessageHandler` для
+    сообщений, которым нет места в core-списке. `index.js` (release) —
+    только `import './app.js'`; `index-dev.js` — dev-проводка:
+    `initLogging` с sink в `log-store`, обработчики `LOG_APPEND`/
+    `LOG_FLUSH`/`GET_REPORT`/`CLEAR` через extra-handler и
+    логирование `onInstalled`/`onStartup`/`onSuspend` (+ `flushLogs`)
+    и ловушки unhandled errors — всё, чего в release больше нет.
+    В release-фон больше не попадают ни `diagnostics/constants.js`
+    (строки `log:head`/`log:chunk:`/`log:errors`/`log_append`/
+    `get_log_report`/`clear_logs`), ни код кольца (`grep` по
+    `dist/{chrome,firefox}/background.js` — 0), log-ключи в
+    `storage.local` не пишутся. В dev-бандле кольцо на месте.
+    `test/sites.test.js`: `src/background/app.js` добавлен в список
+    core-файлов границы «сайт ↔ ядро». `build.mjs` — уточнён комментарий
+    о точках входа. Продукт (dev-артефакт) не изменился — записи в
+    `CHANGELOG.md` нет (по аналогии с T4.2: расщепление — инфраструктура;
+    запись фазы expected в T4.6). Ворота: build и build:release без
+    warning'ов, 144/144 тестов, `web-ext lint` — 0 ошибок / 2 принятых
+    предупреждения, `innerHTML`/`eval(` в `dist` — 0. Живой прогон
+    Brave headless (`tools/chromium-final.mjs`, `dist/chrome`):
+    `probe_popup`, `anchor_missing`, `report_ring` — OK (кольцевой буфер,
+    отчёт, редaction, `bg.boot`×2, `ui.anchor_missing`×6);
+    `mp3_cancel_retry` — OK при повторе (первый прогон упал на transient
+    HTTP 403 от googlevideo.com на чанке 1 МиБ — антибот, не проводка:
+    отмена отработала штатно `CANCELLED` → `idle` → повтор).
 
 - [ ] **T4.4. Разделить popup entry.**
   - `src/popup/popup.js` — release: описание, сайты, fallback-скачивание, донат,
