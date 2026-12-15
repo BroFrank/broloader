@@ -3,7 +3,7 @@ const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
 /**
  * Возвращает videoId для /watch?v=… и /live/…, иначе null.
- * Shorts в MVP не поддерживаются (PLAN.md Q5), поэтому молча игнорируются.
+ * Shorts в MVP не поддерживаются (docs/sites/youtube.md), поэтому молча игнорируются.
  * @param {string} href
  * @returns {string|null}
  */

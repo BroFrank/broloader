@@ -627,7 +627,7 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
   }
   // Лимит параллельных задач: считаем по всем задачам, а не только по тому
   // же видео — два контрола одного видео плюс задача с другой вкладки
-  // не должны образовывать бесконечную очередь (PLAN.md фаза 7).
+  // не должны образовывать бесконечную очередь (AGENTS.md §6.2).
   if (activeCount() >= MAX_PARALLEL_JOBS) {
     logWarn('job', 'reject', {
       videoId,

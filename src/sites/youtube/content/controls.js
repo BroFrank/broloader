@@ -760,7 +760,7 @@ async function loadFormats(videoId, comboboxes, token) {
     return;
   }
 
-  // Host permissions (PLAN.md фаза 8): без них фон не вытащит googlevideo,
+  // Host permissions (AGENTS.md §8.6): без них фон не вытащит googlevideo,
   // и загрузки умирали бы сетевой ошибкой посреди пути. Проверка до форматов:
   // контрол уходит в unavailable с объяснением, а клик запрашивает разрешения
   // вместо перезагрузки списка.

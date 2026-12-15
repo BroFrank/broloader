@@ -14,7 +14,7 @@
 ## 0. Как пользоваться планом
 
 1. Взять **первую невыполненную** задачу сверху вниз. Не перескакивать через зависимости.
-2. Прочитать `AGENTS.md`, задачу и связанные документы из `docs/` (или `PLAN.md` до его удаления).
+2. Прочитать `AGENTS.md`, задачу и связанные документы из `docs/`.
 3. Выполнить работу. Не менять поведение, не указанное в задаче.
 4. Прогнать ворота задачи: `npm run build`, `npm test`, при необходимости
    `npm run lint:firefox`, `npm run build:release`, проверки из задачи.
@@ -1179,7 +1179,7 @@ preference, но не как пользовательскую настройку
     `web-ext lint` — 0 ошибок / 2 принятых предупреждения, `innerHTML`/`eval(`
     в `dist` — 0.
 
-- [ ] **T6.5. Удалить `PLAN.md` и скриншоты, почистить ссылки.**
+- [x] **T6.5. Удалить `PLAN.md` и скриншоты, почистить ссылки.** (2026-12-15)
   - Удалить `PLAN.md`.
   - Удалить `docs/screenshots/` целиком.
   - `grep -rn "PLAN.md\|docs/screenshots" . --exclude-dir=node_modules --exclude-dir=.git`
@@ -1190,6 +1190,32 @@ preference, но не как пользовательскую настройку
   - **Ворота:** `PLAN.md` и `docs/screenshots/` отсутствуют; `grep` не находит битых
     ссылок; README не ссылается на удалённые изображения.
   - **Коммит:** `docs: миграция PLAN.md в docs/ и удаление скриншотов`.
+  - Итог: `git rm PLAN.md` и `git rm -r docs/screenshots` (40 файлов). Факты
+    плана перенесены раньше (T6.1–T6.4); дополнительно сохранён **бэклог** §9 —
+    теперь раздел `## Backlog` в `docs/releases/0.x.md` (WebM/AV1/1440p+,
+    исходный M4A, субтитры, плейлисты, шаблоны имён, «только видео»).
+    Остатки упоминаний заменены на ссылки в docs: `AGENTS.md` (источники
+    истины, §1, дерево репозитория, §11.4, §14.1 — чекпоинты CP0–CP9 ведут в
+    `docs/releases/0.x.md`); комментарии кода и тестов (эталон размеров →
+    `docs/sites/youtube.md`, mp3 → `docs/media/mp3.md`, host-permissions →
+    `docs/architecture.md`/`docs/troubleshooting.md`, Shorts →
+    `docs/sites/youtube.md`, лимит задач → `AGENTS.md` §6.2);
+    `docs/testing.md` (артефакты), `docs/decisions.md`,
+    `docs/troubleshooting.md`, `docs/sites/adding-a-site.md`,
+    `docs/README.md` (дерево — строки `docs/screenshots/` и `PLAN.md` убраны).
+    Инструменты: `firefox-check.mjs`, `firefox-matrix.mjs`, `chromium-final.mjs`
+    пишут скриншоты в `dist/screenshots/` (дефолты `shotPrefix`/`SHOTS`;
+    каталог создаётся `mkdir recursive`, `dist/` в git не попадает);
+    evidence-списки кейсов `no_audio`/`host_permissions`/`firefox_matrix`
+    ссылались на удалённые png — заменены на сценарии превью-стенда,
+    юнит-тесты и `docs/releases/0.x.md`. README/README.ru: секция
+    «Documentation» со ссылкой на `docs/README.md`, в список команд добавлены
+    `qr` и `test:popup` (ссылка на Releases уже была; «coming soon» снимает
+    T7.6). Исторические упоминания в телах выполненных задач `TASKS.md`
+    оставлены как журнал (включая строку самого grep-гейта с паттерном).
+    Ворота: build без warning'ов, тесты зелёные, `web-ext lint` — 0 ошибок /
+    2 принятых предупреждения; `grep` по репозиторию — только исторический
+    текст `TASKS.md`; `innerHTML`/`eval(` в `dist` — 0.
 
 ---
 

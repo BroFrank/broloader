@@ -14,7 +14,7 @@
 //   node tools/firefox-check.mjs --binary firefox-esr --label esr --job audio
 //
 // Опции: --video <id>, --width, --height, --headed, --keep-profile,
-//        --job <audio|video>, --shot-prefix <путь до docs/screenshots/имя-без-расширения>.
+//        --job <audio|video>, --shot-prefix <путь до dist/screenshots/имя-без-расширения>.
 // --job запускает задачу до конца (audio — MP3 192, video — первый пункт списка):
 // файл ищется в каталоге загрузок профиля и проверяется ffprobe, размер сверяется
 // с подписью пункта; затем журнал читается с страницы расширения (bg.boot — число
@@ -80,7 +80,7 @@ function parseArgs(argv) {
     opts.label = path.basename(opts.binary).replace(/[^a-z0-9-]+/gi, '-').toLowerCase();
   }
   if (!opts.shotPrefix) {
-    opts.shotPrefix = path.join(ROOT, 'docs', 'screenshots', `phase8-firefox-${opts.label}-${opts.width}`);
+    opts.shotPrefix = path.join(ROOT, 'dist', 'screenshots', `phase8-firefox-${opts.label}-${opts.width}`);
   }
   return opts;
 }
@@ -578,7 +578,7 @@ async function runJobScenario({ kind, js, stateOf, navigate, addonId, profileDir
   const section = { kind, states: [], file: null, probe: null, sizeDelta: null, ring: null, ok: false };
 
   // Портал: клик по триггеру, дождаться пунктов, кликнуть целевой.
-  // Audio — MP3 192 (эталон PLAN.md), video — первый пункт (максимальная высота).
+  // Audio — MP3 192 (эталон docs/sites/youtube.md), video — первый пункт (максимальная высота).
   await js(`document.querySelector('[data-broloader="${kind}"] .broloader-trigger').click(); return true;`);
   const items = await pollUntil(20000, async () => {
     const list = await js(`

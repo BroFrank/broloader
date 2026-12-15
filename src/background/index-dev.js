@@ -42,7 +42,7 @@ setExtraMessageHandler(async (message, sender) => {
 
 // Состояние host-разрешений фиксируем при установке и старте браузера:
 // если что-то не выдано, отчёт покажет это сразу, не дожидаясь, пока
-// пользователь заметит пустой UI (PLAN.md фаза 8, риск #8).
+// пользователь заметит пустой UI (docs/troubleshooting.md, риск #8).
 function logHostPermissions(where) {
   void getHostPermissionState().then((state) => {
     if (state.supported) {

@@ -1,6 +1,6 @@
 # BroLoader Documentation
 
-> **Status:** current (phase 6, T6.4, 2026-12-15). This page is the index:
+> **Status:** current (phase 6, T6.5, 2026-12-15). This page is the index:
 > repository layout, the document list and the reading order. All documents
 > including `docs/releases/` exist.
 
@@ -51,10 +51,8 @@ tools/           preview, measure-dom, firefox-check, chromium-final, icons,
                  verify-release (release-гас: журнал/DOM/удалённый код/размер)
 test/            node --test unit tests (formats, sizes, filenames, …)
 docs/            this documentation (English); releases/ — release archive
-                 (README.md — формат, 0.x.md — история 0.1.0–0.8.1,
-                 vX.Y.Z.md — заметки релизов);
-                 docs/screenshots/ is temporary — removed in T6.5.
-PLAN.md          history of the old plan; removed in phase 6 (T6.5)
+                 (README.md — формат, 0.x.md — история 0.1.0–0.8.1 и бэклог,
+                 vX.Y.Z.md — заметки релизов)
 ```
 
 ## Documents

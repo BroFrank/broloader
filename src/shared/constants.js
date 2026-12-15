@@ -27,7 +27,7 @@ export const MESSAGE = Object.freeze({
   // Сообщения диагностического журнала — в diagnostics/constants.js (T4.1),
   // чтобы не попадать в release-бандл.
   CONTENT_PING: 'content_ping',
-  // Host permissions (PLAN.md фаза 8): проверка и запрос живут в фоне —
+  // Host permissions (docs/architecture.md): проверка и запрос живут в фоне —
   // контент и popup обращаются к нему единым каналом.
   GET_PERMISSIONS: 'get_permissions',
   REQUEST_PERMISSIONS: 'request_permissions',
@@ -47,7 +47,7 @@ export const PLAYER_CACHE_TTL_MS = 10 * 60 * 1000;
 // попытки не прогоняют VISIONOS → IOS → ANDROID заново раньше, чем истечёт срок.
 export const PLAYER_FAIL_CACHE_TTL_MS = 3 * 60 * 1000;
 export const MAX_FILE_BYTES = 600 * 1024 * 1024;
-// Максимум параллельных задач (PLAN.md фаза 7): видео + аудио, не больше.
+// Максимум параллельных задач (AGENTS.md §6.2): видео + аудио, не больше.
 export const MAX_PARALLEL_JOBS = 2;
 // MP3 декодируется целиком в память: Float32-стерео 44,1 кГц — ≈ 0,34 МБ в секунду.
 // Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData роняет offscreen

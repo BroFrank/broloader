@@ -132,7 +132,7 @@ export function cleanupInjector() {
 // Гарантирует, что блок есть в правильном якоре и контролы смонтированы.
 // Повторные вызовы безопасны: существующий блок не пересоздаётся.
 function inject() {
-  // На главной, в поиске и в Shorts контролы не нужны (PLAN.md Q5).
+  // На главной, в поиске и в Shorts контролы не нужны (docs/sites/youtube.md).
   const videoId = parseVideoId(location.href);
   if (!videoId) return false;
 

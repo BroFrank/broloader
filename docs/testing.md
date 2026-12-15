@@ -109,10 +109,9 @@ queries, tokens or titles).
 
 Screenshots and reports are artifacts, not content: `popup-preview-check`
 writes to `dist/screenshots/` (covered by `.gitignore` via `dist/`); the
-browser tools (`firefox-check`, `firefox-matrix`, `chromium-final`) currently
-write screenshots to `docs/screenshots/` and JSON reports to
-`/tmp/opencode/` — the migration of all screenshot output to
-`dist/screenshots/` is planned for T6.5. Nothing under `dist/`, the screenshot
+browser tools (`firefox-check`, `firefox-matrix`, `chromium-final`) write
+screenshots to `dist/screenshots/` and JSON reports to
+`/tmp/opencode/`. Nothing under `dist/`, the screenshot
 directories or `*.log` is committed.
 
 ## 7. Green state

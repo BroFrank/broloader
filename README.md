@@ -54,13 +54,21 @@ npm run build        # dist/chrome and dist/firefox
 npm run build:release # release build: no logging or diagnostics
 npm run verify:release # release gate (tools/verify-release.mjs)
 npm run dev          # watch mode
-npm run icons        # regenerate icons/16..128.png
+npm run icons        # regenerate icons/16..128.png from assets/logo/b2.png
+npm run qr           # regenerate assets/qr/*.svg from wallet addresses
 npm run lint:firefox # web-ext lint -s dist/firefox
 npm run test         # node --test: sizes and other pure functions
+npm run test:popup   # headless popup checks on the preview stand
 npm run preview      # local stand with a YouTube-page mock
 ```
 
 `dist/` is a build artifact — do not edit or commit it.
+
+## Documentation
+
+Documentation lives in [`docs/`](docs/README.md) (English): architecture,
+decision records, the site guide, media pipeline, UI, build, testing,
+troubleshooting and the release history.
 
 ## Disclaimer
 

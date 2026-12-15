@@ -4,7 +4,6 @@
 
 Источники истины: **`TASKS.md`** — задачи и рабочий план, **`docs/`** — архитектура
 (появится по ходу фаз 6), **`AGENTS.md`** (этот документ) — правила.
-Ссылки на `PLAN.md` ниже — временные до T6.5, когда `PLAN.md` переедет в `docs/`.
 
 ---
 
@@ -20,7 +19,7 @@
 Целевые браузеры: **Brave** (Chromium) и **Firefox**. Язык интерфейса — русский (второй — английский).
 
 Статус: **реализация** (версия `0.8.1`, кода много). Идёт рефакторинг по мультисайтовой
-схеме — задачи в `TASKS.md`, история плана — в `PLAN.md` (временная ссылка, до T6.5).
+схеме — задачи в `TASKS.md`, история релизов — в `docs/releases/`.
 
 ---
 
@@ -83,7 +82,7 @@ node tools/firefox-check.mjs --binary firefox-esr --label esr   # прогон d
 ## 4. Структура репозитория
 
 ```
-AGENTS.md  PLAN.md  package.json  build.mjs  .gitignore
+AGENTS.md  TASKS.md  package.json  build.mjs  .gitignore
 manifests/{base,chrome,firefox}.json
 src/
   background/{index,youtube-api,formats,picker,download,mux,mp3,jobs}.js
@@ -95,12 +94,11 @@ src/
 _locales/{ru,en}/messages.json
 icons/{16,32,48,128}.png
 tools/{preview.js,measure-dom.js,make-icons.mjs,firefox-check.mjs}
-docs/screenshots/
+docs/            документация (English); индекс — docs/README.md
 ```
 
-> Дерево актуально на T0.1 (полное обновление — T8.1). `docs/screenshots/` будет
-> удалён в T6.5: тестовые артефакты и скриншоты пишутся в `dist/screenshots/`
-> (в git не попадают). `PLAN.md` существует до T6.5.
+> Дерево актуально на T0.1 (полное обновление — T8.1). Тестовые артефакты и
+> скриншоты пишутся в `dist/screenshots/` (в git не попадают).
 
 ---
 
@@ -356,8 +354,8 @@ const a = document.getElementById('broloader-actions');
 
 ### 11.4 Доказательства
 
-UI — скриншот в `dist/screenshots/` с указанием ширины окна (каталог не коммитится;
-`docs/screenshots/` больше нет — удаляется в T6.5). Загрузки — вывод `ffprobe`/`ls -l` в описании задачи. «Работает у меня» без артефактов не принимается.
+UI — скриншот в `dist/screenshots/` с указанием ширины окна (каталог не коммитится).
+Загрузки — вывод `ffprobe`/`ls -l` в описании задачи. «Работает у меня» без артефактов не принимается.
 
 ---
 
@@ -398,7 +396,7 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 
 ### 14.1 Когда коммитить
 
-- После каждой завершённой задачи из `TASKS.md` — обязательно (исторические чекпоинты CP0–CP9 — в `PLAN.md`, ссылка временная, до T6.5).
+- После каждой завершённой задачи из `TASKS.md` — обязательно (исторические чекпоинты CP0–CP9 — в архиве `docs/releases/0.x.md`).
 - После каждой логически законченной правки; не копить работу «на потом».
 - Один коммит = одно изменение. Не смешивать фичу, рефакторинг и документацию в одном коммите.
 - Коммит делается только из зелёного состояния: `npm run build`, `npm run test`, `npm run lint:firefox` (если менялся манифест/фон), `npm run verify:release` (если менялся журнал, диагностика или сборка), `grep -rn "innerHTML\|eval(" dist` — пусто.

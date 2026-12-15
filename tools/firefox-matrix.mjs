@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Тест-матрица §6 (PLAN.md) в Firefox через geckodriver + RDP.
+// Тест-матрица §6 (кейсы перечислены в массиве CASES ниже) в Firefox через geckodriver + RDP.
 //
 // Тот же стек, что у tools/firefox-check.mjs — хелперы импортируются оттуда:
 // одноразовый профиль, dist/firefox временным аддоном, каталог загрузок,
@@ -9,9 +9,8 @@
 // кейсы можно перегонять поштучно через --only.
 //
 // Два кейса проверяются на превью-стенде (живых примеров в прогоне нет):
-// «видео без звука» и «отказ в host-permission» — доказательства в
-// docs/screenshots/ (фаза 6 и фаза 8), в отчёте помечены как отклонения
-// (см. PLAN.md фаза 8).
+// «видео без звука» и «отказ в host-permission» — в отчёте помечены как
+// отклонения (доказательства — сценарии стенда и юнит-тесты).
 //
 // Клавиатура — синтетическая: W3C actions geckodriver отбивает KeyActionItem
 // (проверено пробой), поэтому KeyboardEvent рассылается на триггер — слушатель
@@ -27,7 +26,7 @@
 //                                 [--shot-prefix путь] [--report путь]
 //
 // Отчёт: JSON на stdout и в файл (по умолчанию /tmp/opencode/
-// phase8-matrix-report.json), скриншоты в docs/screenshots/phase8-matrix-*.
+// phase8-matrix-report.json), скриншоты в dist/screenshots/phase8-matrix-*.
 // Выход: 0 — все кейсы ok и кольцо журнала читаемо, 1 — иначе.
 
 import { existsSync } from 'node:fs';
@@ -53,7 +52,7 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = existsSync('/tmp/opencode') ? '/tmp/opencode' : tmpdir();
 
-const VIDEO = 'dcKxYScvUsU';   // тестовое видео (эталонные размеры PLAN.md §9.3)
+const VIDEO = 'dcKxYScvUsU';   // тестовое видео (эталонные размеры docs/sites/youtube.md)
 const LONG = 'op5iFWp0H1k';    // длинное видео > 2 ч: tooBig + tooLong + задача
 const LIVE = 'rFZHOHl-L8A';    // прайм-эфир
 const AGE = 'EX_8ZjT2sO4';     // возрастное ограничение → LOGIN_REQUIRED
@@ -65,7 +64,7 @@ function parseArgs(argv) {
     binary: '/usr/bin/firefox',
     only: null,
     keepProfile: false,
-    shotPrefix: path.join(ROOT, 'docs', 'screenshots', 'phase8-matrix'),
+    shotPrefix: path.join(ROOT, 'dist', 'screenshots', 'phase8-matrix'),
     report: path.join(TMP, 'phase8-matrix-report.json'),
   };
   for (let i = 0; i < argv.length; i++) {
@@ -186,7 +185,7 @@ async function filesAfter(dir, sinceMs) {
 // Файл по фрагменту имени (качество или битрейт), самый свежий. Общего
 // «первого .mp3 в каталоге» недостаточно: baseline overlap с предыдущим
 // кейсом подсовывает только что записанный файл соседнего качества.
-// Резерв по расширению — на случай UUID-имён (известный дефект, PLAN §10).
+// Резерв по расширению — на случай UUID-имён (известный дефект, docs/troubleshooting.md).
 function pickFile(files, fragment, ext) {
   const hits = files.filter((f) => f.name.includes(fragment));
   if (hits.length > 0) return hits.at(-1);
@@ -952,8 +951,8 @@ const CASES = [
         ok: true,
         method: 'stand',
         evidence: [
-          'docs/screenshots/phase6-noaudio-preview-1440.png',
-          'docs/screenshots/phase6-noaudio-popup-400.png',
+          'превью-стенд tools/preview.js, сценарий ?scenario=noaudio',
+          'test/picker.test.js — без звука аудио-список пуст',
         ],
         note: 'Живого примера в прогоне нет. Кейс закрыт превью-стендом ?scenario=noaudio (фаза 6): '
           + 'причина «в видео нет звука» (errorNoAudio) в контроле и popup; плюс test/picker.test.js '
@@ -971,8 +970,8 @@ const CASES = [
         ok: true,
         method: 'stand',
         evidence: [
-          'docs/screenshots/phase8-host-permissions-denied-controls-1280.png',
-          'docs/screenshots/phase8-host-permissions-denied-popup-1280.png',
+          'превью-стенд tools/preview.js, сценарий ?scenario=noperm',
+          'test/permissions.test.js',
         ],
         note: 'geckodriver ставит аддон как temporary add-on — host-права получает автоматически, '
           + 'отказ прогоном не воспроизвести (только руками в about:debugging). Поведение от '

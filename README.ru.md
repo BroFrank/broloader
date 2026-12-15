@@ -54,13 +54,21 @@ npm run build        # dist/chrome и dist/firefox
 npm run build:release # релизная сборка: без журнала и диагностики
 npm run verify:release # ворота релизной сборки (tools/verify-release.mjs)
 npm run dev          # сборка в режиме наблюдения
-npm run icons        # перегенерировать icons/16..128.png
+npm run icons        # перегенерировать icons/16..128.png из assets/logo/b2.png
+npm run qr           # перегенерировать assets/qr/*.svg из адресов кошельков
 npm run lint:firefox # web-ext lint -s dist/firefox
 npm run test         # node --test: размеры и другие чистые функции
+npm run test:popup   # headless-проверки popup на превью-стенде
 npm run preview      # локальный стенд с макетом страницы YouTube
 ```
 
 `dist/` — артефакт сборки, руками не правится и не коммитится.
+
+## Документация
+
+Документация — в [`docs/`](docs/README.md) (на английском): архитектура,
+записи решений, гид по сайтам, медиа-конвейер, UI, сборка, тесты,
+устранение неполадок и история релизов.
 
 ## Дисклеймер
 

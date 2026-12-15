@@ -1,4 +1,4 @@
-// Keep-alive фона во время задач (Firefox, PLAN.md фаза 8).
+// Keep-alive фона во время задач (Firefox, docs/architecture.md).
 // В Firefox фон — event page: Gecko выгружает её через extensions.background.idle.timeout
 // мс простоя (по умолчанию 30 000). Таймер простоя сбрасывают только вызовы
 // parent-API (storage.*, tabs.sendMessage, …) и persistent-слушатели (onMessage,

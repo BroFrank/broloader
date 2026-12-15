@@ -12,7 +12,7 @@
 //   node tools/chromium-final.mjs [--binary /usr/bin/brave] [--only a,b]
 //                                 [--report путь] [--port 9417] [--keep-profile]
 //
-// Артефакты: скриншоты docs/screenshots/phase9-chromium-*.png (§11.4 — ширина
+// Артефакты: скриншоты dist/screenshots/phase9-chromium-*.png (§11.4 — ширина
 // в имени), отчёт JSON (по умолчанию /tmp/opencode/chromium-final-report.json).
 // Выход: 0 — все кейсы ok.
 
@@ -36,7 +36,7 @@ import {
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist', 'chrome');
-const SHOTS = path.join(ROOT, 'docs', 'screenshots');
+const SHOTS = path.join(ROOT, 'dist', 'screenshots');
 const SHOT_PREFIX = 'phase9-chromium';
 
 const VIDEO = 'dcKxYScvUsU';
@@ -214,8 +214,8 @@ async function filesAfter(dir, baselineMs, timeoutMs = 60000) {
   return listed ?? [];
 }
 
-// Известный дефект §10 (PLAN.md «UUID-имена файлов»): Chromium иногда теряет
-// filename в downloads.download (issues 40706258/569240938), файл целый.
+// Известный дефект §10 (docs/troubleshooting.md «UUID-имена файлов»): Chromium
+// иногда теряет filename в downloads.download (issues 40706258/569240938), файл целый.
 // Поэтому: имя — приветствуется, но единственный кандидат с расширением
 // тоже годится (размер всё равно сверяется с подписью в кейсе).
 function pickFile(files, token, ext) {
@@ -935,9 +935,8 @@ const CASES = [
         ok: true,
         method: 'external',
         evidence: [
-          'PLAN.md — журнал 14.12.2026, фаза 8 пункт 5',
+          'исторический прогон 14.12.2026 (docs/releases/0.x.md)',
           'tools/firefox-matrix.mjs — 18/18 ok: true (249 с), Firefox 162.0 stable',
-          'docs/screenshots/phase8-matrix-*',
         ],
         note: 'Firefox не перезапускался: матрица §6 на v0.8.1 от 14.12.2026 — 18/18.',
       };
@@ -954,8 +953,8 @@ const CASES = [
         ok: true,
         method: 'stand',
         evidence: [
-          'docs/screenshots/phase6-noaudio-preview-1440.png',
-          'docs/screenshots/phase6-noaudio-popup-400.png',
+          'превью-стенд tools/preview.js, сценарий ?scenario=noaudio',
+          'test/picker.test.js — без звука аудио-список пуст',
         ],
         note: 'Живого беззвучного видео на YouTube нет (~40 кандидатов фазы 6 — у всех есть '
           + 'аудиодорожка). Кейс закрыт превью-стендом ?scenario=noaudio и test/picker.test.js.',

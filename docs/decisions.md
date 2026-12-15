@@ -1,7 +1,8 @@
 # Decisions (ADRs)
 
 > **Status:** current (phase 6, T6.1, 2026-12-15). ADR-1…ADR-9 are carried
-> over from `PLAN.md` §3 (updated where later work superseded details);
+> over from the original plan (its architecture section, removed; updated where
+> later work superseded details);
 > ADR-10…ADR-17 record the decisions made in the multi-site refactor, in the
 > order they appear below. Each entry links to the code that implements it.
 
@@ -57,7 +58,7 @@ chain is `VISIONOS → IOS → ANDROID`, the first success is cached 10 min in
 `storage.session`. `VISIONOS` needs `visitorData` (from `ytcfg`, no cookies);
 `ANDROID` answers 403 on repeated requests, so it is the last resort. Media
 requests are made from the extension context (host permissions remove CORS).
-Note: the original PLAN.md wording was "`ANDROID`→`IOS`"; the chain and its
+Note: the original plan's wording was "`ANDROID`→`IOS`"; the chain and its
 order were revised during implementation and live-verification.
 
 Code: [`src/sites/youtube/innertube.js`](../src/sites/youtube/innertube.js),

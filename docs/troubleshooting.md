@@ -1,7 +1,7 @@
 # Troubleshooting
 
-> **Status:** current (phase 6, T6.3, 2026-12-15). Facts from `PLAN.md` §7
-> (risks) and §10 (known defects, to be merged here permanently) plus the
+> **Status:** current (phase 6, T6.3, 2026-12-15). Facts from the original
+> plan — its risk table and known defects (both sections removed) — plus the
 > operational pitfalls of `AGENTS.md` §13. The code is the source of truth.
 
 ## 1. Symptom → cause → what to do
@@ -41,7 +41,7 @@
 - **Status:** deferred by the user on 2026-12-12; the fix is a separate short
   session.
 
-## 3. Risks and mitigations (`PLAN.md` §7)
+## 3. Risks and mitigations
 
 | # | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|---|

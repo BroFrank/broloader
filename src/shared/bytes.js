@@ -7,7 +7,7 @@ const DEFAULT_UNITS = Object.freeze({ mib: 'МБ', gib: 'ГБ' });
 
 /**
  * Крупные размеры показываются целыми («118 МБ»), мелкие — с одним знаком
- * («5,4 МБ»): так подписи совпадают с эталоном из PLAN.md §2.4.
+ * («5,4 МБ»): так подписи совпадают с эталоном из docs/sites/youtube.md.
  * @param {number} bytes
  * @param {{ locale?: string, units?: { mib: string, gib: string } }} [options]
  * @returns {string}

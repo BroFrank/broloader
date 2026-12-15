@@ -121,4 +121,4 @@ Rules:
 
 Messages keep the `videoId` field name for now — it is the generic media
 identifier, not a YouTube one. Renaming to `mediaId` is a separate task due
-when the second site actually lands (see `TASKS.md` / `PLAN.md` boundaries).
+when the second site actually lands (see `TASKS.md`).

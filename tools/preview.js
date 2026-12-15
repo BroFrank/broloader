@@ -87,7 +87,7 @@ const stubScript = `
           const { kind, id } = message.payload || {};
           const list = kind === 'audio' ? AUDIO_PREVIEW : VIDEO_PREVIEW;
           const fmt = list.find((option) => option.id === id);
-          // Лимит параллельных задач, как в фоне (PLAN.md фаза 7).
+          // Лимит параллельных задач, как в фоне (AGENTS.md §6.2).
           if (jobs.size >= 2) {
             callback?.({
               ok: false,

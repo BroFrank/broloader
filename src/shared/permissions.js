@@ -1,4 +1,4 @@
-// Host permissions (PLAN.md фаза 8): паттерны из manifest host_permissions
+// Host permissions (docs/architecture.md): паттерны из manifest host_permissions
 // должны быть выданы, иначе фон не вытащит googlevideo и youtube.com, и
 // загрузки умрут сетевой ошибкой. Проверка поштучная: отчёт должен говорить,
 // какой именно паттерн не выдан, а не просто «что-то».
