@@ -67,6 +67,7 @@ test('реестр неизменяем', () => {
 const CORE_FILES = [
   'src/content/index.js',
   'src/background/index.js',
+  'src/background/app.js',
   'src/background/jobs.js',
   'src/popup/popup.js',
 ];

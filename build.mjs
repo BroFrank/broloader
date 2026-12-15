@@ -15,8 +15,8 @@ const RELEASE = process.argv.includes('--release');
 const BROWSERS = ['chrome', 'firefox'];
 
 // Точки входа esbuild: имя в dist -> исходник.
-// В dev фон и popup идут через *-dev обёртки (проводка расщепляется в T4.3/T4.4);
-// в release — напрямую.
+// Фон расщеплён (T4.3): index.js — проводка без журнала, index-dev.js —
+// плюс log-store и log-сообщения. Popup расщепляется в T4.4.
 const ENTRY_POINTS = RELEASE
   ? {
       background: 'src/background/index.js',
