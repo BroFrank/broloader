@@ -174,13 +174,21 @@
   - **Ворота:** `grep -rn "shared/innertube\|shared/url\|content/injector\|content/controls\|content/portal\|background/youtube-api\|background/formats\|background/picker" src test tools` пуст (кроме исторических комментариев, которые будут убраны в T6.5).
   - **Коммит:** `refactor(sites): youtube-код вынесен в src/sites/youtube`.
 
-- [ ] **T1.3. Проверить, что поведение не изменилось.**
+- [x] **T1.3. Проверить, что поведение не изменилось.** (2026-12-15)
   - `npm run build`, `npm test`, `npm run lint:firefox`.
   - `npm run preview`: контролы открываются, размеры на месте, портал в `body`.
   - Если доступен браузер — быстрый прогон `tools/firefox-check.mjs` или
     `tools/chromium-final.mjs` (полный прогон будет в T8.2).
   - **Ворота:** тесты/сборка/линт зелёные; в `dist/` нет старых путей.
   - **Коммит:** только если были правки после T1.2.
+  - Итог: build без warning'ов; 110/110 тестов; lint — 0 ошибок, 2 принятых
+    предупреждения (как на базовой линии). Preview (1440 px): блок из двух
+    контролов, размеры «· 118 МБ»/«· 5,4 МБ», режим full, портал — прямой
+    ребёнок `body`, список открывается/закрывается по Esc, клик вне работает.
+    `chromium-final.mjs --only widths,cold_spa,portal` (Brave) — 3/3 ok;
+    общий `ok:false` лишь потому, что partial-прогон не включает `report_ring`.
+    В `dist/` старых путей нет (только esbuild-комментарии с новыми).
+    Правок после T1.2 не потребовалось — отдельный коммит не делался.
 
 - [ ] **T1.4. Зафиксировать структуру в `docs/README.md` (заготовка).**
   - Создать `docs/README.md` с деревом каталогов и пометкой «будет дополнено в фазе 6».
