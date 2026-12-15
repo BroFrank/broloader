@@ -356,12 +356,32 @@
     скрыта, без единого `Runtime.exceptionThrown`. `probe_popup`
     (chromium-final, Brave) — ok: probe отвечает, ping соединён.
 
-- [ ] **T2.6. Тесты и документация границы.**
+- [x] **T2.6. Тесты и документация границы.** (2026-12-15)
   - `test/sites.test.js`, при необходимости `test/site-youtube.test.js`.
   - `docs/sites/adding-a-site.md` (можно заготовкой): контракт `metadata`,
     `background`, `content`, `parsePage`, `matches`, куда добавить сайт.
   - **Ворота:** `npm test`, `npm run build`, `npm run lint:firefox`.
   - **Коммит:** `refactor(sites): реестр сайтов и адаптер youtube`.
+  - Итог: `test/sites.test.js` расширен (12 тестов): проверка «ядро не
+    импортирует модули сайта напрямую» обобщена с content entry на все четыре
+    файла ядра (`content/index.js`, `background/index.js`, `background/jobs.js`,
+    `popup/popup.js`) и ловит multiline-импорты по `from`-строке; новые
+    инварианты — «у каждого available-сайта есть оба адаптера» (полный
+    контракт функций), «каждый match-паттерн сайта резолвится в этот сайт»
+    (сэмплер URL из паттерна: schemes/поддомен/путь), «content_scripts
+    манифеста инъектируются только страницы реестра» (образцы из
+    `manifests/base.json` против `getSiteForUrl` — дрейф манифеста и
+    реестра падает в тестах). `test/site-youtube.test.js`: `publicOptions`
+    добавлен в обязательный контракт фонового адаптера (его вызывает
+    `jobs.js` через адаптер). Создан `docs/sites/adding-a-site.md` (английский):
+    три шва границы, контракт записи реестра (`id/name/status/matches/parsePage`
+    + правила чистоты), таблицы фоновых и контентных адаптеров, шесть шагов
+    подключения нового сайта, заметка о совместимости `videoId`.
+    `docs/README.md` — раздел Documents со ссылкой на новый файл.
+    Продукт не менялся — записи в `CHANGELOG.md` нет (по правилу фазы 2:
+    перенос/адаптеры/тесты/доки). Ворота: build без warning'ов, 135/135
+    тестов, `web-ext lint` — 0 ошибок / 2 принятых предупреждения (как на
+    базовой линии).
 
 ---
 

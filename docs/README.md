@@ -46,6 +46,11 @@ docs/            this documentation (English); will grow in phase 6.
 PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 ```
 
+## Documents
+
+- [`sites/adding-a-site.md`](sites/adding-a-site.md) — the site boundary
+  contract: registry entry, background/content adapters, wiring a new site.
+
 ## Planned documents (phase 6)
 
 | File | Content |
@@ -53,7 +58,7 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 | `docs/architecture.md` | Extension contexts, message flow, job lifecycle, storage, permissions, site adapter, directory scheme |
 | `docs/decisions.md` | ADRs: past decisions and the ones made in this refactor |
 | `docs/sites/youtube.md` | DOM contract, measured modes, portal, InnerTube clients, sizes, limits |
-| `docs/sites/adding-a-site.md` | Contract for a new site: registry, background/content adapters, popup, docs, tests |
+| `docs/sites/adding-a-site.md` | ✅ exists — see above |
 | `docs/media/mp4-mux.md` | mp4box, faststart, 1 MiB chunks, 600 MB limit, fallback |
 | `docs/media/mp3.md` | decodeAudioData + lamejs, 44.1 kHz stereo, limits |
 | `docs/ui/content-controls.md` | Control states, keyboard, ARIA, modes, portal |

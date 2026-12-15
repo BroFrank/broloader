@@ -86,6 +86,7 @@ test('фоновый адаптер: весь контракт T2.2 экспор
     'isTooBig',
     'isMp3TooLong',
     'describeFormats',
+    'publicOptions',
     'defaultAudioId',
     'filenameTokens',
   ];
