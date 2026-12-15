@@ -1,8 +1,8 @@
 # BroLoader Documentation
 
-> **Status:** current (phase 6, T6.3, 2026-12-15). This page is the index:
+> **Status:** current (phase 6, T6.4, 2026-12-15). This page is the index:
 > repository layout, the document list and the reading order. All documents
-> except `docs/releases/` (T6.4) exist.
+> including `docs/releases/` exist.
 
 BroLoader is a local browser extension (Brave/Chrome and Firefox, Manifest V3)
 that adds two pill-shaped dropdowns to the YouTube watch page — video quality
@@ -50,7 +50,9 @@ icons/           16/32/48/128.png (generated from assets/logo/b2.png by tools/ma
 tools/           preview, measure-dom, firefox-check, chromium-final, icons,
                  verify-release (release-гас: журнал/DOM/удалённый код/размер)
 test/            node --test unit tests (formats, sizes, filenames, …)
-docs/            this documentation (English); releases/ — from T6.4.
+docs/            this documentation (English); releases/ — release archive
+                 (README.md — формат, 0.x.md — история 0.1.0–0.8.1,
+                 vX.Y.Z.md — заметки релизов);
                  docs/screenshots/ is temporary — removed in T6.5.
 PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 ```
@@ -81,12 +83,16 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
   verify:release, manual scenarios, artifacts.
 - [`troubleshooting.md`](troubleshooting.md) — symptoms, known defects
   (UUID filenames), risks, operational notes.
+- [`releases/README.md`](releases/README.md) — how releases are recorded: the
+  `Unreleased` changelog, the `vX.Y.Z.md` format, the release lifecycle.
+- [`releases/0.x.md`](releases/0.x.md) — the condensed history of versions
+  0.1.0–0.8.1 and the deviations from the original plan.
 
 ## Planned documents
 
 | File | Content |
 |---|---|
-| `docs/releases/0.x.md`, `docs/releases/README.md` | version history and release notes (T6.4) |
+| `docs/releases/vX.Y.Z.md` | per-release notes, written by the release commands (T7.1/T7.2) |
 
 ## Reading order
 
