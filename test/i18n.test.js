@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ruTable from '../_locales/ru/messages.json' with { type: 'json' };
+import enTable from '../_locales/en/messages.json' with { type: 'json' };
 
 // До импорта platform.js видит globalThis: имитируем chrome с немецким языком,
 // чтобы проверить путь «нет оверрайда — строки отдаёт браузер».
@@ -41,4 +43,27 @@ test('неизвестный оверрайд — откат на язык бр�
 test('неизвестный ключ в оверрайд-таблице — пустая строка', () => {
   setUiLanguage('ru');
   assert.equal(getMessage('noSuchKey'), '');
+});
+
+// Паритет локалей (T3.5): набор ключей ru/en обязан совпадать — иначе
+// строка одной из локалей молча превратится в пустоту на втором языке.
+test('паритет ru/en: одинаковый набор ключей, непустые строки, совпадающие плейсхолдеры', () => {
+  const ruKeys = Object.keys(ruTable).sort();
+  const enKeys = Object.keys(enTable).sort();
+  assert.deepEqual(enKeys, ruKeys, 'набор ключей ru/en разошёлся');
+
+  const placeholders = (entry) =>
+    Object.entries(entry.placeholders ?? {})
+      .map(([name, spec]) => `${name}=${spec.content}`)
+      .sort();
+
+  for (const key of ruKeys) {
+    assert.ok(ruTable[key].message, `пустая строка ru: ${key}`);
+    assert.ok(enTable[key].message, `пустая строка en: ${key}`);
+    assert.deepEqual(
+      placeholders(enTable[key]),
+      placeholders(ruTable[key]),
+      `плейсхолдеры разошлись: ${key}`,
+    );
+  }
 });

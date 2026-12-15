@@ -35,6 +35,14 @@
 
 ### Удалено
 
+- Локали ru/en: ключи удалённых YouTube-настроек (`popupSettingsTitle`,
+  `popupSettingsDefaultVideo`, `popupSettingsDefaultAudio`, `popupSettingsTemplate`,
+  `popupSettingsTemplateHint`, `popupSettingsFolderHint`, `popupSettingsLanguage`,
+  `popupSettingsSaved`, `popupLanguageBrowser`) и висячий `popupHint` старого
+  popup. Дисклеймер больше не упоминает настройки: «Все данные остаются на
+  этой машине» / «All data stays on this machine» (T3.5). Тест паритета в
+  `test/i18n.test.js`: набор ключей ru/en совпадает, строки непусты,
+  плейсхолдеры одинаковы.
 - Настройки YouTube (`src/shared/settings.js`, `storage.sync`): язык интерфейса
   теперь только язык браузера, шаблон имени файла — единственный дефолтный
   `{title} [{videoId}] {quality}.{ext}`. Память последнего выбора качества
@@ -43,7 +51,7 @@
   он снова становится значением по умолчанию. `AUDIO_BITRATES`/`DEFAULT_AUDIO_ID`
   переехали в `src/sites/youtube/constants.js`; прогрев/подписка в фоне убраны,
   `getSettings`/`setSettings`/`onSettingsChange` больше не используются
-  (T3.4; ключи ru/en для удалённых настроек — чистка в T3.5).
+  (T3.4; ключи ru/en для удалённых настроек — чистка в T3.5, выполнена).
 
 ### Исправлено
 
