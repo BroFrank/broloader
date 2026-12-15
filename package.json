@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "build:release": "node build.mjs --release",
     "dev": "node build.mjs --watch",
     "icons": "node tools/make-icons.mjs",
     "qr": "node tools/make-qr.mjs",

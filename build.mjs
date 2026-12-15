@@ -1,24 +1,38 @@
 #!/usr/bin/env node
 // Сборка расширения: один код — два манифеста (chrome + firefox).
 // Каталог dist/ — артефакт, правится только этой сборкой.
+// Два режима (T4.2): dev (`npm run build`) — журнал и диагностика включены;
+// release (`npm run build:release`) — журнал подменяется no-op'ами,
+// локации режутся без diagnostics-only ключей.
 import { context } from 'esbuild';
-import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const WATCH = process.argv.includes('--watch');
+const RELEASE = process.argv.includes('--release');
 const BROWSERS = ['chrome', 'firefox'];
 
 // Точки входа esbuild: имя в dist -> исходник.
-const ENTRY_POINTS = {
-  background: 'src/background/index.js',
-  content: 'src/content/index.js',
-  popup: 'src/popup/popup.js',
-  offscreen: 'src/offscreen/offscreen.js',
-};
+// В dev фон и popup идут через *-dev обёртки (проводка расщепляется в T4.3/T4.4);
+// в release — напрямую.
+const ENTRY_POINTS = RELEASE
+  ? {
+      background: 'src/background/index.js',
+      content: 'src/content/index.js',
+      popup: 'src/popup/popup.js',
+      offscreen: 'src/offscreen/offscreen.js',
+    }
+  : {
+      background: 'src/background/index-dev.js',
+      content: 'src/content/index.js',
+      popup: 'src/popup/popup-dev.js',
+      offscreen: 'src/offscreen/offscreen.js',
+    };
 
 // Статика копируется как есть: имя в dist -> путь в репозитории.
+// _locales копируется отдельно (writeLocales): в release без diagnostics-only ключей.
 const STATIC_FILES = [
   ['src/popup/popup.html', 'popup.html'],
   ['src/popup/popup.css', 'popup.css'],
@@ -26,8 +40,45 @@ const STATIC_FILES = [
   ['src/sites/youtube/content/style.css', 'content.css'],
   ['icons', 'icons'],
   ['assets/qr', 'qr'],
-  ['_locales', '_locales'],
 ];
+
+// В release журнал заменяется no-op'ами: те же экспорты, storage и сообщения
+// не трогаются (AGENTS.md §10.1). Алиас ищем по относительному пути импортированного
+// модуля, а не по сигнатуре импорта: потребители пишут его по-разному
+// ('../shared/log.js', '../../shared/log.js', './log-store.js').
+const RELEASE_ALIASES = [
+  ['src/shared/log.js', 'src/diagnostics/noop.js'],
+  ['src/background/log-store.js', 'src/diagnostics/store-noop.js'],
+];
+
+function releaseAliasPlugin() {
+  return {
+    name: 'broloader-release-aliases',
+    setup(build) {
+      build.onResolve({ filter: /^\.{1,2}\// }, (args) => {
+        const abs = path.resolve(args.resolveDir, args.path);
+        const rel = path.relative(ROOT, abs).split(path.sep).join('/');
+        const target = RELEASE_ALIASES.find(([from]) => from === rel);
+        return target ? { path: path.join(ROOT, target[1]) } : null;
+      });
+    },
+  };
+}
+
+// Ключи локалей, которые имеет смысл только вместе с журналом:
+// в release-архиве не должно быть даже их строк (T4.2).
+const DIAGNOSTIC_KEY_PREFIXES = [
+  'popupDiagnostics',
+  'popupVerbose',
+  'popupProbe',
+  'popupReport',
+  'popupLog',
+  'popupPing',
+];
+const DIAGNOSTIC_KEYS_EXACT = ['popupDownloadReport', 'popupCopyReport', 'popupClearLogs'];
+
+const isDiagnosticKey = (key) =>
+  DIAGNOSTIC_KEYS_EXACT.includes(key) || DIAGNOSTIC_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
 
 const isPlainObject = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -93,6 +144,29 @@ function manifestPaths(manifest) {
   return files.filter((file) => typeof file === 'string');
 }
 
+// Локации: dev — как есть; release — без diagnostics-only ключей, чтобы
+// архив не содержал даже строк журнала. Паритет ключей ru/en сохраняется:
+// фильтр применяется к обоим локалям одинаково.
+async function writeLocales(outDir) {
+  const srcDir = path.join(ROOT, '_locales');
+  const outDirLocales = path.join(outDir, '_locales');
+  for (const locale of await readdir(srcDir)) {
+    const messages = JSON.parse(
+      await readFile(path.join(srcDir, locale, 'messages.json'), 'utf8'),
+    );
+    const filtered = RELEASE
+      ? Object.fromEntries(
+          Object.entries(messages).filter(([key]) => !isDiagnosticKey(key)),
+        )
+      : messages;
+    await mkdir(path.join(outDirLocales, locale), { recursive: true });
+    await writeFile(
+      path.join(outDirLocales, locale, 'messages.json'),
+      `${JSON.stringify(filtered, null, 2)}\n`,
+    );
+  }
+}
+
 async function writeStatic(browser, manifestJson) {
   const outDir = path.join(ROOT, 'dist', browser);
   await mkdir(outDir, { recursive: true });
@@ -100,6 +174,7 @@ async function writeStatic(browser, manifestJson) {
   for (const [from, to] of STATIC_FILES) {
     await cp(path.join(ROOT, from), path.join(outDir, to), { recursive: true });
   }
+  await writeLocales(outDir);
 
   const missing = [];
   for (const file of manifestPaths(JSON.parse(manifestJson))) {
@@ -152,7 +227,8 @@ async function main() {
       sourcemap: WATCH ? 'inline' : false,
       legalComments: 'none',
       logLevel: 'warning',
-      plugins: [staticPlugin(browser, manifestJson)],
+      define: { __BROLOADER_DEV__: JSON.stringify(!RELEASE) },
+      plugins: RELEASE ? [releaseAliasPlugin(), staticPlugin(browser, manifestJson)] : [staticPlugin(browser, manifestJson)],
     });
 
     if (WATCH) {
@@ -161,7 +237,7 @@ async function main() {
     } else {
       await ctx.rebuild();
       await ctx.dispose();
-      console.log(`[broloader] ${browser}: dist/${browser} готов (v${version})`);
+      console.log(`[broloader] ${browser}: dist/${browser} готов (v${version}, ${RELEASE ? 'release' : 'dev'})`);
     }
   }
 
