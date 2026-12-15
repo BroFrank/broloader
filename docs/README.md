@@ -1,9 +1,8 @@
 # BroLoader Documentation
 
-> **Status:** current (phase 6, T6.2, 2026-12-15). This page is the index:
-> repository layout, the document list and the reading order. The detailed
-> documents are completed in phase 6 (T6.3, see `../TASKS.md`); entries
-> marked *planned* do not exist yet.
+> **Status:** current (phase 6, T6.3, 2026-12-15). This page is the index:
+> repository layout, the document list and the reading order. All documents
+> except `docs/releases/` (T6.4) exist.
 
 BroLoader is a local browser extension (Brave/Chrome and Firefox, Manifest V3)
 that adds two pill-shaped dropdowns to the YouTube watch page — video quality
@@ -51,7 +50,7 @@ icons/           16/32/48/128.png (generated from assets/logo/b2.png by tools/ma
 tools/           preview, measure-dom, firefox-check, chromium-final, icons,
                  verify-release (release-гас: журнал/DOM/удалённый код/размер)
 test/            node --test unit tests (formats, sizes, filenames, …)
-docs/            this documentation (English); will grow in phase 6.
+docs/            this documentation (English); releases/ — from T6.4.
                  docs/screenshots/ is temporary — removed in T6.5.
 PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 ```
@@ -72,24 +71,22 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
   faststart, limits, fast path and fallbacks.
 - [`media/mp3.md`](media/mp3.md) — decodeAudioData + lamejs pipeline,
   normalization, the 2 h limit, sizes.
+- [`ui/content-controls.md`](ui/content-controls.md) — the two pills: states,
+  keyboard, ARIA, measured modes, portal, pill height, list order.
+- [`ui/popup.md`](ui/popup.md) — popup screens: description, sites, fallback
+  download, permissions, donate, dev diagnostics.
+- [`build.md`](build.md) — dev vs release builds, manifests, entries,
+  static files, budget, icons and QR.
+- [`testing.md`](testing.md) — unit tests, preview stand, browser checks,
+  verify:release, manual scenarios, artifacts.
+- [`troubleshooting.md`](troubleshooting.md) — symptoms, known defects
+  (UUID filenames), risks, operational notes.
 
-## Planned documents (phase 6)
+## Planned documents
 
 | File | Content |
 |---|---|
-| `docs/architecture.md` | ✅ exists — see above |
-| `docs/decisions.md` | ✅ exists — see above |
-| `docs/sites/youtube.md` | ✅ exists — see above |
-| `docs/sites/adding-a-site.md` | ✅ exists — see above |
-| `docs/media/mp4-mux.md` | ✅ exists — see above |
-| `docs/media/mp3.md` | ✅ exists — see above |
-| `docs/ui/content-controls.md` | Control states, keyboard, ARIA, modes, portal |
-| `docs/ui/popup.md` | Popup screens, fallback download, diagnostics |
-| `docs/build.md` | build vs build:release, manifests, static files, budget, icons |
-| `docs/logging.md` | ✅ exists — see above |
-| `docs/testing.md` | Unit tests, preview, browser checks, verify:release, manual cases |
-| `docs/troubleshooting.md` | Known risks and defects |
-| `docs/releases/` | Version history and release notes |
+| `docs/releases/0.x.md`, `docs/releases/README.md` | version history and release notes (T6.4) |
 
 ## Reading order
 
@@ -98,4 +95,8 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 3. This file — the index and the repository tree.
 4. [`architecture.md`](architecture.md) — how the extension is put together.
 5. [`decisions.md`](decisions.md) — why it is put together this way.
-6. Site, media, UI, build, testing documents as they land in phase 6.
+6. [`ui/content-controls.md`](ui/content-controls.md) and
+   [`ui/popup.md`](ui/popup.md) — the two interfaces.
+7. [`build.md`](build.md), [`testing.md`](testing.md),
+   [`troubleshooting.md`](troubleshooting.md) — how it is built, checked and
+   debugged.

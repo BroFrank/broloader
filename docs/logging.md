@@ -1,7 +1,9 @@
 # Logging (dev-only journal)
 
-> **Status:** stub (phase 4, T4.6). The full specification is `AGENTS.md`
-> §10.1 (Russian); this page fixes the shape of the mechanism.
+> **Status:** current (phase 6, T6.3, 2026-12-15). Code: `src/diagnostics/`,
+> facades `src/shared/log.js` and `src/background/log-store.js`; tests
+> `test/log.test.js`, `test/log-noop.test.js`, `test/locales.test.js`. The
+> Russian summary is `AGENTS.md` §10.1; the code is the source of truth.
 
 ## Dev-only
 
@@ -66,9 +68,28 @@ flag; the popup can also read `storage.local` directly, so the report survives
 a sleeping background. Messages: `LOG_APPEND`, `LOG_FLUSH`, `GET_REPORT`,
 `CLEAR`.
 
-## Sentinel events
+## Events
 
-`ui.anchor_missing`, `ui.retry_exhausted` (controls never appeared on a page
-with a `videoId`), `job.stalled` (25 s without progress), `popup.probe` /
-`popup.probe_failed` (content script not answering), `save.interrupted`
-(downloads API failure).
+Events are named `<scope>.<event>`; the main scopes:
+
+| Scope | Examples |
+|---|---|
+| `ui` | `mounted`, `state`, `select`, `start`, `cancel`, `formats`, `formats_error`, `mode`, `job_restore`, `job_error`, `job_done`, `permissions_request`, `anchor_missing`, `retry_exhausted` |
+| `content` | `boot`, `unhandled_error`, `unhandled_rejection` |
+| `bg` | `boot`, `installed`, `startup`, `suspend`, `permissions`, `unhandled_*` |
+| `popup` | `probe`, `probe_failed`, `report_downloaded`, `report_copied`, `logs_cleared`, `verbose`, `permissions_*`, `formats_failed` |
+| `innertube` | `visitor`, `visitor_failed`, `client_fail`, `muxed_topup`, `topup_fail` |
+| `player` | `cache_hit`, `cache_skip`, `resolved` |
+| `job` | `run`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `error` |
+| `net` / `fetch` | `chunk_retry`, `start`, `done` |
+| `mux` / `mp3` | `start`, `stream_done`, `done`, `decoded`, `task_failed` |
+| `save` | `start`, `complete`, `interrupted`, `no_id` |
+| `offscreen` | `task`, `task_failed`, `unhandled_*` |
+| `i18n` | `missing_key` |
+
+Sentinel events (things that should not happen but are watched):
+`ui.anchor_missing` and `ui.retry_exhausted` (the controls never appeared on a
+page with a `videoId`; polling does not run on the home page or Shorts),
+`job.stalled` (25 s without progress), `popup.probe` / `popup.probe_failed`
+(the content script does not answer), `save.interrupted` (downloads API
+failure).
