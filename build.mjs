@@ -78,8 +78,22 @@ const DIAGNOSTIC_KEY_PREFIXES = [
 ];
 const DIAGNOSTIC_KEYS_EXACT = ['popupDownloadReport', 'popupCopyReport', 'popupClearLogs'];
 
-const isDiagnosticKey = (key) =>
+// Экспорт — для тестов (test/locales.test.js): фильтр проверяется тем же
+// кодом, что и сборка, — расхождение поймано здесь, а не в браузере.
+export const isDiagnosticKey = (key) =>
   DIAGNOSTIC_KEYS_EXACT.includes(key) || DIAGNOSTIC_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+
+/**
+ * Таблица локалей без diagnostics-only ключей (writeLocales,
+ * releaseLocalesPlugin и тесты используют одну и ту же функцию).
+ * @param {Record<string, { message: string }>} messages
+ * @returns {Record<string, { message: string }>}
+ */
+export function filterDiagnosticKeys(messages) {
+  return Object.fromEntries(
+    Object.entries(messages).filter(([key]) => !isDiagnosticKey(key)),
+  );
+}
 
 // Локали, вшитые в бандлы: shared/i18n.js импортирует _locales JSON прямо,
 // и esbuild инлайнит таблицу в каждый бандл (content, popup). В release
@@ -92,10 +106,7 @@ function releaseLocalesPlugin() {
     setup(build) {
       build.onLoad({ filter: /_locales\/(ru|en)\/messages\.json$/ }, async (args) => {
         const messages = JSON.parse(await readFile(args.path, 'utf8'));
-        const filtered = Object.fromEntries(
-          Object.entries(messages).filter(([key]) => !isDiagnosticKey(key)),
-        );
-        return { contents: JSON.stringify(filtered), loader: 'json' };
+        return { contents: JSON.stringify(filterDiagnosticKeys(messages)), loader: 'json' };
       });
     },
   };
@@ -175,11 +186,7 @@ async function writeLocales(outDir) {
     const messages = JSON.parse(
       await readFile(path.join(srcDir, locale, 'messages.json'), 'utf8'),
     );
-    const filtered = RELEASE
-      ? Object.fromEntries(
-          Object.entries(messages).filter(([key]) => !isDiagnosticKey(key)),
-        )
-      : messages;
+    const filtered = RELEASE ? filterDiagnosticKeys(messages) : messages;
     await mkdir(path.join(outDirLocales, locale), { recursive: true });
     await writeFile(
       path.join(outDirLocales, locale, 'messages.json'),
@@ -269,7 +276,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error('[broloader] сборка упала:', error);
-  process.exit(1);
-});
+// CLI-обвязка под guard'ом (как в tools/verify-release.mjs): модуль можно
+// импортировать из тестов (test/locales.test.js), не запуская сборку.
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main().catch((error) => {
+    console.error('[broloader] сборка упала:', error);
+    process.exit(1);
+  });
+}

@@ -56,6 +56,8 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 
 - [`sites/adding-a-site.md`](sites/adding-a-site.md) — the site boundary
   contract: registry entry, background/content adapters, wiring a new site.
+- [`logging.md`](logging.md) — the dev-only journal: dev/release split, ring
+  buffer, redaction, report, sentinel events.
 
 ## Planned documents (phase 6)
 
@@ -70,7 +72,7 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 | `docs/ui/content-controls.md` | Control states, keyboard, ARIA, modes, portal |
 | `docs/ui/popup.md` | Popup screens, fallback download, diagnostics |
 | `docs/build.md` | build vs build:release, manifests, static files, budget, icons |
-| `docs/logging.md` | Dev-only journal, ring buffer, redaction, report |
+| `docs/logging.md` | ✅ exists — see above |
 | `docs/testing.md` | Unit tests, preview, browser checks, verify:release, manual cases |
 | `docs/troubleshooting.md` | Known risks and defects |
 | `docs/releases/` | Version history and release notes |
