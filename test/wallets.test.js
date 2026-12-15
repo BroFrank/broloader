@@ -70,3 +70,73 @@ test('assets/qr: файлы существуют, валидны и без вн�
     assert.ok(!withoutNamespace.includes('url('), `${wallet.id}: нет url()`);
   }
 });
+
+// Каноничность адресов — независимо от таблицы §1.4: ловит опечатку в самом адресе.
+// SOL — base58 без контрольной суммы (проверяем round-trip и каноничность),
+// BTC — bech32 с контрольной суммой (BIP-173). У ETH контрольной суммы в этом
+// смысле нет (EIP-55 регистр сверяется в ручном прогоне по blockscout).
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const BECH32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+
+function base58Decode(str) {
+  let num = 0n;
+  for (const ch of str) {
+    const idx = B58.indexOf(ch);
+    assert.ok(idx >= 0, `base58: символ ${ch} вне алфавита`);
+    num = num * 58n + BigInt(idx);
+  }
+  let hex = num.toString(16);
+  if (hex.length % 2) hex = '0' + hex;
+  const bytes = [];
+  for (let i = 0; i < str.length && str[i] === '1'; i += 1) bytes.push(0);
+  for (const b of Buffer.from(hex, 'hex')) bytes.push(b);
+  return Buffer.from(bytes);
+}
+
+function base58Encode(bytes) {
+  let num = BigInt(`0x${bytes.toString('hex') || '0'}`);
+  let out = '';
+  while (num > 0n) {
+    out = B58[Number(num % 58n)] + out;
+    num /= 58n;
+  }
+  for (const b of bytes) {
+    if (b === 0) out = '1' + out;
+    else break;
+  }
+  return out || '1';
+}
+
+function bech32ChecksumOk(address) {
+  const lower = address.toLowerCase();
+  const sep = lower.lastIndexOf('1');
+  if (sep < 1) return false;
+  const hrp = lower.slice(0, sep);
+  const data = [...lower.slice(sep + 1)].map((c) => BECH32.indexOf(c));
+  if (data.some((d) => d < 0)) return false;
+  const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  const values = [...hrp].map((c) => c.charCodeAt(0) >> 5)
+    .concat(0, [...hrp].map((c) => c.charCodeAt(0) & 31), data);
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i += 1) chk ^= (top >>> i) & 1 ? gen[i] : 0;
+  }
+  return chk === 1;
+}
+
+test('адреса каноничны: SOL base58 round-trip, BTC bech32 checksum', () => {
+  const sol = WALLETS.find((w) => w.id === 'solana');
+  const btc = WALLETS.find((w) => w.id === 'bitcoin');
+  const eth = WALLETS.find((w) => w.id === 'ethereum');
+
+  const solBytes = base58Decode(sol.address);
+  assert.equal(solBytes.length, 32, 'solana: адрес — 32 байта');
+  assert.equal(base58Encode(solBytes), sol.address, 'solana: адрес каноничен');
+
+  assert.ok(bech32ChecksumOk(btc.address), 'bitcoin: bech32 checksum сходится');
+  assert.ok(!bech32ChecksumOk(`${btc.address.slice(0, -1)}q`), 'bitcoin: испорченный адрес не проходит');
+
+  assert.match(eth.address, /^0x[0-9a-fA-F]{40}$/, 'ethereum: 20 байт в hex');
+});
