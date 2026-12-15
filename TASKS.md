@@ -828,13 +828,51 @@ preference, но не как пользовательскую настройку
     HTTP 403 от googlevideo.com на чанке 1 МиБ — антибот, не проводка:
     отмена отработала штатно `CANCELLED` → `idle` → повтор).
 
-- [ ] **T4.4. Разделить popup entry.**
+- [x] **T4.4. Разделить popup entry.** (2026-12-15)
   - `src/popup/popup.js` — release: описание, сайты, fallback-скачивание, донат,
     permissions, версия. Без диагностики, ping, отчётов, verbose.
   - `src/popup/popup-dev.js` — импортирует `popup.js`, затем монтирует диагностику:
     `#diagnostics-slot`, флаг verbose, probe, report, copy, clear, ping.
   - HTML общий: пустой `#diagnostics-slot`; release его не заполняет.
   - **Ворота:** в release-сборке нет `popupDiagnostics`, `broloader-log`, `LOG_APPEND`.
+  - Итог: `popup.js` — release-вход: импорт и монтаж `diagnostics.js` убраны,
+    `detectSite` экспортируется — dev-entry передаёт его в `mountDiagnostics`
+    через options, поэтому диагностика о конкретном сайте не знает.
+    `popup-dev.js`: `import { detectSite } from './popup.js'` +
+    `mountDiagnostics(diagnosticsSlot, { detectSite })` — слот, verbose, probe,
+    отчёт, копирование, очистка и пинг живут только в dev. Порядок монтажа не
+    важен: секции независимы, diag-узлы переводятся `i18nText` при создании.
+    `initLogging({ context: 'popup' })` остался в `popup.js` — лог-вызовы прав и
+    форматов часть общей проводки; в release фасад подменяет noop-алиас.
+    Вторая находка гейта: `shared/i18n.js` вшивает JSON-таблицы `_locales` в
+    каждый бандл, поэтому `popupDiagnostics*`/`popupVerbose*` оставались в
+    release не только в коде диагностики, но и в `popup.js`/`content.js` через
+    таблицы. Добавлен `releaseLocalesPlugin()` (build.mjs, только RELEASE):
+    onLoad режет вшитые таблицы тем же `isDiagnosticKey`, что и копируемые
+    `_locales` — фильтр один, паритет ru/en сохраняется. `docs/README.md`:
+    дерево popup — release/dev-входы. CHANGELOG: записи нет (по аналогии с
+    T4.2/T4.3: расщепление — инфраструктура; запись фазы — T4.6). Ворота:
+    build и build:release без warning'ов; 144/144 тестов; `web-ext lint` —
+    0 ошибок / 2 принятых предупреждения; в release-dist (chrome+firefox, все
+    бандлы и локали) — 0 вхождений `popupDiagnostics`, `broloader-log`,
+    `log_append`, `LOG_APPEND`, `get_log_report`, `clear_logs`, `popupVerbose`,
+    `popupProbe`, `popupReport`, `popupPing`, `popupLog`,
+    `popupDownloadReport`, `popupCopyReport`, `popupClearLogs`, `log:head`,
+    `log:chunk:`, `log:errors`, `verbose` (регистронезависимо); паритет
+    локалей — release 72/72, исходники 98/98; `innerHTML`/`eval(`/`new
+    Function` в dist — 0; dev-бандл, наоборот, диагностику содержит
+    (`popupDiagnostics` — 8, `log_append` — 1). Живые прогоны:
+    `npm run test:popup` — ok (dev-popup: скачивание, донат, слот, ширины
+    320–400, нуль исключений); Brave headless (CDP) `chromium-final --only
+    probe_popup` — ok (dev-entry монтирует диагностику: probe «Content script
+    responds… marker ✓», ping «Connected. Background v0.8.1»; общий ok:false
+    лишь потому, что partial-прогон не включает report_ring); одноразовый
+    smoke release-popup (Brave headless, dist/chrome release, видео
+    dcKxYScvUsU): главный экран жив — список сайтов (YouTube), версия,
+    локализованное описание, запасное скачивание наполнено (видео 6 / аудио 4
+    пункта), `#diagnostics-slot` пуст, `#ping`/`#probe` нет, ни одного
+    raw-ключа i18n, исключений нет — ok; скриншот
+    `dist/screenshots/t4.4-release-popup.png`.
 
 - [ ] **T4.5. Инструмент проверки release-сборки.**
   - `tools/verify-release.mjs`:

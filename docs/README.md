@@ -29,7 +29,8 @@ src/
                  store-noop.js — no-op версии для release-сборки (T4.2);
                  фасады-реэкспорты: shared/log.js, background/log-store.js
   offscreen/     offscreen document (Chrome): MP3 encoding, MP4 muxing
-  popup/         browser action popup: fallback download, diagnostics
+  popup/         browser action popup: fallback download, donate; release
+                 entry popup.js, dev entry popup-dev.js (+ diagnostics)
   shared/        platform, messaging, bytes, filename, i18n, …
   sites/
     index.js     site registry: metadata + pure functions (popup source)
