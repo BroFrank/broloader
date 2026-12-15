@@ -1,9 +1,9 @@
 # BroLoader Documentation
 
-> **Status: stub.** The full documentation index is built in phase 6 of the
-> refactor (see `TASKS.md`, T6.1–T6.3). This page only fixes the repository
-> layout so code and docs stop drifting apart. It will be expanded and
-> completed later.
+> **Status:** current (phase 6, T6.1, 2026-12-15). This page is the index:
+> repository layout, the document list and the reading order. The detailed
+> documents are completed in phase 6 (T6.2–T6.3, see `../TASKS.md`); entries
+> marked *planned* do not exist yet.
 
 BroLoader is a local browser extension (Brave/Chrome and Firefox, Manifest V3)
 that adds two pill-shaped dropdowns to the YouTube watch page — video quality
@@ -20,7 +20,8 @@ CHANGELOG.md     Keep a Changelog; release entries go to docs/releases/
 build.mjs        esbuild build: dev → dist/chrome + dist/firefox
 manifests/       base.json + chrome/firefox overrides (version from package.json)
 src/
-  background/    service worker / background page: jobs, download, mux, mp3,
+  background/    app.js — общая проводка; точки входа index.js (release) и
+                 index-dev.js (dev, + журнал); jobs, download, mux, mp3,
                  keep-alive; sites.js — реестр фоновых адаптеров
   content/       content script entry (mounts the site content adapter);
                  sites.js — реестр контентных адаптеров
@@ -57,6 +58,10 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 
 ## Documents
 
+- [`architecture.md`](architecture.md) — contexts, message channel, job
+  lifecycle, storage, permissions, site boundary, directory scheme.
+- [`decisions.md`](decisions.md) — ADRs: platform, media, UI, runtime state
+  and the refactor decisions, each linked to its code.
 - [`sites/adding-a-site.md`](sites/adding-a-site.md) — the site boundary
   contract: registry entry, background/content adapters, wiring a new site.
 - [`logging.md`](logging.md) — the dev-only journal: dev/release split, ring
@@ -66,8 +71,8 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 
 | File | Content |
 |---|---|
-| `docs/architecture.md` | Extension contexts, message flow, job lifecycle, storage, permissions, site adapter, directory scheme |
-| `docs/decisions.md` | ADRs: past decisions and the ones made in this refactor |
+| `docs/architecture.md` | ✅ exists — see above |
+| `docs/decisions.md` | ✅ exists — see above |
 | `docs/sites/youtube.md` | DOM contract, measured modes, portal, InnerTube clients, sizes, limits |
 | `docs/sites/adding-a-site.md` | ✅ exists — see above |
 | `docs/media/mp4-mux.md` | mp4box, faststart, 1 MiB chunks, 600 MB limit, fallback |
@@ -82,6 +87,9 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 
 ## Reading order
 
-1. `../AGENTS.md` — hard invariants and rules.
-2. `../TASKS.md` — current tasks.
-3. This file (after phase 6) — the full index above.
+1. `../AGENTS.md` — hard invariants and rules (Russian).
+2. `../TASKS.md` — current tasks (Russian).
+3. This file — the index and the repository tree.
+4. [`architecture.md`](architecture.md) — how the extension is put together.
+5. [`decisions.md`](decisions.md) — why it is put together this way.
+6. Site, media, UI, build, testing documents as they land in phase 6.

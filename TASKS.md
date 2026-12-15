@@ -1036,13 +1036,36 @@ preference, но не как пользовательскую настройку
 **Цель:** `docs/` — полная английская документация; `PLAN.md` удалён; скриншоты удалены;
 все ссылки в README/коде ведут в `docs/`, а не в фазы.
 
-- [ ] **T6.1. Создать структуру `docs/`.**
+- [x] **T6.1. Создать структуру `docs/`.** (2026-12-15)
   - `docs/README.md` — индекс, краткое описание, порядок чтения.
   - `docs/architecture.md` — контексты расширения, поток сообщений, жизненный цикл задачи,
     storage, permissions, site adapter, схема каталогов.
   - `docs/decisions.md` — ADR-1…ADR-9 из `PLAN.md` §3 + новые решения этой работы
     (release-команды, dev-only логи, popup, site registry).
   - **Ворота:** каждый файл имеет заголовок, дату/статус, ссылки на код.
+  - Итог: `docs/README.md` переведён из stub в индекс (status: current, T6.1):
+    раздел Documents дополнен `architecture.md` и `decisions.md`, таблица
+    Planned помечена ✅, порядок чтения расширен до шести шагов; дерево
+    `src/background/` уточнено (app.js — общая проводка, index.js/index-dev.js —
+    точки входа release/dev). Создан `docs/architecture.md` (английский):
+    диаграмма контекстов (content/background/offscreen/popup), разделы —
+    execution contexts, message flow (единый канал, `PLAYER_FETCH` из
+    контекста страницы, троттлинг прогресса 250 мс), job lifecycle
+    (состояния, лимиты, fallback, watchdog, keep-alive Firefox), storage
+    (session: `jobs` и кэш player; local: `youtube:prefs` и кольцо журнала;
+    sync не используется), permissions (состав манифестов, CSP, запрос прав
+    через фон), site boundary (три шва), схема каталогов. Создан
+    `docs/decisions.md`: ADR-1…ADR-9 из `PLAN.md` §3 (ADR-4 уточнён — фактическая
+    цепочка `VISIONOS → IOS → ANDROID`, отмечено расхождение с планом) + восемь
+    новых решений рефакторинга ADR-10…ADR-17 (иконки из `assets/logo/b2.png`
+    через sharp; нет `innerHTML` — Trusted Types; порядок аудио и внутренняя
+    preference; реестр сайтов и адаптеры; dev-only журнал; popup-витрина и
+    удаление настроек; QR — локальные SVG без рантайм-библиотеки; релизный
+    цикл тегов и команд `/release`/`/release_patch`). Каждый ADR — контекст,
+    решение и ссылка на код. Продукт не менялся — записи в `CHANGELOG.md` нет.
+    Ворота: скриптовая проверка всех относительных ссылок трёх документов —
+    битых нет (запланированные файлы фазы 7 — code spans, не ссылки);
+    `npm run build` без warning'ов; 150/150 тестов.
 
 - [ ] **T6.2. Перенести факты по YouTube и медиа.**
   - `docs/sites/youtube.md`:
