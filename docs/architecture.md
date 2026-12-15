@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** current (phase 6, T6.1, 2026-12-15). Describes the code as it
+> **Status:** current (phase 6, T6.2, 2026-12-15). Describes the code as it
 > stands on branch `refactor/multi-site`. Hard invariants and rules live in
 > `../AGENTS.md` (Russian); task history in `../TASKS.md`.
 
@@ -206,6 +206,10 @@ lives in [`docs/logging.md`](logging.md).
 - [`README.md`](README.md) — index and repository tree.
 - [`decisions.md`](decisions.md) — why the architecture is the way it is.
 - [`sites/adding-a-site.md`](sites/adding-a-site.md) — the site contract.
+- [`sites/youtube.md`](sites/youtube.md) — YouTube facts: DOM, modes, portal,
+  InnerTube chain, sizes, limits.
+- [`media/mp4-mux.md`](media/mp4-mux.md) — chunked fetch and MP4 muxing.
+- [`media/mp3.md`](media/mp3.md) — the MP3 transcode pipeline.
 - [`logging.md`](logging.md) — the dev-only journal.
-- `sites/youtube.md`, `media/*`, `ui/*`, `build.md`, `testing.md`,
-  `troubleshooting.md` — planned in phase 6 (T6.2–T6.3).
+- `ui/*`, `build.md`, `testing.md`, `troubleshooting.md` — planned in phase 6
+  (T6.3).

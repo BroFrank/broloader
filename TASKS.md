@@ -1067,7 +1067,7 @@ preference, но не как пользовательскую настройку
     битых нет (запланированные файлы фазы 7 — code spans, не ссылки);
     `npm run build` без warning'ов; 150/150 тестов.
 
-- [ ] **T6.2. Перенести факты по YouTube и медиа.**
+- [x] **T6.2. Перенести факты по YouTube и медиа.** (2026-12-15)
   - `docs/sites/youtube.md`:
     DOM-контракт `ytd-watch-metadata`/`#top-level-buttons-computed`, режимы по замеру,
     портал, InnerTube-клиенты `VISIONOS → IOS → ANDROID`, `visitorData`, заголовки,
@@ -1077,6 +1077,27 @@ preference, но не как пользовательскую настройку
   - `docs/media/mp4-mux.md`: mp4box, faststart, чанки 1 МиБ, 600 МБ, fallback.
   - `docs/media/mp3.md`: decodeAudioData + lamejs, 44,1 кГц/stereo, 2 ч, лимиты.
   - **Ворота:** факты из `PLAN.md` §2.2–2.6 сохранены; нет ссылок на удалённые скриншоты.
+  - Итог: создан `docs/sites/youtube.md` (английский): разбор URL (Shorts
+    игнорируются), DOM-контракт `ytd-watch-metadata`/`#top-level-buttons-computed`
+    с проверкой видимости и fallback'ями, режимы по самозамеру (замеры 298/394 px
+    при 1440 и 139 px при 878, таблица ширин full/compact), портал (`overflow:
+    hidden auto` у `ytd-menu-renderer`), цепочка InnerTube `VISIONOS → IOS →
+    ANDROID` (таблица клиентов, `visitorData` из ytcfg, заголовки, негативный
+    кэш 3 мин, muxed top-up с `noRange`), выбор форматов пикером, эталонные
+    размеры `dcKxYScvUsU`, лимиты (600 МБ, 2 ч MP3, 2 задачи, 5 попыток,
+    fallback на меньшее качество) и краевые кейсы (live, приватное, без звука,
+    Shorts, music.youtube.com). Созданы `docs/media/mp4-mux.md` (mp4box без
+    перекодирования, faststart `ftyp`+`moov` в начале, чанки 1 МиБ с backoff
+    500→1000→2000 мс, `MAX_CHUNKS`, лимиты, muxed-быстрый путь, повторный
+    резолв при 403, fallback) и `docs/media/mp3.md` (fetch → decodeAudioData
+    44,1 кГц → моно-в-стерео и ресемплинг → lamejs блоками 1152, лимит 2 ч
+    с обоснованием ≈2,5 ГБ, расчёт размеров, краевые кейсы). В
+    `docs/sites/adding-a-site.md` добавлен шаг «Docs» (popup не требует
+    проводки — читает реестр). Индексы `docs/README.md` и `docs/architecture.md`
+    обновлены (Documents расширены тремя файлами, статус T6.2). Ссылок на
+    `docs/screenshots/` нет; все относительные ссылки проверены скриптом.
+    `npm run build` без warning'ов; 150/150 тестов. Продукт не менялся —
+    записи в `CHANGELOG.md` нет.
 
 - [ ] **T6.3. Описать UI, сборку, логи, тесты, проблемы.**
   - `docs/ui/content-controls.md`: состояния, клавиатура, ARIA, режимы, портал;

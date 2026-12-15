@@ -112,6 +112,10 @@ Rules:
    files must not grow `if (siteId === …)` branches for site specifics.
 6. **Tests** — extend `test/sites.test.js` if the contract changes; add
    `test/site-<id>.test.js` for the adapter's behavior and boundaries.
+7. **Docs** — add `docs/sites/<id>.md` with the site's facts (DOM contract,
+   network, sizes, limits — see [`youtube.md`](youtube.md) for the pattern)
+   and tick the file in the `docs/README.md` table. The popup needs **no
+   wiring**: it reads the site list from the registry alone.
 
 ## 5. Message compatibility note
 

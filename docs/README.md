@@ -1,8 +1,8 @@
 # BroLoader Documentation
 
-> **Status:** current (phase 6, T6.1, 2026-12-15). This page is the index:
+> **Status:** current (phase 6, T6.2, 2026-12-15). This page is the index:
 > repository layout, the document list and the reading order. The detailed
-> documents are completed in phase 6 (T6.2–T6.3, see `../TASKS.md`); entries
+> documents are completed in phase 6 (T6.3, see `../TASKS.md`); entries
 > marked *planned* do not exist yet.
 
 BroLoader is a local browser extension (Brave/Chrome and Firefox, Manifest V3)
@@ -66,6 +66,12 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
   contract: registry entry, background/content adapters, wiring a new site.
 - [`logging.md`](logging.md) — the dev-only journal: dev/release split, ring
   buffer, redaction, report, sentinel events.
+- [`sites/youtube.md`](sites/youtube.md) — YouTube facts: DOM contract,
+  measured modes, portal, InnerTube chain, reference sizes, limits, edge cases.
+- [`media/mp4-mux.md`](media/mp4-mux.md) — chunked fetch, mp4box remux,
+  faststart, limits, fast path and fallbacks.
+- [`media/mp3.md`](media/mp3.md) — decodeAudioData + lamejs pipeline,
+  normalization, the 2 h limit, sizes.
 
 ## Planned documents (phase 6)
 
@@ -73,10 +79,10 @@ PLAN.md          history of the old plan; removed in phase 6 (T6.5)
 |---|---|
 | `docs/architecture.md` | ✅ exists — see above |
 | `docs/decisions.md` | ✅ exists — see above |
-| `docs/sites/youtube.md` | DOM contract, measured modes, portal, InnerTube clients, sizes, limits |
+| `docs/sites/youtube.md` | ✅ exists — see above |
 | `docs/sites/adding-a-site.md` | ✅ exists — see above |
-| `docs/media/mp4-mux.md` | mp4box, faststart, 1 MiB chunks, 600 MB limit, fallback |
-| `docs/media/mp3.md` | decodeAudioData + lamejs, 44.1 kHz stereo, limits |
+| `docs/media/mp4-mux.md` | ✅ exists — see above |
+| `docs/media/mp3.md` | ✅ exists — see above |
 | `docs/ui/content-controls.md` | Control states, keyboard, ARIA, modes, portal |
 | `docs/ui/popup.md` | Popup screens, fallback download, diagnostics |
 | `docs/build.md` | build vs build:release, manifests, static files, budget, icons |
