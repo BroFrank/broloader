@@ -8,7 +8,9 @@ import { api, promisify } from './platform.js';
 export const SETTINGS_KEY = 'settings';
 
 // Значения настроек, общие для popup, контролов и фона.
-export const AUDIO_BITRATES = Object.freeze([128, 192, 320]);
+// В списке высокое качество сверху, как у видео (порядок массива
+// попадает в список без сортировки в UI).
+export const AUDIO_BITRATES = Object.freeze([320, 192, 128]);
 export const DEFAULT_AUDIO_ID = 'mp3_192';
 export const VIDEO_QUALITY_LABELS = Object.freeze(['1080p', '720p', '480p', '360p', '240p']);
 export const LANGUAGES = Object.freeze(['ru', 'en']);

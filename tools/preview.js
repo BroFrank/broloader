@@ -38,10 +38,11 @@ const stubScript = `
     { id: '360p', label: '360p', kind: 'video', sizeBytes: 20 * 1024 * 1024 },
     { id: '240p', label: '240p', kind: 'video', sizeBytes: 6868906 + 3791401 },
   ];
+  // Порядок как в фоне: высокое качество сверху (AUDIO_BITRATES в settings.js).
   const AUDIO_PREVIEW = [
-    { id: 'mp3_128', label: 'MP3 128', kind: 'audio', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
-    { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
     { id: 'mp3_320', label: 'MP3 320', kind: 'audio', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
+    { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
+    { id: 'mp3_128', label: 'MP3 128', kind: 'audio', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
   ];
   // Host permissions: сценарий ?scenario=noperm — разрешения отказаны
   // (кейс фазы 8); request_permissions имитирует «Разрешить» пользователя.
