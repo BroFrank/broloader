@@ -915,13 +915,47 @@ preference, но не как пользовательскую настройку
     `docs/README.md` (дерево `tools/`). CHANGELOG: записи нет (инструмент,
     продукт не менялся — по аналогии с T4.2–T4.4; запись фазы в T4.6).
 
-- [ ] **T4.6. Тесты и документация.**
+- [x] **T4.6. Тесты и документация.** (2026-12-15, коммит `01594ad`)
   - `test/log-noop.test.js`: no-op API не пишет в storage, не бросает.
   - `test/locales.test.js`: ru/en содержат одинаковый набор ключей; release-фильтр
     убирает diagnostics-only ключи и не трогает остальные.
   - `docs/logging.md` (заготовка): dev-only, формат, редакция, отчёт, release-исключение.
   - **Ворота:** `npm test`, `npm run build:release`, `npm run verify:release`.
   - **Коммит:** `build(release): журнал и диагностика исключены из релизной сборки`.
+  - Итог: `test/log-noop.test.js` (3 теста): наборы экспортов no-op совпадают с
+    реальными модулями (`diagnostics/index.js`, `diagnostics/store.js`) —
+    расхождение сломало бы release-сборку на алиасе; все вызовы (`logInfo/
+    logWarn/logError/logErrorFrom/logDebug/log/initLogging/flushLog/setDebug`,
+    странные аргументы, циклический объект) не бросают, а счётчики `chrome.*`
+    (storage.local/session, sendMessage, onChanged/onMessage/onSuspend)
+    остаются нетронутыми; `isDebugEnabled() === false`, `getLogContext() ===
+    null`; store-noop: `appendLogs → {accepted:true}`, `flushLogs →
+    {flushed:true}`, `clearLogs → {cleared:true}`, `getLogReport →
+    {markdown:'', entries:[], errors:[]}`. `test/locales.test.js` (3 теста):
+    паритет ru/en (98/98); фильтр режет ровно 26 diagnostics-only ключей
+    (98 → 72), паритет держится и после фильтра, оставшиеся записи байт в
+    байт те же, фильтр идемпотентен; явный состав всех 26 ключей
+    (`popupDiagnostics*`, `popupVerbose*`, `popupProbe*`, `popupReport*`,
+    `popupLog*`, `popupPing*`, `popupDownloadReport`, `popupCopyReport`,
+    `popupClearLogs`) и продуктовая граница (`popupDownloadStarting/Started/
+    Done` — exact-список не режет по префиксу). `build.mjs`: экспортированы
+    `isDiagnosticKey`/`filterDiagnosticKeys` — тот же код, что в сборке
+    (writeLocales, releaseLocalesPlugin), `main()` под CLI-guard'ом (как в
+    `tools/verify-release.mjs`), модуль импортируется из тестов без запуска
+    сборки. `docs/logging.md` — заготовка: dev-only (алиасы no-op,
+    расщепление входов, фильтр локалей), API и путь записи (`LOG_APPEND` →
+    фон), кольцо (`log:head`/`log:chunk:`/`log:errors`, ~800 / 256 КБ / 100),
+    редакция (URL → origin+path, 300 символов, sensitive-поля, глубина 4),
+    отчёт (Markdown+JSONL, popup читает storage напрямую), сторожа;
+    `docs/README.md` — документ переехал из «Planned» в «Documents».
+    Запись фазы: фаза 4 целиком — T4.1 (диагностика → `src/diagnostics`),
+    T4.2 (сборки dev/release), T4.3 (входы фона), T4.4 (входы popup),
+    T4.5 (`verify:release`), T4.6 (тесты и доки). CHANGELOG: записи нет —
+    расщепление инфраструктура, продукт не менялся (единое решение
+    T4.2–T4.5). Ворота: `npm run build` и `npm run build:release` без
+    warning'ов; `npm test` — 150/150; `verify:release` — 20/20 (release) и
+    `--mode dev` — 20/20 (dev-сборка); `web-ext lint` — 0 ошибок / 2 принятых
+    предупреждения; `innerHTML`/`eval(` в dist — 0.
 
 ---
 
