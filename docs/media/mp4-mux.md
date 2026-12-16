@@ -112,7 +112,10 @@ The runner returns `{ blobUrl, sizeBytes, key }` (the `key` is the staged
 file name, kept in `job.stagingKey` for the cleanup in T9.6); `jobs.js` hands
 the blob URL to the `downloads` API (`conflictAction: 'uniquify'`) with the filename
 `{title} [{videoId}] {quality}.mp4` (sanitized, ≤ 180 chars,
-`shared/filename.js`), then revokes the object URL.
+`shared/filename.js`), then revokes the object URL. The staged file is
+finished with `mimeType: 'video/mp4'`: OPFS keeps no MIME, and the type is
+what Chromium uses for the fallback download name's extension
+(`../troubleshooting.md` §2).
 
 Acceptance: an output MP4 plays with sound (`ffprobe`), and its size matches
 the picker's label ±3 % — muxing does not change the size (§4 of

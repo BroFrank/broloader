@@ -52,9 +52,12 @@ lamejs encode → staged file on disk. No ffmpeg anywhere.
    chunk), so only one batch is alive at a time — the MP3 itself never sits in
    memory. Without a writer (`encodeMp3` called straight from the tests) the
    frames come back as an array; the writer path is checked to produce the
-   same bytes. `staged.finish()` closes the file and returns
-   `{ blobUrl, sizeBytes, key }` — a lazy `File` handle, so the download does
-   not read the file back either. Cancel and failure remove the file
+   same bytes. `staged.finish({ mimeType: 'audio/mpeg' })` closes the file and
+   returns `{ blobUrl, sizeBytes, key }` — a lazy `File` handle, so the
+   download does not read the file back either. OPFS keeps no MIME, so
+   `finish` wraps the file in a typed `File` without copying bytes: without
+   it, Chromium's fallback download name loses even the extension
+   (`docs/troubleshooting.md` §2). Cancel and failure remove the file
    (`staged.cancel()`); the key travels in `OFFSCREEN_DONE` to `job.stagingKey`.
 
    The staged file is opened **after** decoding: while the source is being

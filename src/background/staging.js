@@ -68,7 +68,7 @@ async function stagingDirectory(getRoot) {
  * @returns {Promise<{
  *   key: string,
  *   write: (chunk: Uint8Array | ArrayBuffer) => Promise<void>,
- *   finish: () => Promise<{ blobUrl: string, sizeBytes: number, key: string }>,
+ *   finish: (options?: { mimeType?: string }) => Promise<{ blobUrl: string, sizeBytes: number, key: string }>,
  *   cancel: () => Promise<boolean>,
  * }>}
  */
@@ -108,8 +108,15 @@ export async function openStagedFile(jobId, { getRoot } = {}) {
       size += bytes.byteLength;
     },
 
-    /** Закрывает файл и отдаёт blob:-URL, размер и ключ очистки. */
-    async finish() {
+    /**
+     * Закрывает файл и отдаёт blob:-URL, размер и ключ очистки.
+     * @param {{ mimeType?: string }} [options] MIME итогового файла: OPFS его
+     *   не хранит, а Chromium выводит расширение запасного имени скачивания из
+     *   типа blob (когда filename теряется внутри downloads, troubleshooting
+     *   §2) — без типа имя оставалось голым UUID.
+     * @returns {Promise<{ blobUrl: string, sizeBytes: number, key: string }>}
+     */
+    async finish({ mimeType } = {}) {
       if (result) return result;
       if (!closed) {
         try {
@@ -125,6 +132,14 @@ export async function openStagedFile(jobId, { getRoot } = {}) {
       } catch (error) {
         throw stagingError('getFile', error, { key });
       }
+      // Обёртка без копии байтов: File-партс — ссылка на исходный blob,
+      // данные остаются в OPFS и читаются лениво. OPFS не хранит MIME:
+      // getFile отдаёт пустой тип или application/octet-stream (проверено
+      // в Brave, 16.12) — оба заменяем.
+      const untitled = !file.type || file.type === 'application/octet-stream';
+      if (mimeType && file instanceof Blob && untitled) {
+        file = new File([file], key, { type: mimeType });
+      }
       if (typeof URL?.createObjectURL !== 'function') {
         // В realm воркера URL — только WHATWG-конструктор (T9.2): файл должен
         // создаваться в контексте-писателе, иначе blob:-URL не получить.
@@ -134,7 +149,8 @@ export async function openStagedFile(jobId, { getRoot } = {}) {
           { key },
         );
       }
-      const blobUrl = URL.createObjectURL(file);
+      // await — на случай асинхронной подмены в тестах; в рантайме это строка.
+      const blobUrl = await URL.createObjectURL(file);
       result = { blobUrl, sizeBytes: file.size, key };
       logInfo('staging', 'finish', { key, sizeBytes: file.size });
       return result;

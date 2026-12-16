@@ -23,23 +23,35 @@
 
 ## 2. Known defects
 
-### UUID filenames on video downloads (fix deferred)
+### UUID filenames on downloads (partially fixed 2026-12-16, titles deferred)
 
 - **Symptom:** `downloads.download` sometimes receives a UUID instead of
   `{title} [{videoId}] {quality}.{ext}`. The file itself is intact (size and
   content correct) — only the name is lost. Frequency: 4 of 6 real video
-  jobs; MP3 and small files unaffected; intermittent.
-- **Mechanism:** `filename` is passed correctly in the download options
-  (captured via CDP). The loss happens lower in Chromium (issues 40706258 /
-  569240938): `filename` is dropped when *any* extension registers a
-  `chrome.downloads.onDeterminingFilename` listener, even a silent one; the
-  UUID is the blob-URL tail (fallback). Another extension and the PDF viewer
-  are present on the test profile; the concrete listener is unconfirmed.
-- **Proposed fix:** own `onDeterminingFilename` listener in
+  jobs; intermittent.
+- **Mechanism, part one (titles):** `filename` is passed correctly in the
+  download options (captured via CDP). The loss happens lower in Chromium
+  (issues 40706258 / 569240938): `filename` is dropped when *any* extension
+  registers a `chrome.downloads.onDeterminingFilename` listener, even a
+  silent one; the UUID is the blob-URL tail (fallback). Another extension
+  and the PDF viewer are present on the test profile; the concrete listener
+  is unconfirmed.
+- **Mechanism, part two (extensions):** when the fallback name is used,
+  Chromium derives the extension from the blob's MIME type. OPFS does not
+  store MIME — `getFile()` returns `application/octet-stream` (checked in
+  Brave, 16.12) — and `octet-stream` maps to no extension, so the fallback
+  name lost it (bare UUID). This affected video downloads from T9.3 and MP3
+  from T9.5 — it surfaced as "no file found" in `tools/chromium-final.mjs`,
+  which matches downloads by extension.
+- **Fixed 2026-12-16:** `staging.finish({ mimeType })` wraps the OPFS file
+  in a `File` with `audio/mpeg` (MP3) or `video/mp4` (mux, muxed itag 18)
+  without copying bytes, so fallback names get the right extension
+  (`<uuid>.mp3` / `<uuid>.mp4`).
+- **Proposed fix for titles:** own `onDeterminingFilename` listener in
   `background/download.js` — a url→filename map, `suggest({filename,
   conflictAction: 'uniquify'})`, a guard for Firefox; patch release.
-- **Status:** deferred by the user on 2026-12-12; the fix is a separate short
-  session.
+- **Status:** the title part deferred by the user on 2026-12-12; the fix
+  is a separate short session.
 
 ## 3. Risks and mitigations
 

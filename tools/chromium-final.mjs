@@ -206,7 +206,7 @@ async function filesAfter(dir, baselineMs, timeoutMs = 60000) {
       const full = path.join(dir, name);
       try {
         const st = await stat(full);
-        if (st.isFile() && st.mtimeMs >= baselineMs) files.push({ name, full, size: st.size });
+        if (st.isFile() && st.mtimeMs >= baselineMs) files.push({ name, full, size: st.size, mtimeMs: st.mtimeMs });
       } catch { /* файл исчез между readdir и stat */ }
     }
     return files.length > 0 ? files : undefined;
@@ -216,14 +216,19 @@ async function filesAfter(dir, baselineMs, timeoutMs = 60000) {
 
 // Известный дефект §10 (docs/troubleshooting.md «UUID-имена файлов»): Chromium
 // иногда теряет filename в downloads.download (issues 40706258/569240938), файл целый.
-// Поэтому: имя — приветствуется, но единственный кандидат с расширением
-// тоже годится (размер всё равно сверяется с подписью в кейсе).
+// Поэтому: имя — приветствуется, но кандидат с расширением тоже годится
+// (размер всё равно сверяется с подписью в кейсе). Кандидатов несколько, когда
+// файл предыдущего кейса попал в окно baseline (кейсы идут подряд): берём
+// самый свежий — он свой.
 function pickFile(files, token, ext) {
   const byExt = files.filter((f) => f.name.toLowerCase().endsWith(`.${ext}`));
   const needle = `${token}`.toLowerCase();
   const named = byExt.find((f) => f.name.toLowerCase().includes(needle));
   if (named) return { ...named, uuidName: false };
-  if (byExt.length === 1) return { ...byExt[0], uuidName: true };
+  if (byExt.length > 0) {
+    const newest = byExt.reduce((a, b) => (b.mtimeMs > a.mtimeMs ? b : a));
+    return { ...newest, uuidName: true };
+  }
   return null;
 }
 

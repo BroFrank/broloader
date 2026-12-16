@@ -10,6 +10,10 @@ import { openStagedFile, removeStagedFile } from './staging.js';
 
 const BATCH_SAMPLES = 256;
 const BATCH_BYTES = 1024 * 1024;
+// MIME итогового MP4 (mux и muxed itag 18): staged-файл из OPFS приходит без
+// типа, а расширение запасного имени скачивания Chromium берёт из типа blob
+// (когда filename теряется внутри downloads, troubleshooting §2).
+const VIDEO_MIME = 'video/mp4';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -486,7 +490,7 @@ export async function runMux(payload, { signal, onProgress, getRoot } = {}) {
 
     // 100 % не репортим: диапазон 96–100 принадлежит стадии saving/done в jobs.js.
     // Иначе прогресс откатывался 100 → 96 и контрол дёргался на стыке стадий.
-    const result = await finalFile.finish();
+    const result = await finalFile.finish({ mimeType: VIDEO_MIME });
     logInfo('mux', 'done', {
       sizeBytes: result.sizeBytes,
       headerBytes: header.byteLength,
@@ -548,7 +552,7 @@ export async function runFetch(payload, { signal, onProgress, getRoot } = {}) {
       chunks += 1;
     }
 
-    const result = await staged.finish();
+    const result = await staged.finish({ mimeType: VIDEO_MIME });
     // 96–100 % — за стадией saving/done (jobs.js): раннер кончается на 95,
     // чтобы прогресс задачи не откатывался назад (разбор лога 10.12, пункт 8).
     logInfo('fetch', 'done', {

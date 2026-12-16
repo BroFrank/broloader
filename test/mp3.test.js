@@ -146,7 +146,8 @@ const domError = (name, message = name) => {
 };
 
 // Поддельный OPFS: каталог 'staging' с журналом пачек у каждой записи.
-// getFile отдаёт и размер, и сами пачки — из них собирается «файл» blob:-URL.
+// getFile отдаёт настоящий File (как OPFS в браузере: тип пустой — именно
+// это чинит mimeType в finish), пачки нужны тестам для сверки байтов.
 function fakeStorage({ writeError = null } = {}) {
   const entries = new Map();
   const dir = {
@@ -176,7 +177,7 @@ function fakeStorage({ writeError = null } = {}) {
         },
         async getFile() {
           if (!entry.closed) throw domError('NoModificationAllowedError', 'file not closed');
-          return { size: entry.chunks.reduce((sum, bytes) => sum + bytes.byteLength, 0), chunks: entry.chunks };
+          return new File(entry.chunks, name);
         },
       };
     },
@@ -225,17 +226,20 @@ function mediaResponse(bytes, range) {
 }
 
 // На время теста подменяет fetch (медиа по Range), OfflineAudioContext
-// (отдаёт заготовленный буфер вместо декодирования) и URL.createObjectURL.
+// (отдаёт заготовленный буфер вместо декодирования) и URL.createObjectURL
+// (читает байты и тип из файла — как настоящий, но синхронно недоступно).
 async function withAudioEnv(media, buffer, fn) {
   const createOriginal = URL.createObjectURL;
   const fetchOriginal = globalThis.fetch;
   const offlineOriginal = globalThis.OfflineAudioContext;
   const blobs = new Map();
+  const types = new Map();
   let seq = 0;
 
-  URL.createObjectURL = (file) => {
+  URL.createObjectURL = async (file) => {
     const url = `blob:fake/${(seq += 1)}`;
-    blobs.set(url, concat(file.chunks ?? []));
+    blobs.set(url, new Uint8Array(await file.arrayBuffer()));
+    types.set(url, file.type);
     return url;
   };
   globalThis.OfflineAudioContext = class {
@@ -252,7 +256,7 @@ async function withAudioEnv(media, buffer, fn) {
   };
 
   try {
-    return await fn({ blobs });
+    return await fn({ blobs, types });
   } finally {
     URL.createObjectURL = createOriginal;
     globalThis.fetch = fetchOriginal;
@@ -297,7 +301,7 @@ test('runMp3: результат пишется на диск — ключ, ра
   const media = new Map([['https://media/aac', { bytes }]]);
 
   const progress = [];
-  await withAudioEnv(media, fakeBuffer({ channels: 2, seconds: 1 }), async ({ blobs }) => {
+  await withAudioEnv(media, fakeBuffer({ channels: 2, seconds: 1 }), async ({ blobs, types }) => {
     const result = await runMp3(
       { jobId: 'job-mp3', audio: { url: 'https://media/aac', contentLength: bytes.byteLength }, bitrateKbps: 192 },
       { getRoot: getRootOf(storage), onProgress: (value) => progress.push(value) },
@@ -305,6 +309,11 @@ test('runMp3: результат пишется на диск — ключ, ра
 
     assert.equal(result.key, 'job-mp3.bin');
     assert.match(result.blobUrl, /^blob:fake\//);
+    assert.equal(
+      types.get(result.blobUrl),
+      'audio/mpeg',
+      'blob получает MIME: без него Chromium теряет и расширение имени файла',
+    );
     assert.deepEqual([...storage.entries.keys()], ['job-mp3.bin']);
 
     const entry = storage.entries.get('job-mp3.bin');

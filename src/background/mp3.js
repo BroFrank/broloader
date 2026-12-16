@@ -15,6 +15,9 @@ const MP3_BLOCK = 1152; // кадр MPEG-1 Layer III
 // Пачка кадров на одну запись: кадр при 192 kbps — всего ~600 Б, а пачка
 // ограничивает пик памяти и число обращений к диску (как чанк 1 МиБ у fetch).
 const MP3_BATCH_BYTES = 1024 * 1024;
+// MIME итогового MP3: staged-файл из OPFS приходит без типа, а расширение
+// запасного имени скачивания Chromium берёт из типа blob (troubleshooting §2).
+const MP3_MIME = 'audio/mpeg';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -230,7 +233,7 @@ export async function runMp3(payload, { signal, onProgress, getRoot } = {}) {
   try {
     const encoded = await encodeMp3(buffer, bitrateKbps, onProgress, signal, (batch) => staged.write(batch));
     onProgress?.(95);
-    const result = await staged.finish();
+    const result = await staged.finish({ mimeType: MP3_MIME });
     // 96–100 % — за стадией saving/done (jobs.js), раннер кончается на 95
     // (разбор лога 10.12, пункт 8).
     logInfo('mp3', 'done', {

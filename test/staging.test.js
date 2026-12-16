@@ -19,7 +19,8 @@ const domError = (name, message = name) => {
 
 // Поддельный OPFS: каталог 'staging' с записями, у каждой — журнал чанков
 // (порядок записи виден), флаг закрытия и ленивый getFile с размером.
-function fakeStorage({ quotaBytes = Number.POSITIVE_INFINITY, removeError = null } = {}) {
+// realFile — getFile отдаёт настоящий File (как OPFS в браузере).
+function fakeStorage({ quotaBytes = Number.POSITIVE_INFINITY, removeError = null, realFile = false } = {}) {
   const entries = new Map();
   let closeCalls = 0;
 
@@ -52,6 +53,7 @@ function fakeStorage({ quotaBytes = Number.POSITIVE_INFINITY, removeError = null
         },
         async getFile() {
           if (!entry.closed) throw domError('NoModificationAllowedError', 'file not closed');
+          if (realFile) return new File(entry.chunks, name);
           return { size: entry.chunks.reduce((sum, bytes) => sum + bytes.byteLength, 0) };
         },
       };
@@ -117,6 +119,36 @@ test('write → finish: чанки пишутся последовательно
     assert.equal(again.blobUrl, result.blobUrl);
     assert.equal(storage.closeCalls(), 1);
   });
+});
+
+test('finish({ mimeType }): File с пустым типом оборачивается, байты не копируются', async () => {
+  const original = URL.createObjectURL;
+  const captured = [];
+  URL.createObjectURL = (file) => {
+    captured.push(file);
+    return `blob:fake/${file.size}`;
+  };
+  try {
+    const storage = fakeStorage({ realFile: true });
+
+    // С mimeType — blob получает тип; тот же файл без типа остаётся как есть.
+    const withType = await openStagedFile('job-mime-1', { getRoot: getRoot(storage) });
+    await withType.write(new Uint8Array([1, 2, 3]));
+    const result = await withType.finish({ mimeType: 'audio/mpeg' });
+
+    assert.ok(captured[0] instanceof Blob, 'createObjectURL получил Blob');
+    assert.equal(captured[0].type, 'audio/mpeg');
+    assert.equal(captured[0].size, 3);
+    assert.equal(result.blobUrl, 'blob:fake/3');
+    assert.equal(result.sizeBytes, 3);
+
+    const plain = await openStagedFile('job-mime-2', { getRoot: getRoot(storage) });
+    await plain.write(new Uint8Array([9]));
+    await plain.finish();
+    assert.equal(captured[1].type, '', 'без mimeType тип не подставляется');
+  } finally {
+    URL.createObjectURL = original;
+  }
 });
 
 test('write принимает ArrayBuffer', async () => {
