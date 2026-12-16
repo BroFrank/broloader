@@ -1397,13 +1397,36 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
     (инструмент) — записи в `CHANGELOG.md` нет (по аналогии с T7.1–T7.3).
     Ворота: build без warning'ов, 171/171 тестов.
 
-- [ ] **T7.5. Проверить пайплайн безопасно.**
+- [x] **T7.5. Проверить пайплайн безопасно.** (2026-12-16)
   - Запушить ветку, выполнить `gh workflow run release.yml -f dry_run=true`.
   - Скачать артефакты, распаковать: `manifest.json` в корне, версия правильная,
     нет логов, нет `innerHTML`/`eval`, иконки на месте.
   - Проверить `npm run release:dry`.
   - **Ворота:** dry-run зелёный; zip-архивы валидны; `verify:release` зелёный.
-  - **Коммит:** `ci(release): сборка архивов и GitHub Release по тегу`.
+  - **Коммит:** `ci(release): сборка архивов и GitHub Release по тегу` — сам
+    workflow был закоммичен в T7.3 (`410ee6b`, файл продублирован в `main`
+    `9bfc59a`); T7.5 — верификационная, правок кода не потребовалось, отметка
+    отдельным `docs`-коммитом (по аналогии с T5.3/T7.3).
+  - Итог: ветка `refactor/multi-site` запушена (`fbcf978..1cc0b84`);
+    `gh workflow run release.yml --ref refactor/multi-site -f dry_run=true` —
+    run 49755714232: **success** (Version check пропущен — не тег; Publish
+    GitHub Release пропущен — `dry_run`; релизов `gh release list` — пусто).
+    Скачаны оба артефакта `broloader-archives` (chrome 365 432 Б, firefox
+    365 512 Б, sha256 `8e62eca…`/`564bff2…`): по 18 файлов, `manifest.json` в
+    корне, версия 0.8.1 = `package.json`; иконки 16/32/48/128 — валидные PNG
+    RGBA; фон — chrome `service_worker`, firefox `scripts`; gecko-блок на
+    месте; в.unpackованных архивах — ноль вхождений `log:head`/`log:errors`/
+    `log:chunk:`/`LOG_APPEND`/`broloader-log`/`popupDiagnostics`/`verbose`/
+    `innerHTML`/`new Function`/`outerHTML`/`insertAdjacentHTML`/`\beval(`
+    (регистронезависимо, `retrieval(` исключён) и ни одного `import(`/
+    `importScripts` по http(s). Локально `npm run release:dry -- --branch
+    refactor/multi-site`: проверки ok (дерево, ветка, тег свободен, origin,
+    gh, Unreleased непустой), 171/171 тестов, build:release без warning'ов,
+    `web-ext lint` — 0 ошибок / 2 принятых предупреждения, `verify:release` —
+    20/20; напечатан план (v0.8.1 → v1.0.0), ничего не записано и не
+    отправлено — после прогона `git status` чист, тегов нет, версия 0.8.1,
+    ветка синхронна с origin. Продукт не менялся — записи в `CHANGELOG.md`
+    нет (по аналогии с T7.1–T7.4).
 
 - [ ] **T7.6. Обновить README под релизы.**
   - Убрать «Release packages are coming soon».
