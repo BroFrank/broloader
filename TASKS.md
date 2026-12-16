@@ -1546,12 +1546,30 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
       `docs`-коммитом (коммита `test:` не потребовалось: кода продуктовых
       тестов приёмка не меняла).
 
-- [ ] **T8.3. Первый релиз (по решению пользователя).**
+- [x] **T8.3. Первый релиз (по решению пользователя).** (2026-12-16)
   - Если пользователь готов: выполнить `/release` (мажор) или `/release_patch` (патч).
   - Проверить GitHub Release: два zip-архива, заметки из `docs/releases/vX.Y.Z.md`,
     `CHANGELOG.md` очищен, тег аннотированный.
   - **Ворота:** релиз виден на GitHub; архивы скачиваются и ставятся в Brave/Firefox.
   - **Коммит:** создаётся командой релиза, вручную не дублировать.
+  - Итог: `refactor/multi-site` влита в `main` (merge `ed03f7a`, плюс
+    `f2d6a08` — workflow-файл с `origin/main`; `origin/main` разошёлся на
+    один коммит, слияние чистое). `node tools/release.mjs --major` —
+    проверки ok; ворота зелёные: 171/171 тестов, `build:release` без
+    warning'ов, `web-ext lint` 0 ошибок / 2 принятых предупреждения,
+    `verify:release` 20/20 (1,80 МиБ). Заметка `docs/releases/v1.0.0.md`
+    (6865 Б), коммит `9e3e4bb chore(release): v1.0.0`, аннотированный тег
+    `v1.0.0`, push `origin/main`. Workflow run 49771839995 — success;
+    релиз опубликован: https://github.com/BroFrank/broloader/releases/tag/v1.0.0
+    с обоими архивами. CHANGELOG сброшен (`f467e9b`). Скачанные архивы
+    проверены: `broloader-chrome-v1.0.0.zip` (365 432 Б, sha256
+    `4d160a41…`) и `broloader-firefox-v1.0.0.zip` (365 511 Б, sha256
+    `a9f23a3d…`) — по 18 файлов, `manifest.json` в корне, версия 1.0.0,
+    иконки 16/32/48/128 валидные RGBA, фон chrome — `service_worker`,
+    firefox — `scripts` + gecko-блок, локали ru/en 72/72 (релизный
+    фильтр), ноль вхождений log-строк/`innerHTML`/`new Function`/
+    `outerHTML`/`insertAdjacentHTML`/`eval(`/удалённого кода по URL.
+    Ручная установка из zip — на пользователе (Brave/Firefox).
 
 ---
 
