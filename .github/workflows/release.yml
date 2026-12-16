@@ -1,0 +1,92 @@
+# T7.3: релизный workflow. Два триггера:
+#   - push тега v*   — боевой путь: ворота → упаковка zip → GitHub Release
+#                     (тело заметки — docs/releases/vX.Y.Z.md, имя равно тегу);
+#   - workflow_dispatch с dry_run (по умолчанию true) — безопасная проверка:
+#                     артефакты собираются всегда, релиз создаётся только на
+#                     теге и не в dry-run.
+#
+# Ворота здесь же, как в tools/release.mjs (шаг 2): test → build:release →
+# lint:firefox → verify:release, затем tools/package.mjs (zip с manifest.json
+# в корне, версия пакета равна версии манифеста — иначе package.mjs падает).
+#
+# Рассинхрон тега и package.json ловится первым шагом: тег v1.0.0 при версии
+# 0.8.1 уронил бы workflow на упаковке (имя архива врёт) — падение раньше и
+# с внятным сообщением дешевле.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Только собрать артефакты, без публикации релиза'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Version check (tag vs package.json)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          tag="${GITHUB_REF_NAME#v}"
+          echo "package.json — $pkg, тег — $tag"
+          if [ "$pkg" != "$tag" ]; then
+            echo "::error title=Рассинхрон версии::package.json $pkg, тег v$tag — тега и версии должны совпадать"
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Release build
+        run: npm run build:release
+
+      - name: Lint Firefox package
+        run: npm run lint:firefox
+
+      - name: Verify release build
+        run: npm run verify:release
+
+      - name: Package zip archives
+        run: node tools/package.mjs
+
+      # Артефакты — всегда: и на теге, и в dispatch-проверке, чтобы zip можно
+      # было скачать и распаковать до публикации релиза.
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: broloader-archives
+          path: dist/*.zip
+          if-no-files-found: error
+
+      # Тело релиза — docs/releases/vX.Y.Z.md: имя файла равно тегу
+      # (github.ref_name), пишет его archiveRelease до тега (T7.2). На tag push
+      # inputs.dry_run пуст, на dispatch нас отсёк guard по refs/tags.
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: docs/releases/${{ github.ref_name }}.md
+          files: dist/*.zip
+          fail_on_unmatched_files: true
