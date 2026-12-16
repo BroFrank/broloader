@@ -1322,7 +1322,7 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
     `docs/README.md` (дерево `tools/`). Продукт не менялся (инструмент) —
     записи в `CHANGELOG.md` нет (по аналогии с T7.1).
 
-- [ ] **T7.3. GitHub Actions.**
+- [x] **T7.3. GitHub Actions.** (2026-12-16, коммит `410ee6b`)
   - `.github/workflows/release.yml`:
     - `on: push: tags: ['v*']` + `workflow_dispatch` с `dry_run` (по умолчанию true).
     - `permissions: contents: write`.
@@ -1334,6 +1334,39 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
       docs/releases/${{ github.ref_name }}.md`, `files: dist/*.zip`.
   - Проверить, что тег и `package.json` совпадают; иначе workflow падает.
   - **Ворота:** `workflow_dispatch` dry-run собирает артефакты; релиз не создаётся.
+  - Итог: создан `.github/workflows/release.yml`: триггеры — push тега `v*` и
+    `workflow_dispatch` с булевым входом `dry_run` (по умолчанию true);
+    `permissions: contents: write`; concurrency по ref. Шаги: checkout@v4 →
+    setup-node@v4 (Node 20, cache npm) → **проверка версии** (только на теге:
+    `package.json` против `GITHUB_REF_NAME`, расхождение — ранний `::error` и
+    exit 1) → `npm ci` → `npm test` → `build:release` → `lint:firefox` →
+    `verify:release` → `node tools/package.mjs` → upload-artifact@v4
+    (`dist/*.zip`, `if-no-files-found: error`, архивы **всегда**) →
+    softprops/action-gh-release@v2 (условие `startsWith(refs/tags/v) &&
+    inputs.dry_run != true`; `body_path: docs/releases/${{ github.ref_name
+    }}.md` — имя файла равно тегу, пишет `archiveRelease` до тега;
+    `files: dist/*.zip`, `fail_on_unmatched_files: true`). Проверка версии
+    смоделирована локально: `v0.8.1`/`0.8.1` — ok, `v1.0.0` при `0.8.1` —
+    падение. Локально прогнана вся последовательность: npm ci, 171/171 тестов,
+    build:release, lint — 0 ошибок / 2 принятых предупреждения, verify:release
+    20/20, package.mjs — два zip по ≈0,35 МиБ.
+    Живой гейт: gh и REST ищут workflow-файл **на ветке по умолчанию**, поэтому
+    файл дополнительно положен в `main` (коммит `9bfc59a`, от `origin/main`;
+    инертен — ни тега, ни push-триггера там нет), и запуск сделан с
+    `--ref refactor/multi-site`. Прогон `gh workflow run release.yml`
+    (dispatch, `dry_run` по умолчанию true) — run 49752804938: зелёный за 28 с;
+    «Version check» пропущен (не тег), «Publish GitHub Release» пропущен,
+    артефакты загружены. Скачаны и проверены: `manifest.json` в корне обоих
+    zip, версия 0.8.1, иконки 16/32/48/128 на месте, по 18 файлов, нет
+    `*.log`/`*.map`/`node_modules`/`docs`/`test`, нет `innerHTML`/`eval(`/
+    `new Function` и log-строк (релизная сборка); `gh release list` — пусто
+    (релиз не создан). Боевой путь тега (publish + body_path) целиком
+    проверится первым реальным релизом (T8.3). Замечание раннера: аннотация
+    «Node.js 20 is deprecated» — экшены форсятся на Node 24, информационно,
+    на результат не влияет (Node 20 в спеке T7.3 сохранён). Доки: workflow
+    больше не «planned» — `docs/releases/README.md`, `docs/decisions.md`
+    (ADR-17), `docs/README.md` (дерево), `docs/testing.md`. Продукт не менялся
+    (CI-инфраструктура) — записи в `CHANGELOG.md` нет (по аналогии с T7.1/T7.2).
 
 - [ ] **T7.4. Команды OpenCode.**
   - `.opencode/commands/release.md`:
