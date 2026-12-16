@@ -72,7 +72,7 @@
 
 ### Фаза 9. Безопасное промежуточное хранение на диске
 
-- [ ] **T9.1. Базовая линия v1.0.0.**
+- [x] **T9.1. Базовая линия v1.0.0.** *(2026-12-16, отметка без коммита — правок по пути не потребовалось)*
   - Проверить `git status`, `node -v`, `npm -v`; выполнить `npm ci`, `npm run build`,
     `npm run build:release`, `npm run test`, `npm run lint:firefox`, `npm run verify:release`.
   - Записать в конец раздела фактические числа (версия, тесты, размер `dist/`, предупреждения).
@@ -134,6 +134,22 @@
     `npm run lint:firefox`, `npm run verify:release`; доказательства — замеры/логи/скриншоты
     в `dist/screenshots/`.
   - Коммит: `fix(bg): очистка временных файлов на всех исходах задачи`.
+
+#### Базовая линия T9.1 (2026-12-16, ветка `main`, HEAD `b9eba3e`)
+
+- Версия `1.0.0` (`package.json` = манифесты chrome/firefox), Node v26.13.1, npm 11.20.0.
+- `npm ci` — без ошибок (warning `install-scripts` про postinstall у `esbuild@0.28.2` — ожидаемый).
+- `npm run build` — dist/chrome + dist/firefox (dev), без warning'ов.
+- `npm run build:release` — без warning'ов; `verify:release` — **20/20 OK**;
+  размер релизного пакета: chrome 1.80 МиБ (18 файлов), firefox 1.80 МиБ (18 файлов), лимит 2 МиБ.
+- `npm run test` — **171/171 pass**, 0 fail.
+- `npm run lint:firefox` — **0 ошибок**, 2 warning'а (оба про
+  `strict_min_version: 121` + `gecko.data_collection_permissions`:
+  `KEY_FIREFOX_UNSUPPORTED_BY_MIN_VERSION` и `KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION`) — известные, приняты при релизе v1.0.0.
+- `grep -rn "innerHTML\|eval(" dist` — пусто.
+- Ни одной правки по пути не потребовалось → отметка без коммита (по условию задачи).
+- Единственное несоответствие чистоте дерева: неотслеживаемый `B5.png` в корне
+  (источник логотипа для T12.1, по плану не коммитится).
 
 ---
 
