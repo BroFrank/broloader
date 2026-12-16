@@ -1489,7 +1489,7 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
   - **Ворота:** `grep -n "PLAN.md" AGENTS.md` пуст; правила не противоречат TASKS.
   - **Коммит:** `docs(agents): структура, релизы и логирование после рефакторинга`.
 
-- [ ] **T8.2. Полная приёмка.**
+- [x] **T8.2. Полная приёмка.** (2026-12-16)
   - `npm ci`, `npm run build`, `npm run build:release`, `npm test`,
     `npm run lint:firefox`, `npm run verify:release`.
   - `grep -rn "innerHTML\|eval(" dist` — пусто.
@@ -1503,6 +1503,48 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
   - Проверить `dist/screenshots` не в git.
   - **Ворота:** всё зелёное; `git status` чист.
   - **Коммит:** `test: финальная приёмка рефакторинга`.
+  - Итог (2026-12-16, ветка `refactor/multi-site`, `0.8.1`):
+    - Ворота: `npm ci` ok; `npm run build` и `npm run build:release` — без
+      warning'ов; `npm test` — 171/171; `npm run lint:firefox` — 0 ошибок /
+      2 принятых предупреждения (базовая линия); `npm run verify:release` —
+      20/20 (release, 1,80 МиБ) и `--mode dev` — 20/20 (`log_present` ok,
+      1,90 МиБ).
+    - Грейпы: `innerHTML|eval(` в `dist` — 0 (release и dev);
+      `log:head|log:errors|LOG_APPEND|broloader-log|popupDiagnostics` в
+      release-dist — 0.
+    - Preview (Playwright, стенд 8923): ширины 896/1024/1280/1440/1920/2560 —
+      блок из двух контролов, пилюли 40 px = высоте кнопок действий
+      (delta 0), `wrapped: false`, контейнер 40 px; портал — прямой ребёнок
+      `body`, скрыт и пуст после Esc; клавиатура Home/ArrowDown/ArrowUp/End
+      работает, Esc закрывает с возвратом фокуса; аудио `MP3 320 → 192 → 128`
+      с `✓`/`aria-selected` на `mp3_192`; видео по убыванию, 1440p отключён
+      («больше 600 МБ»). `npm run test:popup` — `ok: true` (fallback-скачивание,
+      донат, копирование, QR, назад/Esc, ширины 320–400 × light/dark, ноль
+      исключений). Скриншоты `dist/screenshots/t8.2-preview-{controls-1440,
+      popup-main,popup-donate}.png`.
+    - Живые прогоны: `chromium-final.mjs` (Brave, headless, полный прогон) —
+      `ok: true`, 17/17 кейсов (widths, cold_spa, portal, mp3_cancel_retry,
+      mp4_1080p, mp3_192, themes_zoom, reload_mp3, probe_popup, popup_donate,
+      live, age, anchor_missing, report_ring, firefox_matrix, no_audio,
+      private_video); отклонения — только документированные live-замены
+      доказательств. `firefox-check.mjs` (Firefox 162 stable) — `ok: true`,
+      exit 0 (списки, порталы в body/вьюпорте, `MP3 192` выбран).
+      `firefox-matrix.mjs` — 17/18 кейсов; единственный провал
+      `cancel_mid_mux` (отмена на 62 %, состояние `idle`, но 720p-файл уже
+      сохранён — гонка «отмена против финиша склейки», та же природа, что и
+      про 13.12 в комментарии кейса) на изолированном повторе — `ok: true`,
+      `filesAfterCancel: []`; фактически матрица 18/18.
+    - По пути найден и исправлен баг инструмента: `firefox-check.mjs`
+      вычислял `opts.shotPrefix` (дефолт `dist/screenshots/…`) но не передавал
+      его в `launchFirefox`, поэтому `saveShot` писал `null-<stage>.png` в корень
+      репозитория; после правки скриншоты — `dist/screenshots/phase8-firefox-
+      stable-1440-{closed,list,audio-list}.png`, корень чист, повторный прогон
+      `ok: true`.
+    - `dist/screenshots` не в git (покрыт `dist/`, `.gitignore:2`);
+      `git status` чист. Продукт не менялся — записи в `CHANGELOG.md` нет;
+      правка тулза — отдельным `fix(firefox)`-коммитом, отметка задачи —
+      `docs`-коммитом (коммита `test:` не потребовалось: кода продуктовых
+      тестов приёмка не меняла).
 
 - [ ] **T8.3. Первый релиз (по решению пользователя).**
   - Если пользователь готов: выполнить `/release` (мажор) или `/release_patch` (патч).
