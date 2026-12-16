@@ -79,7 +79,7 @@
   - **Ворота:** всё зелёное; рабочее дерево чистое.
   - Коммит: только если что-то исправлено по пути; иначе отметка без коммита.
 
-- [ ] **T9.2. Проверить дисковое хранилище в целевых браузерах (spike).**
+- [x] **T9.2. Проверить дисковое хранилище в целевых браузерах (spike).** *(2026-12-16)*
   - Проверить в Brave/Chromium offscreen-документе и в Firefox background page:
     `navigator.storage.getDirectory()` (OPFS), `createWritable()`, `getFile()`,
     `URL.createObjectURL(file)` + `downloads.download`, `navigator.storage.estimate()`,
@@ -150,6 +150,48 @@
 - Ни одной правки по пути не потребовалось → отметка без коммита (по условию задачи).
 - Единственное несоответствие чистоте дерева: неотслеживаемый `B5.png` в корне
   (источник логотипа для T12.1, по плану не коммитится).
+
+#### Spike T9.2: OPFS в целевых браузерах (2026-12-16, ветка `main`, HEAD `25f777c`)
+
+- Инструмент — `tools/opfs-spike.mjs` (`--browser all|chromium|firefox`,
+  `--chromium`, `--firefox`, `--report`): один сценарий (`spikeFn`) в каждом
+  контексте — запись 120 МиБ чанками по 1 МиБ с маркерными байтами, полное
+  чтение обратно со сверкой маркеров, `blob:` → потоковый fetch,
+  `downloads.download` + ожидание через `downloads.search`, `estimate()`,
+  `removeEntry` с проверкой; Node-сторона сверяет скачанный файл на диске
+  (размер + маркеры). Chromium-прогон повторяет рантайм: offscreen пишет файл и
+  создаёт `blob:`-URL, SW-фаза читает его кросс-контекстно, скачивает из OPFS и
+  удаляет файл.
+- Матрица — **4/4 зелёные**: Brave 159.1.101.63, Chromium 159 (дистрибутивный),
+  Firefox 162.0.1, Firefox ESR 153.9.0esr. Отчёты прогонов —
+  `/tmp/opencode/opfs-spike-report.json`, `-chromium2.json`, `-esr.json`.
+- Факты по контекстам: offscreen (Brave/Chromium) — OPFS, `createWritable`,
+  `getFile`, `estimate`, `createObjectURL` — есть; `chrome.downloads` — **нет**;
+  `createSyncAccessHandle` — нет ни в одном из четырёх контекстов. SW — тот же
+  OPFS-корень (per-origin), `chrome.downloads` есть, `URL.createObjectURL`
+  **нет** (в realm воркера `URL` — только WHATWG-конструктор). Firefox — OPFS
+  есть в обеих страницах расширения (`_generated_background_page.html` и
+  `popup.html`, `getViews`), мини-проба в realm background-страницы через
+  прокси-окно — запись+удаление файла OK; `downloads` на странице расширения
+  работает (загрузка завершилась с именем из `downloads.download`).
+- Числа (120 МиБ): запись 99–244 мс (FF 162 — 99, ESR — 119, Chromium — 197,
+  Brave — 244), дельта heap при записи 4–10 МиБ; маркерных расхождений 0;
+  загрузка `complete` во всех четырёх прогонах, файл на диске совпал по
+  размеру и маркерам; удаление проверено. Квоты: Brave 2 ГиБ, Chromium ~10 ГиБ,
+  Firefox ~1,56 ГиБ (зависят от окружения — см. ADR-18).
+- Найденные особенности: `Page.setDownloadBehavior` на offscreen-таргете ломает
+  последующие загрузки SW (`USER_CANCELED`) — ловушка только стенда, инструмент
+  её больше не ставит (достаточно browser-level
+  `Browser.setDownloadBehavior`); Chromium иногда называет файл UUID вместо
+  имени (известный дефект, `docs/troubleshooting.md` §2) — `checkDownloaded`
+  берёт самый свежий файл в каталоге.
+- Решение — **ADR-18** (`docs/decisions.md`): staging на OPFS через
+  `createWritable`; `blob:`-URL создаётся в контексте-писателе
+  (`getFile()` → `createObjectURL`, handle ленивый — весь файл в память не
+  поднимается), скачивание — в фоне (ADR-9 не меняется); удаление —
+  `removeEntry` + prune сирот при старте фона. Запасной второй бэкенд не
+  нужен — OPFS есть в обоих браузерах; ошибки квоты/диска — понятная ошибка
+  задачи (T9.3).
 
 ---
 

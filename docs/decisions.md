@@ -1,10 +1,11 @@
 # Decisions (ADRs)
 
-> **Status:** current (phase 6, T6.1, 2026-12-15). ADR-1…ADR-9 are carried
+> **Status:** current (phase 9, T9.2, 2026-12-16). ADR-1…ADR-9 are carried
 > over from the original plan (its architecture section, removed; updated where
 > later work superseded details);
 > ADR-10…ADR-17 record the decisions made in the multi-site refactor, in the
-> order they appear below. Each entry links to the code that implements it.
+> order they appear below; ADR-18 records the phase-9 decision on disk
+> staging. Each entry links to the code that implements it.
 
 Format: context → decision → consequences. "Supersedes" notes what changed a
 later decision. The hard invariants these decisions produce live in
@@ -94,6 +95,50 @@ and the browser's own download folder come for free; `saveFile` +
 `eraseIfComplete` handle the cancel-in-save-window orphan.
 
 Code: [`src/background/download.js`](../src/background/download.js).
+
+### ADR-18 (phase 9). Intermediate files go to OPFS, not memory
+
+The video pipeline holds the whole file in memory (1 MiB chunk `parts` plus
+mp4box batches), and the raised limits (video 2 GiB, audio 1 GiB, phase 10)
+leave no room for that. The T9.2 spike verified OPFS in the real contexts of
+both target browsers — Brave 159, Chromium 159, Firefox 162, Firefox ESR
+153.9 — writing a 120 MiB file in 1 MiB chunks with marker bytes, reading it
+back, streaming it through a `blob:` URL, downloading it and deleting it:
+
+- **Brave/Chromium offscreen document:** `getDirectory`, `createWritable`,
+  `getFile`, `estimate` and `URL.createObjectURL` work; `chrome.downloads`
+  does not exist there. The service worker sees the same per-origin OPFS root
+  and has `chrome.downloads`, but no `URL.createObjectURL` (the SW realm's
+  `URL` is the bare WHATWG constructor).
+- **Firefox:** OPFS works in both extension contexts — the generated
+  background page and the popup (`browser.extension.getViews()`); the
+  `downloads` API works on extension pages.
+- **`createSyncAccessHandle`** was absent in all four builds' contexts —
+  staging is built on async `createWritable`.
+
+Decision: a staging module (T9.3) writes a job's chunks sequentially to an
+OPFS file (unique name per job id); at the end it calls `getFile()` →
+`URL.createObjectURL(file)` **in the context that wrote the file** (offscreen
+on Chromium, background page on Firefox) and hands the `blob:` URL to the
+background, which saves it with `downloads.download` (ADR-9, unchanged) — a
+service worker can fetch a blob URL created in the offscreen document, same
+origin. `getFile()` returns a lazy handle: the pipeline never materializes the
+file as one `ArrayBuffer` (measured: 120 MiB written in 99–244 ms with a
+4–10 MB heap delta; the spike's full read-back is a measurement, not a
+pipeline step; the download side reads from disk). Cleanup:
+`root.removeEntry(name)` on every outcome plus a startup sweep of orphans
+(T9.6).
+
+Consequences: peak memory no longer scales with file size. Staged files
+survive service-worker sleep, so orphans are a real leak — the startup sweep
+and per-outcome cleanup are mandatory. Quotas are environment-dependent
+(measured on this machine: Brave 2 GiB, Chromium ~10 GiB, Firefox ~1.6 GiB);
+on some machines they sit below the 2 GiB video cap, so `QuotaExceededError`
+and OPFS failures must surface as clear job errors (T9.3) rather than a
+silent fallback. No second backend: OPFS was present in both browsers.
+
+Code: [`tools/opfs-spike.mjs`](../tools/opfs-spike.mjs) (the spike, T9.2);
+implementation — T9.3–T9.6.
 
 ## UI
 
