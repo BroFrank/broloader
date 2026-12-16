@@ -1368,7 +1368,7 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
     (ADR-17), `docs/README.md` (дерево), `docs/testing.md`. Продукт не менялся
     (CI-инфраструктура) — записи в `CHANGELOG.md` нет (по аналогии с T7.1/T7.2).
 
-- [ ] **T7.4. Команды OpenCode.**
+- [x] **T7.4. Команды OpenCode.** (2026-12-16, коммит `83d9d96`)
   - `.opencode/commands/release.md`:
     - frontmatter `description: ...`;
     - тело: запустить `node tools/release.mjs --major`, проверить вывод, не делать
@@ -1378,6 +1378,24 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
     - то же с `--patch`.
   - **Ворота:** команды видны в OpenCode; `--dry-run` можно запустить из команды
     (добавить `$ARGUMENTS`/флаг, если нужно).
+  - Итог: созданы `.opencode/commands/release.md` и `release_patch.md`
+    (формат — V2-доки OpenCode: frontmatter `description` + тело-шаблон).
+    Тело команд: проверить исходное состояние (чистое дерево, непустой
+    `Unreleased`, ветка), запустить `node tools/release.mjs --major|--patch`
+    с флагами из `$ARGUMENTS` (`--dry-run`, `--no-wait`, `--branch <имя>`;
+    таймаут ≥ 25 мин — скрипт сам ждёт workflow до 20 мин), разобрать вывод
+    (успех — «Релиз опубликован» + оба zip; провал — тег не удалять,
+    force-push/reset запрещены, пересказать инструкции скрипта), после успеха
+    отметить T7.5/T8.3 в `TASKS.md` и сообщить ссылку на GitHub Release и
+    имена архивов. Формат проверен по живой документации
+    (opencode.ai/docs/commands). Ворота: команды видны в OpenCode — обе
+    в реестре рантайм-сервера (`opencode api get '/api/command?location[directory]=…'`
+    — `release` и `release_patch` с description); `--dry-run` запускается из
+    команды через `$ARGUMENTS`. Доки: `docs/releases/README.md` и
+    `docs/decisions.md` (ADR-17) — команды больше не «planned»;
+    `docs/README.md` — `.opencode/commands/` в дереве. Продукт не менялся
+    (инструмент) — записи в `CHANGELOG.md` нет (по аналогии с T7.1–T7.3).
+    Ворота: build без warning'ов, 171/171 тестов.
 
 - [ ] **T7.5. Проверить пайплайн безопасно.**
   - Запушить ветку, выполнить `gh workflow run release.yml -f dry_run=true`.
