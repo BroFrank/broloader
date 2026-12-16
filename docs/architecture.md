@@ -106,7 +106,8 @@ Client chain and headers: AGENTS.md §8; the code is the source of truth
    - split video (separate video + audio streams) → `runMux`: Range chunks of
      1 MiB, mp4box.js, faststart `moov`; muxed itag 18 → a single plain fetch;
    - MP3 → `runMp3` (offscreen in Chrome, background page in Firefox):
-     fetch → `decodeAudioData` → lamejs → Blob.
+     fetch → `decodeAudioData` → lamejs → staged file on disk (ADR-18);
+     the decoded source is the only buffer that stays in memory.
    - Progress map: mux 0–50 video / 50–75 audio / 75–95 finalize; MP3 0–40
      fetch / 40–55 decode / 55–95 encode. Runners stop at 95; `saving`/`done`
      covers 96–100.

@@ -59,7 +59,8 @@ function startTask(type, payload) {
       sendExtensionMessage({
         type: MESSAGE.OFFSCREEN_DONE,
         // key — ключ staged-файла на диске (ADR-18): фон хранит его в задаче
-        // и удаляет после сохранения. У mp3-раннера ключа ещё нет (T9.5) → null.
+        // и удаляет после сохранения. Все три раннера (runFetch/runMux/runMp3)
+        // его отдают.
         payload: {
           jobId,
           blobUrl: result.blobUrl,

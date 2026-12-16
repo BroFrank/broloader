@@ -129,9 +129,12 @@ pipeline step; the download side reads from disk). Cleanup:
 `root.removeEntry(name)` on every outcome plus a startup sweep of orphans
 (T9.6).
 
-Consequences: peak memory no longer scales with file size. Staged files
-survive service-worker sleep, so orphans are a real leak — the startup sweep
-and per-outcome cleanup are mandatory. Quotas are environment-dependent
+Consequences: peak memory no longer scales with file size. Both media runners
+are on staging — video in T9.4, MP3 in T9.5 (the decoded source is the one
+buffer that stays in memory there: `decodeAudioData` needs the whole file).
+Staged files survive service-worker sleep, so orphans are a real leak — the
+startup sweep and per-outcome cleanup are mandatory. Quotas are
+environment-dependent
 (measured on this machine: Brave 2 GiB, Chromium ~10 GiB, Firefox ~1.6 GiB);
 on some machines they sit below the 2 GiB video cap, so `QuotaExceededError`
 and OPFS failures must surface as clear job errors (T9.3) rather than a

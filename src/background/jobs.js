@@ -555,7 +555,7 @@ async function runJob(job, option, videoOptions = []) {
     }
 
     job.blobUrl = output.blobUrl;
-    // Ключ staged-файла: у runFetch/runMux есть (T9.4), у runMp3 пока нет (T9.5).
+    // Ключ staged-файла на диске (ADR-18): все три раннера его отдают.
     job.stagingKey = output.key ?? null;
     job.stage = 'saving';
     logInfo('job', 'blob_ready', {

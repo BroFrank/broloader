@@ -1,12 +1,13 @@
 # MP3 — Transcode Pipeline
 
-> **Status:** current (phase 6, T6.2, 2026-12-15). Code:
+> **Status:** current (phase 9, T9.5, 2026-12-16; formerly phase 6, T6.2). Code:
 > [`src/background/mp3.js`](../../src/background/mp3.js) (pipeline; pure
 > helpers `floatTo16`, `resampleChannel`, `getStereoChannels`, `encodeMp3` are
 > unit-tested), transport in
-> [`src/background/fetch-file.js`](../../src/background/fetch-file.js).
-> Runs in the offscreen document (Chrome) or the background page (Firefox) —
-> wherever Web Audio exists.
+> [`src/background/fetch-file.js`](../../src/background/fetch-file.js), disk
+> staging in [`src/background/staging.js`](../../src/background/staging.js)
+> (ADR-18). Runs in the offscreen document (Chrome) or the background page
+> (Firefox) — wherever Web Audio exists.
 
 ## 1. Why transcode
 
@@ -20,7 +21,7 @@ and Opus in WebM (itag 251). Options considered:
 | deliver m4a as-is | trivial | does not meet the "MP3" requirement |
 
 Pipeline: fetch the audio stream → `decodeAudioData` → normalize →
-lamejs encode → Blob. No ffmpeg anywhere.
+lamejs encode → staged file on disk. No ffmpeg anywhere.
 
 ## 2. Pipeline (`runMp3`)
 
@@ -46,19 +47,37 @@ lamejs encode → Blob. No ffmpeg anywhere.
    to the event loop (`setTimeout 0`) so progress updates and aborts are
    honored — encoding a long file never locks the context. `encoder.flush()`
    appends the tail.
-5. Output: `new Blob(chunks, { type: 'audio/mpeg' })` → `{ blobUrl,
-   sizeBytes }`; `jobs.js` saves it as `{title} [{videoId}] MP3 <bitrate>.mp3`.
+5. **Stage** (ADR-18, T9.5): frames are accumulated in a batch and handed to
+   `write` as a whole (`MP3_BATCH_BYTES` = 1 MiB, same idea as the 1 MiB fetch
+   chunk), so only one batch is alive at a time — the MP3 itself never sits in
+   memory. Without a writer (`encodeMp3` called straight from the tests) the
+   frames come back as an array; the writer path is checked to produce the
+   same bytes. `staged.finish()` closes the file and returns
+   `{ blobUrl, sizeBytes, key }` — a lazy `File` handle, so the download does
+   not read the file back either. Cancel and failure remove the file
+   (`staged.cancel()`); the key travels in `OFFSCREEN_DONE` to `job.stagingKey`.
+
+   The staged file is opened **after** decoding: while the source is being
+   fetched and decoded there is nothing on disk yet, so an abort on those
+   stages leaves no orphan.
+
+The one thing that still lives in memory is the **source**: `decodeAudioData`
+needs the whole `ArrayBuffer` (`collectStream`), and the decoded PCM is
+stereo Float32 (≈ 0.34 МБ per second). That, not the output, is what the 2 h
+limit is about (§3).
 
 Progress map: 0–40 fetch / 40–55 decode / 55–95 encode; 96–100 is the save
-stage in `jobs.js` (the runner deliberately stops at 95).
+stage in `jobs.js` (the runner deliberately stops at 95). `jobs.js` saves the
+`blobUrl` as `{title} [{videoId}] MP3 <bitrate>.mp3`.
 
 ## 3. Limits
 
 | Limit | Value | Why / where |
 |---|---|---|
-| Duration | **2 h** (`MAX_MP3_DURATION_SEC`) | decode keeps the whole stream in memory: stereo Float32 44,1 кГц ≈ 0.34 МБ/s → ≈ 2.5 ГБ peak; longer crashes the offscreen document (log analysis 10.12). Enforced twice: `startJob` refuses (`TOO_LONG`) and `runMp3` re-checks as a second gate |
+| Duration | **2 h** (`MAX_MP3_DURATION_SEC`) | the *source* lives in memory: stereo Float32 44,1 кГц ≈ 0.34 МБ/s → ≈ 2.5 ГБ peak; longer crashes the offscreen document (log analysis 10.12). The output no longer adds to that (T9.5 — frames go to disk). Enforced twice: `startJob` refuses (`TOO_LONG`) and `runMp3` re-checks as a second gate |
 | File size | 600 MiB (`TOO_BIG`) | same shared limit as video; MP3 items are flagged `tooBig` when over |
 | Parallel jobs | 2 | `MAX_PARALLEL_JOBS` (shared with video) |
+| Memory | batch ≤ 1 МиБ кадров | the whole MP3 is never one `ArrayBuffer`/`Blob` (ADR-18) |
 
 The picker flags over-limit items `tooLong` / `tooBig` — they are dimmed in
 the list, not hidden, so the user sees *why* the item is dimmed. The limit is
@@ -88,10 +107,12 @@ item; the list runs high→low). Downloaded sizes are checked against the label
 | 48 кГц Opus source | linear resample to 44,1 кГц, tested |
 | Very short video | short buffers handled (empty channel data → `NO_AUDIO`), tested |
 | Page reload while encoding | job state lives in `storage.session`; the reload does not cancel the offscreen work |
-| Cancel | `AbortSignal` checked per block; aborts the fetch and the encode loop |
+| Cancel | `AbortSignal` checked per block; aborts the fetch and the encode loop; the staged file is removed |
+| Disk full / OPFS gone while staging | `STORAGE_FAILED` ("нет места на диске"), the staged file is removed (`test/mp3.test.js`) |
 
 ## Related
 
 - [`mp4-mux.md`](mp4-mux.md) — the video path and the shared transport.
+- [`../decisions.md`](../decisions.md) ADR-18 — why intermediate files go to OPFS.
 - [`../sites/youtube.md`](../sites/youtube.md) — audio source choice (itag 140 → 251), reference sizes.
 - [`../architecture.md`](../architecture.md) §3 — job lifecycle around this code.

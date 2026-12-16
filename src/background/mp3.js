@@ -1,13 +1,20 @@
-// MP3 без ffmpeg: decodeAudioData → lamejs → Blob (AGENTS.md §9.2).
+// MP3 без ffmpeg: decodeAudioData → lamejs → staged-файл на диске (ADR-18, T9.5).
 // Работает в offscreen (Chrome) или background page (Firefox), где есть Web Audio.
+// Кадры уходят в файл пачками, весь MP3 в память не копится. Исключение — сам
+// источник: decodeAudioData требует весь файл целиком, поэтому он живёт в памяти
+// (ограничен лимитом 2 ч, MAX_MP3_DURATION_SEC).
 import { MAX_MP3_DURATION_SEC } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo } from '../shared/log.js';
 import { lamejs } from '../vendor/lamejs/lame.all.js';
 import { collectStream, fetchStream, fetchWhole } from './fetch-file.js';
+import { openStagedFile } from './staging.js';
 
 const SAMPLE_RATE = 44100;
 const MP3_BLOCK = 1152; // кадр MPEG-1 Layer III
+// Пачка кадров на одну запись: кадр при 192 kbps — всего ~600 Б, а пачка
+// ограничивает пик памяти и число обращений к диску (как чанк 1 МиБ у fetch).
+const MP3_BATCH_BYTES = 1024 * 1024;
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -91,27 +98,62 @@ export async function getStereoChannels(buffer) {
   return { left, right };
 }
 
+function joinFrames(frames) {
+  const out = new Uint8Array(frames.reduce((sum, frame) => sum + frame.byteLength, 0));
+  let offset = 0;
+  for (const frame of frames) {
+    out.set(frame, offset);
+    offset += frame.byteLength;
+  }
+  return out;
+}
+
 /**
- * Кодирует AudioBuffer в MP3.
+ * Кодирует AudioBuffer в MP3. Кадры копятся пачкой и уходят в `write` целиком
+ * (ADR-18): в памяти остаётся одна пачка, а не весь MP3. Без writer'а кадры
+ * возвращаются массивом — тот же путь для тестов чистой логики.
  * @param {AudioBuffer} buffer
  * @param {number} bitrateKbps
  * @param {(progress: number) => void} [onProgress]
  * @param {AbortSignal} [signal]
- * @returns {Promise<Uint8Array[]>}
+ * @param {(batch: Uint8Array) => Promise<void> | void} [write] приёмник пачек кадров
+ * @returns {Promise<{ bytes: number, chunks: Uint8Array[] }>} байт на выходе и
+ *   кадры (пустой массив, если писался `write`)
  */
-export async function encodeMp3(buffer, bitrateKbps, onProgress, signal) {
+export async function encodeMp3(buffer, bitrateKbps, onProgress, signal, write) {
   const { left, right } = await getStereoChannels(buffer);
   const encoder = new lamejs.Mp3Encoder(2, SAMPLE_RATE, bitrateKbps);
   const chunks = [];
   const total = left.length;
+  let frames = [];
+  let frameBytes = 0;
+  let bytes = 0;
+
+  const flush = async () => {
+    if (frames.length === 0) return;
+    const batch = frames.length === 1 ? frames[0] : joinFrames(frames);
+    frames = [];
+    frameBytes = 0;
+    if (write) await write(batch);
+    else chunks.push(batch);
+  };
+
+  const emit = async (encoded) => {
+    if (encoded.length === 0) return;
+    // encodeBuffer отдаёт вид во внутренний буфер энкодера — нужна своя копия.
+    const frame = new Uint8Array(encoded);
+    frames.push(frame);
+    frameBytes += frame.byteLength;
+    bytes += frame.byteLength;
+    if (frameBytes >= MP3_BATCH_BYTES) await flush();
+  };
 
   for (let offset = 0; offset < total; offset += MP3_BLOCK) {
     if (signal?.aborted) throw abortError();
     const end = Math.min(total, offset + MP3_BLOCK);
     const leftChunk = floatTo16(left.subarray(offset, end));
     const rightChunk = right === left ? leftChunk : floatTo16(right.subarray(offset, end));
-    const encoded = encoder.encodeBuffer(leftChunk, rightChunk);
-    if (encoded.length > 0) chunks.push(new Uint8Array(encoded));
+    await emit(encoder.encodeBuffer(leftChunk, rightChunk));
     if (offset % (MP3_BLOCK * 200) === 0) {
       onProgress?.(55 + (40 * offset) / Math.max(1, total));
       await tick();
@@ -119,18 +161,25 @@ export async function encodeMp3(buffer, bitrateKbps, onProgress, signal) {
   }
 
   if (signal?.aborted) throw abortError();
-  const tail = encoder.flush();
-  if (tail.length > 0) chunks.push(new Uint8Array(tail));
-  return chunks;
+  await emit(encoder.flush());
+  await flush();
+  return { bytes, chunks };
 }
 
 /**
- * Скачивает аудио-поток, декодирует и кодирует MP3.
- * @param {{ audio: { url: string, contentLength?: number, noRange?: boolean }, bitrateKbps: number }} payload
- * @param {{ signal?: AbortSignal, onProgress?: (progress: number) => void }} [options]
- * @returns {Promise<{ blobUrl: string, sizeBytes: number }>}
+ * Скачивает аудио-поток, декодирует и кодирует MP3. Результат пишется на диск
+ * (ADR-18): кадры уходят в staged-файл пачками, весь MP3 в память не копится.
+ * В памяти остаётся источник — decodeAudioData требует весь файл целиком
+ * (это и держит лимит 2 ч, MAX_MP3_DURATION_SEC). Отмена и ошибка удаляют файл.
+ * @param {{ jobId?: string, audio: { url: string, contentLength?: number, noRange?: boolean }, bitrateKbps: number, durationSec?: number }} payload
+ * @param {{
+ *   signal?: AbortSignal,
+ *   onProgress?: (progress: number) => void,
+ *   getRoot?: () => Promise<FileSystemDirectoryHandle>,
+ * }} [options]
+ * @returns {Promise<{ blobUrl: string, sizeBytes: number, key: string }>}
  */
-export async function runMp3(payload, { signal, onProgress } = {}) {
+export async function runMp3(payload, { signal, onProgress, getRoot } = {}) {
   const audio = payload?.audio;
   if (!audio?.url) throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'нет аудио-потока');
   // Защита второго рубежа: startJob уже отсекает сверхлимитные задачи,
@@ -175,18 +224,27 @@ export async function runMp3(payload, { signal, onProgress } = {}) {
     ms: Date.now() - startedAt,
   });
 
-  const chunks = await encodeMp3(buffer, bitrateKbps, onProgress, signal);
-  onProgress?.(95);
-
-  const blob = new Blob(chunks, { type: 'audio/mpeg' });
-  const blobUrl = URL.createObjectURL(blob);
-  // 96–100 % — за стадией saving/done (jobs.js), раннер кончается на 95
-  // (разбор лога 10.12, пункт 8).
-  logInfo('mp3', 'done', {
-    bitrateKbps,
-    sizeBytes: blob.size,
-    chunks: chunks.length,
-    ms: Date.now() - startedAt,
-  });
-  return { blobUrl, sizeBytes: blob.size };
+  // Файл открывается здесь, а не на старте: пока идёт загрузка и декодирование,
+  // на диске лежать нечему, и отмена на этих стадиях не оставляет сироты.
+  const staged = await openStagedFile(payload.jobId ?? 'mp3', { getRoot });
+  try {
+    const encoded = await encodeMp3(buffer, bitrateKbps, onProgress, signal, (batch) => staged.write(batch));
+    onProgress?.(95);
+    const result = await staged.finish();
+    // 96–100 % — за стадией saving/done (jobs.js), раннер кончается на 95
+    // (разбор лога 10.12, пункт 8).
+    logInfo('mp3', 'done', {
+      bitrateKbps,
+      sizeBytes: result.sizeBytes,
+      encodedBytes: encoded.bytes,
+      batches: result.sizeBytes > 0 ? Math.ceil(result.sizeBytes / MP3_BATCH_BYTES) : 0,
+      key: result.key,
+      ms: Date.now() - startedAt,
+    });
+    return result;
+  } catch (error) {
+    // Отмена или сбой: файл убираем, на диске ничего не остаётся.
+    await staged.cancel();
+    throw error;
+  }
 }
