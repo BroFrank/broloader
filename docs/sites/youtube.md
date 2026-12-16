@@ -64,7 +64,7 @@ The free space left of the like buttons **varies wildly on the same video**:
 298 px and 394 px in two measurements at a 1440 px window, 139 px at 878 px.
 Hard width thresholds are therefore impossible — the mode is chosen by a
 self-measurement loop that steps modes down until the block fits
-(AGENTS.md §7.1):
+(AGENTS.md §7):
 
 ```js
 free = topLevelRect.left - containerRect.left;
