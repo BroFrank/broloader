@@ -11,8 +11,47 @@
   "popupVersionLabel": {
     "message": "Версия"
   },
-  "popupHint": {
-    "message": "Скачивайте видео и MP3 прямо со страницы просмотра."
+  "popupDescription": {
+    "message": "BroLoader добавляет на страницу YouTube два списка — видео и аудио — и указывает размер файла у каждого пункта. Выбор пункта сразу запускает загрузку."
+  },
+  "popupSitesTitle": {
+    "message": "Поддерживаемые сайты"
+  },
+  "siteStatusAvailable": {
+    "message": "работает"
+  },
+  "siteStatusPlanned": {
+    "message": "в планах"
+  },
+  "siteStatusDisabled": {
+    "message": "выключен"
+  },
+  "popupDonate": {
+    "message": "Поддержать проект"
+  },
+  "popupDonateBack": {
+    "message": "Назад"
+  },
+  "popupCopyAddress": {
+    "message": "Копировать"
+  },
+  "popupCopied": {
+    "message": "Скопировано"
+  },
+  "popupCopyFail": {
+    "message": "Не удалось скопировать адрес — скопируйте вручную из поля."
+  },
+  "popupShowQr": {
+    "message": "Показать QR"
+  },
+  "popupHideQr": {
+    "message": "Скрыть QR"
+  },
+  "popupQrAlt": {
+    "message": "QR-код адреса $WALLET$",
+    "placeholders": {
+      "wallet": { "content": "$1" }
+    }
   },
   "popupPing": {
     "message": "Проверить связь"
@@ -304,34 +343,7 @@
   "errorTooManyJobs": {
     "message": "Слишком много параллельных загрузок — дождитесь окончания или отмените одну."
   },
-  "popupSettingsTitle": {
-    "message": "Настройки"
-  },
-  "popupSettingsDefaultVideo": {
-    "message": "Видео по умолчанию"
-  },
-  "popupSettingsDefaultAudio": {
-    "message": "MP3 по умолчанию"
-  },
-  "popupSettingsTemplate": {
-    "message": "Шаблон имени файла"
-  },
-  "popupSettingsTemplateHint": {
-    "message": "Токены: {title}, {videoId}, {quality}, {ext}. Пусто — имя по умолчанию."
-  },
-  "popupSettingsFolderHint": {
-    "message": "Папку задаёт браузер (Настройки → Загрузки); здесь — только имя файла."
-  },
-  "popupSettingsLanguage": {
-    "message": "Язык"
-  },
-  "popupLanguageBrowser": {
-    "message": "Язык браузера"
-  },
-  "popupSettingsSaved": {
-    "message": "Настройки сохранены"
-  },
   "popupDisclaimer": {
-    "message": "Личное расширение для загрузки видео и аудио с YouTube. Журнал и настройки остаются на этой машине."
+    "message": "Личное расширение для загрузки видео и аудио с YouTube. Все данные остаются на этой машине."
   }
 }

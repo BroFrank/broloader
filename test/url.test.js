@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseVideoId } from '../src/shared/url.js';
+import { parseVideoId } from '../src/sites/youtube/url.js';
 
 test('parseVideoId: обычная страница просмотра', () => {
   assert.equal(

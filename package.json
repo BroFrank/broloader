@@ -10,15 +10,25 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "build:release": "node build.mjs --release",
     "dev": "node build.mjs --watch",
     "icons": "node tools/make-icons.mjs",
+    "qr": "node tools/make-qr.mjs",
     "lint:firefox": "web-ext lint -s dist/firefox",
     "test": "node --test",
+    "test:popup": "node tools/popup-preview-check.mjs",
+    "verify:release": "node tools/verify-release.mjs",
+    "release": "node tools/release.mjs --major",
+    "release:patch": "node tools/release.mjs --patch",
+    "release:dry": "node tools/release.mjs --major --dry-run",
     "preview": "node tools/preview.js"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
     "mp4box": "^2.5.0",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "web-ext": "^10.8.0"
   }
 }

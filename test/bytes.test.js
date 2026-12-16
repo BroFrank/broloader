@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { formatDataSize } from '../src/shared/bytes.js';
 
-// Эталонные размеры из PLAN.md §2.4: подпись в списке должна совпадать с фактом.
+// Эталонные размеры из docs/sites/youtube.md: подпись в списке должна совпадать с фактом.
 test('formatDataSize: крупные размеры округляются до целых', () => {
   assert.equal(formatDataSize(123342151), '118 МБ');
   assert.equal(formatDataSize(54228426), '52 МБ');

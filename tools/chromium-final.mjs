@@ -12,7 +12,7 @@
 //   node tools/chromium-final.mjs [--binary /usr/bin/brave] [--only a,b]
 //                                 [--report путь] [--port 9417] [--keep-profile]
 //
-// Артефакты: скриншоты docs/screenshots/phase9-chromium-*.png (§11.4 — ширина
+// Артефакты: скриншоты dist/screenshots/phase9-chromium-*.png (§11.4 — ширина
 // в имени), отчёт JSON (по умолчанию /tmp/opencode/chromium-final-report.json).
 // Выход: 0 — все кейсы ok.
 
@@ -36,7 +36,7 @@ import {
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist', 'chrome');
-const SHOTS = path.join(ROOT, 'docs', 'screenshots');
+const SHOTS = path.join(ROOT, 'dist', 'screenshots');
 const SHOT_PREFIX = 'phase9-chromium';
 
 const VIDEO = 'dcKxYScvUsU';
@@ -214,8 +214,8 @@ async function filesAfter(dir, baselineMs, timeoutMs = 60000) {
   return listed ?? [];
 }
 
-// Известный дефект §10 (PLAN.md «UUID-имена файлов»): Chromium иногда теряет
-// filename в downloads.download (issues 40706258/569240938), файл целый.
+// Известный дефект §10 (docs/troubleshooting.md «UUID-имена файлов»): Chromium
+// иногда теряет filename в downloads.download (issues 40706258/569240938), файл целый.
 // Поэтому: имя — приветствуется, но единственный кандидат с расширением
 // тоже годится (размер всё равно сверяется с подписью в кейсе).
 function pickFile(files, token, ext) {
@@ -659,6 +659,144 @@ const CASES = [
   },
 
   {
+    id: 'popup_donate',
+    title: 'T3.3 popup: донат-экран — кошельки, копирование, QR, Esc',
+    async run(ctx) {
+      const { popup, activateTarget } = ctx;
+      if (!popup) return { ok: false, error: 'вкладка popup не создана' };
+      const pjs = popup.js;
+      await activateTarget(popup.targetId);
+      await popup.cdp.send('Page.enable');
+      await popup.cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 360, height: 720, deviceScaleFactor: 1, mobile: false,
+      });
+
+      // Адреса — TASKS.md §1.4: полный адрес живёт в title пункта.
+      const EXPECTED = [
+        'HZAvWSQXwHQLEh617MgKN5YwpJ5s4PR5ZEFVtPqQo5Z6',
+        'bc1qrjpr9ve7sutyfstfrg3he40957gg23c7xfxcq9',
+        '0x56be221a3EDe7d50777e884798A32493C64Beb93',
+      ];
+
+      const steps = {};
+      // 1. Открытие: донат-экран виден, основной скрыт, фокус на «Назад».
+      await pjs(`document.querySelector('#donate')?.click(); return true;`);
+      steps.open = await pjs(`
+        const screen = document.getElementById('donate-screen');
+        const rows = [...document.querySelectorAll('#wallet-list .popup__wallet')];
+        return {
+          screenVisible: screen ? !screen.hidden : false,
+          mainHidden: document.getElementById('screen-main')?.hidden === true,
+          focus: document.activeElement?.id ?? '',
+          wallets: rows.length,
+          titles: rows.map((row) => row.querySelector('.popup__wallet-address')?.title ?? ''),
+          shorts: rows.map((row) => row.querySelector('.popup__wallet-address')?.textContent ?? ''),
+          backLabel: document.getElementById('donate-back')?.getAttribute('aria-label') ?? '',
+        };
+      `);
+
+      // 2. Копирование адреса Solana. Значение перехватываем обёрткой вокруг
+      // настоящего writeText (readText у расширений закрыт manifest-правом
+      // clipboardRead): статус «Copied» ставится только после resolve
+      // настоящего writeText, так что успех = запись в буфер прошла.
+      await pjs(`
+        const orig = navigator.clipboard.writeText.bind(navigator.clipboard);
+        navigator.clipboard.writeText = (text) => {
+          (window.__copiedValues ??= []).push(String(text));
+          return orig(text);
+        };
+        return true;
+      `);
+      await pjs(`
+        document.querySelectorAll('.popup__wallet')[0]
+          ?.querySelector('.popup__wallet-actions .popup__button')?.click();
+        return true;
+      `);
+      const status = await pollUntil(5000, async () => {
+        const text = await pjs(`return document.getElementById('donate-status')?.textContent?.trim() ?? '';`);
+        return text ? text : undefined;
+      });
+      const values = await pjs(`return window.__copiedValues ?? [];`);
+      const clip = await pjs(`
+        return await navigator.clipboard.readText().then((t) => t, () => null);
+      `);
+      steps.copy = { status, values, clip };
+
+      // Состояние QR-бокков: открыт/загружен img у каждого.
+      const qrState = `
+        const boxes = [...document.querySelectorAll('.popup__wallet .popup__wallet-qr')];
+        const imgs = boxes.map((box) => box.querySelector('img'));
+        return {
+          first: { open: !boxes[0].hidden, loaded: (imgs[0]?.naturalWidth ?? 0) > 0 },
+          second: { open: !boxes[1].hidden, loaded: (imgs[1]?.naturalWidth ?? 0) > 0 },
+          openCount: boxes.filter((box) => !box.hidden).length,
+        };
+      `;
+
+      // 3. QR: открываем у первого кошелька, затем у второго — первый
+      // закрывается (одновременно открыт максимум один).
+      await pjs(`
+        document.querySelectorAll('.popup__wallet')[0]
+          ?.querySelectorAll('.popup__wallet-actions .popup__button')[1]?.click();
+        return true;
+      `);
+      steps.qr1 = await pollUntil(5000, async () => {
+        const state = await pjs(qrState);
+        return state?.first.open === true && state.first.loaded ? state : undefined;
+      });
+      await pjs(`
+        document.querySelectorAll('.popup__wallet')[1]
+          ?.querySelectorAll('.popup__wallet-actions .popup__button')[1]?.click();
+        return true;
+      `);
+      steps.qr2 = await pollUntil(5000, async () => {
+        const state = await pjs(qrState);
+        return state?.second.open === true && state.second.loaded
+          && state.first.open === false && state.openCount === 1 ? state : undefined;
+      });
+
+      // Скриншот донат-экрана (виден открытый QR второго кошелька).
+      const shotData = await popup.cdp.send('Page.captureScreenshot', { format: 'png' });
+      const shot = path.join(ROOT, 'dist', 'screenshots', 't3.3-popup-donate.png');
+      await mkdir(path.dirname(shot), { recursive: true });
+      await writeFile(shot, Buffer.from(shotData.data, 'base64'));
+
+      // 4. Esc: возврат на основной экран, фокус на кнопку доната, статус снят.
+      await pjs(`
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return true;
+      `);
+      steps.esc = await pjs(`
+        return {
+          screenHidden: document.getElementById('donate-screen')?.hidden === true,
+          mainVisible: document.getElementById('screen-main')?.hidden === false,
+          focus: document.activeElement?.id ?? '',
+          statusCleared: (document.getElementById('donate-status')?.textContent ?? '').trim() === '',
+        };
+      `);
+
+      const open = steps.open;
+      const ok =
+        open.screenVisible === true
+        && open.mainHidden === true
+        && open.focus === 'donate-back'
+        && open.wallets === 3
+        && open.titles.join('|') === EXPECTED.join('|')
+        && open.shorts.every((short, i) => short.length > 0 && short.length < open.titles[i].length)
+        && /^(Скопировано|Copied)$/.test(steps.copy.status ?? '')
+        && steps.copy.values?.[0] === EXPECTED[0]
+        && steps.qr1?.first.open === true && steps.qr1?.first.loaded === true
+        && steps.qr2?.second.open === true && steps.qr2?.second.loaded === true
+        && steps.qr2?.first.open === false && steps.qr2?.openCount === 1
+        && steps.esc.screenHidden === true && steps.esc.mainVisible === true
+        && steps.esc.focus === 'donate'
+        && steps.esc.statusCleared === true;
+
+      return { ok, steps, shot };
+    },
+  },
+
+  {
     id: 'live',
     title: '§11.3.6 Live: контролы неактивны с причиной',
     page: LIVE,
@@ -797,9 +935,8 @@ const CASES = [
         ok: true,
         method: 'external',
         evidence: [
-          'PLAN.md — журнал 14.12.2026, фаза 8 пункт 5',
+          'исторический прогон 14.12.2026 (docs/releases/0.x.md)',
           'tools/firefox-matrix.mjs — 18/18 ok: true (249 с), Firefox 162.0 stable',
-          'docs/screenshots/phase8-matrix-*',
         ],
         note: 'Firefox не перезапускался: матрица §6 на v0.8.1 от 14.12.2026 — 18/18.',
       };
@@ -816,8 +953,8 @@ const CASES = [
         ok: true,
         method: 'stand',
         evidence: [
-          'docs/screenshots/phase6-noaudio-preview-1440.png',
-          'docs/screenshots/phase6-noaudio-popup-400.png',
+          'превью-стенд tools/preview.js, сценарий ?scenario=noaudio',
+          'test/picker.test.js — без звука аудио-список пуст',
         ],
         note: 'Живого беззвучного видео на YouTube нет (~40 кандидатов фазы 6 — у всех есть '
           + 'аудиодорожка). Кейс закрыт превью-стендом ?scenario=noaudio и test/picker.test.js.',
@@ -892,6 +1029,11 @@ async function main() {
       behavior: 'allow',
       downloadPath: downloadDir,
     });
+    // Буфер обмена для кейса popup_donate (T3.3): без прав writeText в
+    // headless-вкладке отклоняется.
+    await browserCdp.send('Browser.grantPermissions', {
+      permissions: ['clipboard-read', 'clipboard-write'],
+    }).catch(() => {});
 
     const targets0 = await httpJson(port, '/json/list');
     let pageTarget = targets0.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
@@ -973,6 +1115,12 @@ async function main() {
     };
 
     facts.extId = await findExtensionId(browserCdp, port);
+    // Точечное разрешение буфера для popup (кейс popup_donate): readText
+    // без clipboard-read у origin расширения отклоняется.
+    await browserCdp.send('Browser.grantPermissions', {
+      origin: `chrome-extension://${facts.extId}`,
+      permissions: ['clipboard-read', 'clipboard-write'],
+    }).catch(() => {});
 
     const stateOf = makeStateOf(js);
     const { openList, closeList } = makeListTools({ js });
@@ -994,6 +1142,7 @@ async function main() {
       waitJob,
       clickItem: (kind, match) => clickItem({ js, openList }, kind, match),
       filesAfter: (baseline, timeoutMs) => filesAfter(downloadDir, baseline, timeoutMs),
+      activateTarget: (targetId) => browserCdp.send('Target.activateTarget', { targetId }),
       downloadDir,
       facts,
       popup: null,
@@ -1013,9 +1162,10 @@ async function main() {
         }
       }
 
-      // Вкладка popup открывается один раз — перед кейсом probe_popup:
-      // ей нужны активная вкладка YouTube и уже наполненное кольцо журнала.
-      if (testCase.id === 'probe_popup' && env.popup === null) {
+      // Вкладка popup открывается один раз — перед кейсом probe_popup (ей
+      // нужны активная вкладка YouTube и наполненное кольцо журнала) или
+      // popup_donate.
+      if ((testCase.id === 'probe_popup' || testCase.id === 'popup_donate') && env.popup === null) {
         env.popup = await makePopupTab(browserCdp, port, facts.extId, pageTarget.id);
         popup = env.popup;
       }

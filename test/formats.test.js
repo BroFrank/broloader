@@ -1,7 +1,7 @@
 // Нормализация InnerTube-ответа: kind, noRange (AGENTS.md §8, план фазы 3).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeFormat, normalizePlayer, parseMime } from '../src/background/formats.js';
+import { normalizeFormat, normalizePlayer, parseMime } from '../src/sites/youtube/background/formats.js';
 
 test('parseMime: тип, контейнер и кодеки', () => {
   assert.deepEqual(parseMime('video/mp4; codecs="avc1.42001E, mp4a.40.2"'), {

@@ -1,4 +1,4 @@
-// MP3 без ffmpeg: decodeAudioData → lamejs → Blob (AGENTS.md §9.2, PLAN.md фаза 6).
+// MP3 без ffmpeg: decodeAudioData → lamejs → Blob (AGENTS.md §9.2).
 // Работает в offscreen (Chrome) или background page (Firefox), где есть Web Audio.
 import { MAX_MP3_DURATION_SEC } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
@@ -74,7 +74,7 @@ async function decodeAudioBuffer(arrayBuffer) {
 }
 
 // Экспортируется ради тестов: дублирование моно и ресемплинг 48→44,1 кГц
-// (PLAN.md фаза 6, кейсы «моно» и «48 кГц»).
+// (docs/media/mp3.md, кейсы «моно» и «48 кГц»).
 export async function getStereoChannels(buffer) {
   if (!buffer || buffer.numberOfChannels < 1 || buffer.length < 1) {
     throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'в аудио нет выборок');

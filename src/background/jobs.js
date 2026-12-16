@@ -1,18 +1,16 @@
 // Очередь задач: состояние в storage.session, прогресс в content script.
 // Сама работа идёт в offscreen (Chrome) или background page (Firefox).
-import { MAX_FILE_BYTES, MAX_PARALLEL_JOBS, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
+import { DEFAULT_SITE_ID, MAX_FILE_BYTES, MAX_PARALLEL_JOBS, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES, fromErrorPayload, toErrorPayload } from '../shared/errors.js';
 import { buildFilename } from '../shared/filename.js';
 import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
 import { broadcastToTabs, sendToBackground } from '../shared/messaging.js';
 import { api, isFirefox } from '../shared/platform.js';
-import { cachedSettings, getSettings } from '../shared/settings.js';
 import { cancelDownload, saveFile } from './download.js';
-import { syncKeepAlive } from './keep-alive.js';
+import { clearKeepAlive, syncKeepAlive } from './keep-alive.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
-import { buildFormatOptions, describeFormats, findOption, isMp3TooLong, isTooBig, pickLowerVideoOption, publicOptions } from './picker.js';
-import { resolvePlayer } from './youtube-api.js';
+import { getBackgroundSite } from './sites.js';
 
 const ACTIVE_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
 const STALL_MS = 25000;
@@ -39,6 +37,16 @@ function abortError() {
   return new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
 }
 
+// Фоновый адаптер сайта задачи. Прямых импортов sites/youtube/* здесь больше
+// нет: фон знает про сайт только через getBackgroundSite (контракт — T2.2/T2.3).
+function siteFor(siteId) {
+  const site = getBackgroundSite(siteId ?? DEFAULT_SITE_ID);
+  if (!site) {
+    throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный сайт: ${siteId}`);
+  }
+  return site;
+}
+
 const sessionGet = api?.storage?.session
   ? (defaults) => api.storage.session.get(defaults)
   : null;
@@ -58,6 +66,7 @@ function sendMessageSafe(message) {
 function snapshot(job) {
   return {
     id: job.id,
+    siteId: job.siteId ?? DEFAULT_SITE_ID,
     videoId: job.videoId,
     title: job.title ?? '',
     kind: job.kind,
@@ -165,6 +174,8 @@ async function loadJobs() {
         if (!raw?.id || !ACTIVE_STATES.has(raw.state)) continue;
         jobs.set(raw.id, {
           ...raw,
+          // Задачи из старых сессий siteId не имеют: считаем youtube.
+          siteId: raw.siteId ?? DEFAULT_SITE_ID,
           controller: null,
           // После сна service worker реальное время последнего прогресса неизвестно:
           // отсчёт сторожа начинается заново, чтобы не дать ложную тревогу.
@@ -371,14 +382,9 @@ async function produce(job, type, payload, direct) {
 }
 
 function jobFilename(job) {
-  const isAudio = job.kind === 'audio';
-  return buildFilename({
-    title: job.title,
-    videoId: job.videoId,
-    quality: job.label,
-    ext: isAudio ? 'mp3' : 'mp4',
-    template: cachedSettings().filenameTemplate,
-  });
+  // Токены имени (title/videoId/quality/ext) даёт адаптер сайта; шаблон —
+  // дефолтный (AGENTS.md §10), настройка шаблона удалена в T3.4.
+  return buildFilename(siteFor(job.siteId).filenameTokens(job));
 }
 
 function revokeBlob(job) {
@@ -399,16 +405,18 @@ function revokeBlob(job) {
 }
 
 async function retryPlan(job, option) {
-  const player = await resolvePlayer(job.videoId, { force: true, tabId: job.tabId });
-  const options = buildFormatOptions(player);
+  const site = siteFor(job.siteId);
+  const player = await site.resolvePlayer(job.videoId, { force: true, tabId: job.tabId });
+  const options = site.buildFormatOptions(player);
   const list = job.kind === 'video' ? options.video : options.audio;
-  const fresh = findOption(list, job.optionId);
+  const fresh = site.findOption(list, job.optionId);
   if (!fresh) throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'формат исчез после повтора');
   job.title = player.title;
   return { player, option: fresh, list };
 }
 
 async function runJob(job, option, videoOptions = []) {
+  const site = siteFor(job.siteId);
   const controller = new AbortController();
   job.controller = controller;
   job.stage = 'prepare';
@@ -512,7 +520,7 @@ async function runJob(job, option, videoOptions = []) {
         // того же 1080p (разбор лога 10.12, пункт 1). На последней попытке
         // fallback бессмысленен — пробрасываем ошибку с деталями.
         if (job.kind === 'video' && FALLBACK_CODES.has(code) && attempt + 1 < MAX_ATTEMPTS) {
-          const lower = pickLowerVideoOption(currentList, currentOption);
+          const lower = site.pickLowerVideoOption(currentList, currentOption);
           if (lower) {
             logWarn('job', 'fallback', {
               jobId: job.id,
@@ -600,12 +608,13 @@ async function runJob(job, option, videoOptions = []) {
 }
 
 /**
- * @param {{ videoId: string, kind: 'video'|'audio', id: string, tabId?: number|null }} request
+ * @param {{ siteId?: string, videoId: string, kind: 'video'|'audio', id: string, tabId?: number|null }} request
  */
-export async function startJob({ videoId, kind, id, tabId = null }) {
+export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAULT_SITE_ID }) {
+  // Адаптер сайта нужен до создания задачи: неизвестный siteId отклоняется
+  // сразу, а не после resolvePlayer.
+  const site = siteFor(siteId);
   await loadJobs();
-  // Настройки нужны до создания задачи (шаблон имени); кэш держится в фоне.
-  await getSettings();
   if (kind !== 'video' && kind !== 'audio') {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.UNKNOWN });
     throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип: ${kind}`);
@@ -618,7 +627,7 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
   }
   // Лимит параллельных задач: считаем по всем задачам, а не только по тому
   // же видео — два контрола одного видео плюс задача с другой вкладки
-  // не должны образовывать бесконечную очередь (PLAN.md фаза 7).
+  // не должны образовывать бесконечную очередь (AGENTS.md §6.2).
   if (activeCount() >= MAX_PARALLEL_JOBS) {
     logWarn('job', 'reject', {
       videoId,
@@ -635,25 +644,25 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
 
   let player;
   try {
-    player = await resolvePlayer(videoId, { tabId });
+    player = await site.resolvePlayer(videoId, { tabId });
   } catch (error) {
     logErrorFrom('job', 'resolve_error', error, { videoId, kind, id, tabId });
     throw error;
   }
-  const options = buildFormatOptions(player);
+  const options = site.buildFormatOptions(player);
   const list = kind === 'video' ? options.video : options.audio;
-  const option = findOption(list, id);
+  const option = site.findOption(list, id);
   if (!option) {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.NO_FORMATS });
     throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `нет пункта ${id}`);
   }
-  if (isTooBig(option.sizeBytes)) {
+  if (site.isTooBig(option.sizeBytes)) {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_BIG, sizeBytes: option.sizeBytes });
     throw new BroLoaderError(ERROR_CODES.TOO_BIG, 'файл больше 600 МБ');
   }
   // Защита, хотя список уже помечает сверхлимитные пункты: сюда можно
   // попасть из popup или по устаревшему списку (разбор лога 10.12, пункт 6).
-  if (kind === 'audio' && isMp3TooLong(option.durationSec)) {
+  if (kind === 'audio' && site.isMp3TooLong(option.durationSec)) {
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_LONG, durationSec: option.durationSec });
     throw new BroLoaderError(ERROR_CODES.TOO_LONG, 'длительность больше лимита MP3');
   }
@@ -669,6 +678,7 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
   sequence += 1;
   const job = {
     id: `job-${Date.now()}-${sequence}`,
+    siteId,
     videoId,
     title: player.title,
     kind,
@@ -710,24 +720,26 @@ export async function startJob({ videoId, kind, id, tabId = null }) {
   return { jobId: job.id, bytes: option.sizeBytes };
 }
 
-export async function resolveFormats(videoId, tabId = null) {
-  logInfo('formats', 'request', { videoId, tabId });
+export async function resolveFormats(videoId, tabId = null, siteId = DEFAULT_SITE_ID) {
+  const site = siteFor(siteId);
+  logInfo('formats', 'request', { videoId, tabId, siteId: siteId ?? DEFAULT_SITE_ID });
   try {
-    const player = await resolvePlayer(videoId, { tabId });
-    const options = buildFormatOptions(player);
+    const player = await site.resolvePlayer(videoId, { tabId });
+    const options = site.buildFormatOptions(player);
     logInfo('formats', 'options', {
       videoId,
+      siteId: siteId ?? DEFAULT_SITE_ID,
       client: player.client,
       durationMs: player.durationMs,
-      player: describeFormats(player),
+      player: site.describeFormats(player),
       video: options.video.map(optionLog),
       audio: options.audio.map(optionLog),
     });
     return {
       title: player.title,
       durationMs: player.durationMs,
-      video: publicOptions(options.video),
-      audio: publicOptions(options.audio),
+      video: site.publicOptions(options.video),
+      audio: site.publicOptions(options.audio),
     };
   } catch (error) {
     logErrorFrom('formats', 'error', error, { videoId, tabId });
@@ -735,10 +747,15 @@ export async function resolveFormats(videoId, tabId = null) {
   }
 }
 
-export async function getJobs(videoId) {
+export async function getJobs(videoId, siteId = DEFAULT_SITE_ID) {
   await loadJobs();
   return [...jobs.values()]
-    .filter((job) => job.videoId === videoId && ACTIVE_STATES.has(job.state))
+    .filter(
+      (job) =>
+        (job.siteId ?? DEFAULT_SITE_ID) === (siteId ?? DEFAULT_SITE_ID) &&
+        job.videoId === videoId &&
+        ACTIVE_STATES.has(job.state),
+    )
     .map((job) => ({
       jobId: job.id,
       kind: job.kind,

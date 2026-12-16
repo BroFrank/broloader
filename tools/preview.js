@@ -28,7 +28,6 @@ const stubScript = `
   const MESSAGES = ${JSON.stringify(ruMessages)};
   const listeners = [];
   const jobs = new Map();
-  const syncStore = {};
   const VIDEO_PREVIEW = [
     // Сверхлимитный пункт для проверки пометки в списке (разбор лога 10.12, п. 6).
     { id: '1440p', label: '1440p', kind: 'video', sizeBytes: 4724464025, tooBig: true },
@@ -38,10 +37,11 @@ const stubScript = `
     { id: '360p', label: '360p', kind: 'video', sizeBytes: 20 * 1024 * 1024 },
     { id: '240p', label: '240p', kind: 'video', sizeBytes: 6868906 + 3791401 },
   ];
+  // Порядок как в фоне: высокое качество сверху (AUDIO_BITRATES в src/sites/youtube/constants.js).
   const AUDIO_PREVIEW = [
-    { id: 'mp3_128', label: 'MP3 128', kind: 'audio', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
-    { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
     { id: 'mp3_320', label: 'MP3 320', kind: 'audio', sizeBytes: Math.round(320 * 1000 * 234.2 / 8) },
+    { id: 'mp3_192', label: 'MP3 192', kind: 'audio', sizeBytes: Math.round(192 * 1000 * 234.2 / 8) },
+    { id: 'mp3_128', label: 'MP3 128', kind: 'audio', sizeBytes: Math.round(128 * 1000 * 234.2 / 8) },
   ];
   // Host permissions: сценарий ?scenario=noperm — разрешения отказаны
   // (кейс фазы 8); request_permissions имитирует «Разрешить» пользователя.
@@ -87,7 +87,7 @@ const stubScript = `
           const { kind, id } = message.payload || {};
           const list = kind === 'audio' ? AUDIO_PREVIEW : VIDEO_PREVIEW;
           const fmt = list.find((option) => option.id === id);
-          // Лимит параллельных задач, как в фоне (PLAN.md фаза 7).
+          // Лимит параллельных задач, как в фоне (AGENTS.md §6.2).
           if (jobs.size >= 2) {
             callback?.({
               ok: false,
@@ -170,27 +170,37 @@ const stubScript = `
       },
     },
     storage: {
-      local: {
-        get: (defaults, callback) => callback(defaults),
-        set: (value, callback) => callback?.(),
-      },
-      // Настройки (storage.sync) в памяти: popup-настройки работают как настоящие.
-      sync: {
-        get: (defaults, callback) => {
-          const result = {};
-          for (const key of Object.keys(defaults ?? {})) {
-            result[key] = Object.hasOwn(syncStore, key) ? syncStore[key] : null;
-          }
-          callback(result);
-        },
-        set: (value, callback) => {
-          Object.assign(syncStore, value);
-          callback?.();
-        },
-      },
+      // Предпочтения контролов (storage.local) в памяти: запись переживает
+      // перезагрузку страницы стенда.
+      local: (() => {
+        const localStore = {};
+        return {
+          get: (defaults, callback) => {
+            const result = {};
+            for (const key of Object.keys(defaults ?? {})) {
+              result[key] = Object.hasOwn(localStore, key) ? localStore[key] : null;
+            }
+            callback(result);
+          },
+          set: (value, callback) => {
+            Object.assign(localStore, value);
+            callback?.();
+          },
+        };
+      })(),
       onChanged: { addListener: () => {} },
     },
   };
+
+  // Заглушка буфера обмена (T3.3): страница стенда часто не в фокусе,
+  // настоящий writeText упал бы — записываем значение как успех.
+  globalThis.__previewCopied = [];
+  if (typeof navigator !== 'undefined') {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { globalThis.__previewCopied.push(String(text)); } },
+    });
+  }
 `;
 
 const previewHtml = `<!DOCTYPE html>
@@ -214,7 +224,9 @@ const previewHtml = `<!DOCTYPE html>
   }
   #top-level-buttons-computed { display: flex; gap: 8px; }
   #top-level-buttons-computed button {
-    height: 36px;
+    /* Реальная высота кнопок действий YouTube (замер T2.7 на живой странице,
+       15.12.2026: 40 px, не 36): переопределяется через ?likeheight=<px>. */
+    height: var(--preview-like-height, 40px);
     padding: 0 18px;
     border: 0;
     border-radius: 18px;
@@ -242,6 +254,13 @@ const previewHtml = `<!DOCTYPE html>
   </ytd-watch-metadata>
 </div>
 <script>${stubScript}</script>
+<script>
+  // ?likeheight=<px> — высота кнопок строки действий для замера пилюль (T2.7).
+  const likeHeight = new URLSearchParams(location.search).get('likeheight');
+  if (likeHeight && Number(likeHeight) > 0) {
+    document.documentElement.style.setProperty('--preview-like-height', Number(likeHeight) + 'px');
+  }
+</script>
 <script src="/content.js"></script>
 </body>
 </html>`;
@@ -283,6 +302,14 @@ const server = http.createServer(async (req, res) => {
       const data = await readFile(path.join(DIST, name.slice(1)));
       const type = name.endsWith('.js') ? 'application/javascript' : 'text/css';
       res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
+      res.end(data);
+      return;
+    }
+    // Статика popup: иконки (логотип) и QR доната — из dist.
+    if (name.startsWith('/icons/') || name.startsWith('/qr/')) {
+      const data = await readFile(path.join(DIST, name.slice(1)));
+      const type = name.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+      res.writeHead(200, { 'Content-Type': type });
       res.end(data);
       return;
     }

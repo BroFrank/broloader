@@ -27,15 +27,83 @@ body {
   padding: 16px;
 }
 
-.popup__title {
+.popup__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0 0 8px;
+}
+
+.popup__logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+
+.popup__title {
+  margin: 0;
   font-size: 18px;
   font-weight: 600;
+}
+
+.popup__description {
+  margin: 0 0 16px;
+  color: var(--muted);
 }
 
 .popup__hint {
   margin: 0 0 16px;
   color: var(--muted);
+}
+
+.popup__sites {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.popup__site-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.popup__site {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.popup__site-name {
+  font-weight: 500;
+}
+
+.popup__site-status {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.popup__site-status[data-tone="available"] {
+  color: #2e7d32;
+}
+
+@media (prefers-color-scheme: dark) {
+  .popup__site-status[data-tone="available"] {
+    color: #81c784;
+  }
+}
+
+.popup__slot:empty {
+  display: none;
 }
 
 .popup__permissions {
@@ -154,27 +222,102 @@ body {
   border-top: 1px solid var(--line);
 }
 
-.popup__settings {
+.popup__button--donate {
+  margin: 0 0 16px;
+  font-weight: 600;
+}
+
+/* --- Донат-экран (T3.3) --- */
+
+/* Экраны сменяют друг друга целиком; [hidden] важнее display из классов. */
+.popup__screen[hidden] {
+  display: none;
+}
+
+.popup__donate {
+  display: grid;
+  gap: 12px;
+}
+
+.popup__button--back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 4px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+}
+
+.popup__wallet-list {
   display: grid;
   gap: 10px;
-  margin: 0 0 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.popup__input {
-  width: 100%;
-  padding: 8px 10px;
+.popup__wallet {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--fg);
-  font: inherit;
+  border-radius: 12px;
 }
 
-.popup__input:focus-visible {
-  outline: 2px solid #3ea6ff;
-  outline-offset: 2px;
+.popup__wallet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.popup__wallet-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.popup__wallet-ticker {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.popup__wallet-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.popup__button--small {
+  width: auto;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.popup__wallet-address {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.popup__wallet-qr {
+  display: grid;
+  place-items: center;
+  padding-top: 4px;
+}
+
+.popup__wallet-qr[hidden] {
+  display: none;
+}
+
+.popup__wallet-qr img {
+  width: 160px;
+  height: 160px;
+  border-radius: 8px;
+  background: #ffffff;
 }
 
 .popup__disclaimer {

@@ -11,8 +11,47 @@
   "popupVersionLabel": {
     "message": "Version"
   },
-  "popupHint": {
-    "message": "Download video and MP3 right from the watch page."
+  "popupDescription": {
+    "message": "BroLoader adds two lists — video and audio — to the YouTube watch page and shows the file size for every item. Picking an item starts the download right away."
+  },
+  "popupSitesTitle": {
+    "message": "Supported sites"
+  },
+  "siteStatusAvailable": {
+    "message": "ready"
+  },
+  "siteStatusPlanned": {
+    "message": "planned"
+  },
+  "siteStatusDisabled": {
+    "message": "disabled"
+  },
+  "popupDonate": {
+    "message": "Donate"
+  },
+  "popupDonateBack": {
+    "message": "Back"
+  },
+  "popupCopyAddress": {
+    "message": "Copy"
+  },
+  "popupCopied": {
+    "message": "Copied"
+  },
+  "popupCopyFail": {
+    "message": "Could not copy the address — copy it manually from the field."
+  },
+  "popupShowQr": {
+    "message": "Show QR"
+  },
+  "popupHideQr": {
+    "message": "Hide QR"
+  },
+  "popupQrAlt": {
+    "message": "QR code for the $WALLET$ address",
+    "placeholders": {
+      "wallet": { "content": "$1" }
+    }
   },
   "popupPing": {
     "message": "Check connection"
@@ -304,34 +343,7 @@
   "errorTooManyJobs": {
     "message": "Too many parallel downloads — wait for one to finish or cancel one."
   },
-  "popupSettingsTitle": {
-    "message": "Settings"
-  },
-  "popupSettingsDefaultVideo": {
-    "message": "Default video"
-  },
-  "popupSettingsDefaultAudio": {
-    "message": "Default MP3"
-  },
-  "popupSettingsTemplate": {
-    "message": "Filename template"
-  },
-  "popupSettingsTemplateHint": {
-    "message": "Tokens: {title}, {videoId}, {quality}, {ext}. Empty means the default name."
-  },
-  "popupSettingsFolderHint": {
-    "message": "The folder is set by the browser (Settings → Downloads); here you can only change the filename."
-  },
-  "popupSettingsLanguage": {
-    "message": "Language"
-  },
-  "popupLanguageBrowser": {
-    "message": "Browser language"
-  },
-  "popupSettingsSaved": {
-    "message": "Settings saved"
-  },
   "popupDisclaimer": {
-    "message": "Personal extension for downloading video and audio from YouTube. The log and settings stay on this machine."
+    "message": "Personal extension for downloading video and audio from YouTube. All data stays on this machine."
   }
 }

@@ -21,7 +21,7 @@
       "128": "icons/128.png"
     }
   },
-  "permissions": ["storage", "downloads"],
+  "permissions": ["storage", "downloads", "clipboardWrite"],
   "host_permissions": ["*://*.youtube.com/*", "*://*.googlevideo.com/*"],
   "content_scripts": [
     {

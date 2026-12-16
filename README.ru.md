@@ -6,16 +6,37 @@
 
 ## Скачать
 
-Последний релиз — в [GitHub Releases](https://github.com/BroFrank/broloader/releases).
+Последний релиз — в [GitHub Releases](https://github.com/BroFrank/broloader/releases):
 
-> Пакеты релизов появятся позже. Пока — [сборка из исходников](#сборка-из-исходников).
+| Архив | Браузер |
+|---|---|
+| `broloader-chrome-vX.Y.Z.zip` | Brave / Chrome |
+| `broloader-firefox-vX.Y.Z.zip` | Firefox |
+
+В каждом архиве — файлы расширения, `manifest.json` в корне: это релизная сборка, без журнала и диагностики. Node.js и сборка не нужны.
 
 ## Установка
 
 ### Требования
 
-- Node.js 20 или новее
 - Chrome 116+ либо Firefox 121+
+- Node.js 20+ — только для [сборки из исходников](#сборка-из-исходников)
+
+### Установка из zip
+
+**Brave / Chrome**
+
+1. Распакуйте `broloader-chrome-vX.Y.Z.zip` в папку.
+2. Откройте `brave://extensions` (или `chrome://extensions`).
+3. Включите «Режим разработчика».
+4. «Загрузить распакованное расширение» → выберите распакованную папку.
+
+**Firefox**
+
+1. Распакуйте `broloader-firefox-vX.Y.Z.zip` в папку.
+2. Откройте `about:debugging#/runtime/this-firefox`.
+3. «Загрузить временное дополнение…» → выберите `manifest.json` в распакованной папке.
+4. Временное дополнение живёт до перезапуска браузера — после перезапуска загрузите заново.
 
 ### Сборка из исходников
 
@@ -24,20 +45,7 @@ npm install
 npm run build    # создаст dist/chrome и dist/firefox
 ```
 
-### Brave / Chrome
-
-1. `npm run build`
-2. Открыть `brave://extensions` (или `chrome://extensions`).
-3. Включить «Режим разработчика».
-4. «Загрузить распакованное расширение» → выбрать папку `dist/chrome`.
-5. После пересборки обновлять расширение кнопкой «Обновить» на его карточке.
-
-### Firefox
-
-1. `npm run build`
-2. Открыть `about:debugging#/runtime/this-firefox`.
-3. «Загрузить временное дополнение…» → выбрать `dist/firefox/manifest.json`.
-4. Временное дополнение живёт до перезапуска браузера — после перезапуска загрузить заново.
+Дальше так же: «Загрузить распакованное расширение» → `dist/chrome`, либо «Загрузить временное дополнение…» → `dist/firefox/manifest.json`. После пересборки обновляйте расширение кнопкой «Обновить» на его карточке.
 
 ## Сайты, где работает
 
@@ -51,14 +59,24 @@ npm run build    # создаст dist/chrome и dist/firefox
 ```bash
 npm install          # зависимости сборки (esbuild, web-ext)
 npm run build        # dist/chrome и dist/firefox
+npm run build:release # релизная сборка: без журнала и диагностики
+npm run verify:release # ворота релизной сборки (tools/verify-release.mjs)
 npm run dev          # сборка в режиме наблюдения
-npm run icons        # перегенерировать icons/16..128.png
+npm run icons        # перегенерировать icons/16..128.png из assets/logo/b2.png
+npm run qr           # перегенерировать assets/qr/*.svg из адресов кошельков
 npm run lint:firefox # web-ext lint -s dist/firefox
 npm run test         # node --test: размеры и другие чистые функции
+npm run test:popup   # headless-проверки popup на превью-стенде
 npm run preview      # локальный стенд с макетом страницы YouTube
 ```
 
 `dist/` — артефакт сборки, руками не правится и не коммитится.
+
+## Документация
+
+Документация — в [`docs/`](docs/README.md) (на английском): архитектура,
+записи решений, гид по сайтам, медиа-конвейер, UI, сборка, тесты,
+устранение неполадок и история релизов.
 
 ## Дисклеймер
 

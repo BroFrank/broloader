@@ -1,0 +1,116 @@
+# MP4 — Muxing and Chunked Fetch
+
+> **Status:** current (phase 6, T6.2, 2026-12-15). Code:
+> [`src/background/mux.js`](../../src/background/mux.js) (orchestration),
+> [`src/background/fetch-file.js`](../../src/background/fetch-file.js)
+> (transport), [`src/sites/youtube/background/picker.js`](../../src/sites/youtube/background/picker.js)
+> (stream choice). Runs in the offscreen document (Chrome) or the background
+> page (Firefox) — never on the main thread or in the service worker.
+
+## 1. Why mp4box and not ffmpeg
+
+| Option | Pros | Cons |
+|---|---|---|
+| **mp4box.js, no re-encode** (chosen) | ≈ 1 МБ bundled, H.264+AAC → valid MP4, faststart | memory discipline, `timescale` handling |
+| ffmpeg.wasm | every container | +31 МБ, CSP (`wasm-unsafe-eval`), slow |
+| muxed 360p only | trivial | gives up the 1080p requirement |
+
+YouTube's split streams (adaptive video + AAC audio) are both MP4 containers,
+so muxing is a pure box remux: samples are copied, only the container
+structure is rebuilt. The bundle budget (< 2 МБ, AGENTS.md §3) rules out
+ffmpeg; no WebAssembly is used anywhere in the project.
+
+## 2. Pipeline (`runMux`)
+
+Video and audio streams are ingested **sequentially** (one at a time — memory):
+
+1. The input side is an mp4box `createFile()` parser fed with the byte stream
+   (§3). `onReady` picks the first video (or audio) track, `setExtractionOptions`
+   with `nbSamples: Infinity` turns it into sample delivery.
+2. `onSamples` hands each batch to the output sink, which copies the sample
+   bytes, records a sample meta (`duration`, `cts`, `dts`, `is_sync`, the
+   track `timescale`, the description box) and calls
+   `releaseUsedSamples` — the parser's buffers are freed as soon as the data
+   is copied out. `stream.cleanBuffers()` is called after every append, so a
+   long 1080p never holds the whole file in memory.
+3. The sink emits **fragmented output in batches of 256 samples or 1 МБ**:
+   a `moof` (with `trun.data_offset` fixed to `moof.size + 8`) followed by an
+   `mdat` header and the sample bytes, each batch pushed into a `Blob` part.
+4. After both streams, the header (`ftyp` + `moov`) is serialized and put
+   **first**: `parts = [header, ...video, ...audio]` → `new Blob(parts,
+   { type: 'video/mp4' })`. This is the faststart layout — `moov` precedes
+   `mdat`, players can start before the end.
+
+Track descriptions are taken from the input stsd entry (`avcC`, `hvcC`,
+`vpcC`, `av1C`…), so codec config is preserved verbatim. Each track keeps its
+own `timescale` — no rescaling, no A/V drift by construction.
+
+Progress mapping: video 0–50 %, audio 50–75 %, finalize → 95 %. The runners
+stop at 95; 96–100 belongs to the `saving` stage in `jobs.js` (otherwise
+progress visibly bounced 100 → 96 at the stage seam).
+
+## 3. Transport (`fetch-file.js`)
+
+Media bytes come from `googlevideo.com` through the extension context
+(`host_permissions` removes CORS; `credentials: 'omit'`):
+
+- **One chunk = 1 MiB**, sequential `Range: bytes=start-end` requests,
+  `Content-Range` parsed to advance. 1 MiB is the compatibility minimum:
+  VISIONOS answers 206 on any range, ANDROID answers **403 on repeated
+  ranges**, so no chunk is ever requested twice.
+- Hard cap `MAX_CHUNKS = 4096` per stream (≈ 4 GiB — a sanity fence, not a
+  real limit).
+- A failed chunk retries with exponential backoff: 4 attempts total,
+  500 → 1000 → 2000 ms. One transient failure no longer breaks a
+  three-minute download. The error carries `offset` / `attempt` / status
+  (Chromium network errors arrive without a status, so the name goes too).
+- `403`/`410` on any chunk → `FORBIDDEN` immediately (no chunk-level retry —
+  the URL is dead; the job-level re-resolve handles it, §5).
+- `noRange: true` (formats topped up from ANDROID): `fetchWhole` pulls the
+  stream in a **single request without Range** — such URLs serve exactly one
+  request.
+- `collectStream` concatenates a stream into one `ArrayBuffer` (used by the
+  MP3 path, which needs the whole file to decode).
+
+## 4. Limits
+
+| Limit | Value | Enforcement |
+|---|---|---|
+| File size | 600 MiB (`MAX_FILE_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` |
+| Streams | video `video/mp4` `avc1`/`av01` ≤ 1080p + audio `mp4a` itag 140 | `picker.js`; no AAC → no split option |
+| Memory | chunk 1 MiB + batch ≤ 1 МБ + Blob parts | the whole file is never one `ArrayBuffer` |
+
+## 5. Fast path and fallbacks
+
+- **Muxed itag 18 (360p)** — one file, no muxing: `runFetch` downloads it as
+  a plain Blob (Range chunks, or one `noRange` request when it came from
+  ANDROID). VISIONOS no longer returns muxed, so it is topped up from IOS
+  (normal Range) or ANDROID (`noRange`) — `innertube.muxed_topup`, see
+  [`../sites/youtube.md`](../sites/youtube.md) §5.
+- **Expired URL** (`FORBIDDEN`, 403/410 from the chunk layer): the job does
+  one fresh re-resolve (`retryPlan`, `force: true`) and continues with the
+  fresh URLs; the second `FORBIDDEN` surfaces as an error.
+- **Network failure of a video stream** (`NETWORK`/`TIMEOUT` after the
+  chunk retries): the job switches to the **next lower height**
+  (`pickLowerVideoOption`, `job.fallback`) instead of retrying the same
+  height — a broken 1080p stream should not make the user wait on it.
+  At most `MAX_ATTEMPTS = 5` attempts overall; the last attempt rethrows.
+- **Cancel**: `AbortSignal` unwinds the fetch loop; in the save window a
+  complete download is erased (`eraseIfComplete`, fixed in 0.8.1).
+
+## 6. Output and save
+
+The runner returns `{ blobUrl, sizeBytes }`; `jobs.js` hands the blob URL to
+the `downloads` API (`conflictAction: 'uniquify'`) with the filename
+`{title} [{videoId}] {quality}.mp4` (sanitized, ≤ 180 chars,
+`shared/filename.js`), then revokes the object URL.
+
+Acceptance: an output MP4 plays with sound (`ffprobe`), and its size matches
+the picker's label ±3 % — muxing does not change the size (§4 of
+[`../sites/youtube.md`](../sites/youtube.md) §7 for the reference numbers).
+
+## Related
+
+- [`mp3.md`](mp3.md) — the audio pipeline (same transport layer).
+- [`../sites/youtube.md`](../sites/youtube.md) — InnerTube, `noRange`, sizes.
+- [`../architecture.md`](../architecture.md) §3 — job lifecycle around this code.

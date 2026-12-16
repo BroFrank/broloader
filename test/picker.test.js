@@ -9,7 +9,7 @@ import {
   pickLowerVideoOption,
   publicOptions,
   streamBytes,
-} from '../src/background/picker.js';
+} from '../src/sites/youtube/background/picker.js';
 
 const DURATION_MS = 234200;
 
@@ -118,13 +118,23 @@ test('buildFormatOptions: размер видео = видео + аудио, mux
   assert.equal(muxed.sizeBytes, 20000000);
 });
 
-test('buildFormatOptions: три варианта MP3 с размером по битрейту и длительности', () => {
+test('buildFormatOptions: три варианта MP3, высокое качество сверху, размер по битрейту', () => {
   const { audio } = buildFormatOptions(makePlayer());
-  assert.deepEqual(audio.map((option) => option.label), ['MP3 128', 'MP3 192', 'MP3 320']);
-  assert.equal(audio[0].sizeBytes, Math.round((128 * 1000 * 234.2) / 8));
-  assert.equal(audio[1].sizeBytes, Math.round((192 * 1000 * 234.2) / 8));
-  assert.equal(audio[2].sizeBytes, Math.round((320 * 1000 * 234.2) / 8));
-  assert.equal(audio[1].audio.itag, 140);
+  assert.deepEqual(audio.map((option) => option.label), ['MP3 320', 'MP3 192', 'MP3 128']);
+  // Размер сопоставляем по битрейту пункта, а не по индексу в списке.
+  for (const option of audio) {
+    assert.equal(option.sizeBytes, Math.round((option.bitrateKbps * 1000 * 234.2) / 8));
+  }
+  assert.equal(findOption(audio, 'mp3_192').audio.itag, 140);
+});
+
+// Порядок единый: видео — по убыванию высоты, аудио — по убыванию битрейта.
+test('buildFormatOptions: аудио отсортировано по убыванию битрейта, как видео по высоте', () => {
+  const { video, audio } = buildFormatOptions(makePlayer());
+  const heights = video.map((option) => option.height);
+  const bitrates = audio.map((option) => option.bitrateKbps);
+  assert.deepEqual(heights, [...heights].sort((a, b) => b - a));
+  assert.deepEqual(bitrates, [...bitrates].sort((a, b) => b - a));
 });
 
 test('buildFormatOptions: без AAC-потока остаются только muxed-варианты и резерв Opus', () => {
