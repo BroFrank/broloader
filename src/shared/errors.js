@@ -19,6 +19,8 @@ export const ERROR_CODES = Object.freeze({
   MUX_FAILED: 'MUX_FAILED',
   MP3_FAILED: 'MP3_FAILED',
   DOWNLOAD_FAILED: 'DOWNLOAD_FAILED',
+  // Провал OPFS-staging: квота/диск или недоступность хранилища (ADR-18, T9.3).
+  STORAGE_FAILED: 'STORAGE_FAILED',
   BUSY: 'BUSY',
   TOO_MANY_JOBS: 'TOO_MANY_JOBS',
   CANCELLED: 'CANCELLED',

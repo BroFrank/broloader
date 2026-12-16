@@ -201,6 +201,9 @@
   "errorDownloadFailed": {
     "message": "браузер не смог сохранить файл"
   },
+  "errorStorageFailed": {
+    "message": "не хватает места на диске для файла"
+  },
   "errorBusy": {
     "message": "этот контрол уже занят загрузкой"
   },

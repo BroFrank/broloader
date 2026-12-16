@@ -1,0 +1,205 @@
+// Дисковый staging результата задачи (ADR-18, T9.3).
+// Чанки пишутся последовательно в файл OPFS — весь файл не поднимается в
+// память ни на одной стадии. Работает там же, где создаётся файл: offscreen
+// (Chrome) или background page (Firefox) — только там есть
+// URL.createObjectURL (в realm воркера его нет, см. T9.2).
+// Файлы живут в подкаталоге 'staging' OPFS-корня (per-origin): чистка
+// сирот не задевает остальные ключи хранилища.
+import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
+import { logInfo, logWarn } from '../shared/log.js';
+
+const STAGING_DIR = 'staging';
+const FILE_SUFFIX = '.bin';
+// Имя файла уходит в журнал и в ключ удаления; jobId вида job-1700…-3,
+// но режем на всякий случай — имя не должно нести путь.
+const NAME_MAX = 96;
+
+function sanitizeName(jobId) {
+  const raw = String(jobId ?? '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '');
+  return (raw || 'job').slice(0, NAME_MAX);
+}
+
+// Ошибки OPFS приходят как DOMException с именем (QuotaExceededError и др.),
+// а не как наш BroLoaderError — переводим в код задачи, чтобы UI показал
+// понятный текст, а не «undefined».
+function stagingError(phase, error, context = {}) {
+  const name = error?.name ?? 'Error';
+  const quota = name === 'QuotaExceededError' || name === 'NotEnoughSpaceError';
+  return new BroLoaderError(
+    ERROR_CODES.STORAGE_FAILED,
+    quota ? 'staging: нет места на диске' : `staging: ${phase}: ${error?.message ?? error}`,
+    { phase, errorName: name, ...context },
+  );
+}
+
+/**
+ * OPFS-корень периметра. Единая точка «где взять root», чтобы тесты
+ * подменяли её поддельным handle, а рантайм — настоящим.
+ * @returns {Promise<FileSystemDirectoryHandle>}
+ */
+export async function opfsRoot() {
+  if (typeof globalThis.navigator?.storage?.getDirectory !== 'function') {
+    throw new BroLoaderError(ERROR_CODES.STORAGE_FAILED, 'staging: OPFS недоступен');
+  }
+  return globalThis.navigator.storage.getDirectory();
+}
+
+async function stagingDirectory(getRoot) {
+  let root;
+  try {
+    root = await (getRoot ?? opfsRoot)();
+  } catch (error) {
+    if (error instanceof BroLoaderError) throw error;
+    throw stagingError('root', error);
+  }
+  try {
+    return await root.getDirectoryHandle(STAGING_DIR, { create: true });
+  } catch (error) {
+    throw stagingError('directory', error);
+  }
+}
+
+/**
+ * Открывает временный файл задачи: уникальное имя по job id, последующая
+ * запись чанков, finish() → blob:-URL (ленивый File-handle, весь файл в
+ * память не поднимается) + размер + ключ для удаления.
+ * @param {string} jobId
+ * @param {{ getRoot?: () => Promise<FileSystemDirectoryHandle> }} [options]
+ * @returns {Promise<{
+ *   key: string,
+ *   write: (chunk: Uint8Array | ArrayBuffer) => Promise<void>,
+ *   finish: () => Promise<{ blobUrl: string, sizeBytes: number, key: string }>,
+ *   cancel: () => Promise<boolean>,
+ * }>}
+ */
+export async function openStagedFile(jobId, { getRoot } = {}) {
+  const dir = await stagingDirectory(getRoot);
+  const key = `${sanitizeName(jobId)}${FILE_SUFFIX}`;
+
+  let handle;
+  try {
+    handle = await dir.getFileHandle(key, { create: true });
+  } catch (error) {
+    throw stagingError('open', error, { key });
+  }
+
+  let writable;
+  try {
+    writable = await handle.createWritable();
+  } catch (error) {
+    throw stagingError('createWritable', error, { key });
+  }
+
+  let size = 0;
+  let closed = false;
+  let result = null;
+
+  return {
+    key,
+
+    /** Чанк дописывается в конец файла; в памяти остаётся только сам чанк. */
+    async write(chunk) {
+      const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      try {
+        await writable.write(bytes);
+      } catch (error) {
+        throw stagingError('write', error, { key, offset: size });
+      }
+      size += bytes.byteLength;
+    },
+
+    /** Закрывает файл и отдаёт blob:-URL, размер и ключ очистки. */
+    async finish() {
+      if (result) return result;
+      if (!closed) {
+        try {
+          await writable.close();
+        } catch (error) {
+          throw stagingError('close', error, { key, sizeBytes: size });
+        }
+        closed = true;
+      }
+      let file;
+      try {
+        file = await handle.getFile();
+      } catch (error) {
+        throw stagingError('getFile', error, { key });
+      }
+      if (typeof URL?.createObjectURL !== 'function') {
+        // В realm воркера URL — только WHATWG-конструктор (T9.2): файл должен
+        // создаваться в контексте-писателе, иначе blob:-URL не получить.
+        throw new BroLoaderError(
+          ERROR_CODES.STORAGE_FAILED,
+          'staging: URL.createObjectURL недоступен в этом контексте',
+          { key },
+        );
+      }
+      const blobUrl = URL.createObjectURL(file);
+      result = { blobUrl, sizeBytes: file.size, key };
+      logInfo('staging', 'finish', { key, sizeBytes: file.size });
+      return result;
+    },
+
+    /** Отменяет запись и удаляет файл; идемпотентна, ошибки — best-effort. */
+    async cancel() {
+      if (!closed) {
+        closed = true;
+        try {
+          await writable.abort?.();
+        } catch {
+          // воркер мог умереть вместе с записью
+        }
+      }
+      return removeStagedFile(key, { getRoot }).catch((error) => {
+        logWarn('staging', 'cancel_remove_failed', { key, message: String(error?.message ?? error) });
+        return false;
+      });
+    },
+  };
+}
+
+/**
+ * Удаляет staged-файл. NotFoundError — уже удалён, не ошибка.
+ * @param {string} key имя файла из openStagedFile
+ * @param {{ getRoot?: () => Promise<FileSystemDirectoryHandle> }} [options]
+ * @returns {Promise<boolean>} удалён ли файл
+ */
+export async function removeStagedFile(key, { getRoot } = {}) {
+  const dir = await stagingDirectory(getRoot);
+  try {
+    await dir.removeEntry(key);
+    return true;
+  } catch (error) {
+    if (error?.name === 'NotFoundError') return false;
+    throw stagingError('remove', error, { key });
+  }
+}
+
+/**
+ * Подчищает «осиротевшие» файлы: вызывается при старте фона (T9.6), когда
+ * записывающих задач ещё нет. keep — набор ключей живых задач, если он
+ * известен (иначе удаляется всё содержимое staging-каталога).
+ * @param {{ keep?: Set<string> | null, getRoot?: () => Promise<FileSystemDirectoryHandle> }} [options]
+ * @returns {Promise<{ removed: number, kept: number, failed: string[] }>}
+ */
+export async function pruneStaleStaging({ keep = null, getRoot } = {}) {
+  const dir = await stagingDirectory(getRoot);
+  let removed = 0;
+  let kept = 0;
+  const failed = [];
+  for await (const key of dir.keys()) {
+    if (keep?.has(key)) {
+      kept += 1;
+      continue;
+    }
+    try {
+      await dir.removeEntry(key);
+      removed += 1;
+    } catch (error) {
+      failed.push(key);
+      logWarn('staging', 'prune_failed', { key, message: String(error?.message ?? error) });
+    }
+  }
+  logInfo('staging', 'prune', { removed, kept, failed: failed.length });
+  return { removed, kept, failed };
+}

@@ -201,6 +201,9 @@
   "errorDownloadFailed": {
     "message": "the browser could not save the file"
   },
+  "errorStorageFailed": {
+    "message": "not enough disk space for the file"
+  },
   "errorBusy": {
     "message": "this control is already downloading"
   },
