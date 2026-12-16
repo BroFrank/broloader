@@ -727,6 +727,8 @@ async function main() {
     height: opts.height,
     headed: opts.headed,
     jobProfile: Boolean(opts.job),
+    // Без него saveShot пишет `null-<stage>.png` в корень репозитория.
+    shotPrefix: opts.shotPrefix,
   });
   const { js, navigate, saveShot } = ctx;
   report.addon = { id: ctx.addonId };
