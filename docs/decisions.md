@@ -228,5 +228,7 @@ Code: [`tools/changelog.mjs`](../tools/changelog.mjs) (T7.1),
 scenario) exist, as does
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) (T7.3 —
 tag push builds the release and publishes the GitHub Release; `workflow_dispatch`
-with `dry_run` builds the artifacts only). Planned (phase 7):
-`.opencode/commands/release.md` and `release_patch.md` (T7.4).
+with `dry_run` builds the artifacts only). The OpenCode commands
+[`release.md`](../.opencode/commands/release.md) and
+[`release_patch.md`](../.opencode/commands/release_patch.md) (T7.4) exist:
+they run the scenario and nothing else touches the version or the tag.

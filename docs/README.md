@@ -21,6 +21,10 @@ build.mjs        esbuild build: dev → dist/chrome + dist/firefox
   workflows/
     release.yml  tag push → gates, zip archives, GitHub Release
                  (workflow_dispatch dry_run — artifacts only, T7.3)
+.opencode/
+  commands/
+    release.md         /release — мажорный релиз (T7.4)
+    release_patch.md   /release_patch — патч-релиз (T7.4)
 manifests/       base.json + chrome/firefox overrides (version from package.json)
 src/
   background/    app.js — общая проводка; точки входа index.js (release) и

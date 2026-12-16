@@ -1,14 +1,16 @@
 # Release Archive
 
-> **Status:** current (phase 7, T7.3, 2026-12-16). How BroLoader releases are
+> **Status:** current (phase 7, T7.4, 2026-12-16). How BroLoader releases are
 > recorded here. Code: [`../../tools/changelog.mjs`](../../tools/changelog.mjs)
 > (T7.1 — version and changelog functions),
 > [`../../tools/package.mjs`](../../tools/package.mjs) (T7.2 — zip archives),
 > [`../../tools/release.mjs`](../../tools/release.mjs) (T7.2 — the release
 > scenario) and
 > [`../../.github/workflows/release.yml`](../../.github/workflows/release.yml)
-> (T7.3 — tag-triggered build and publish) exist; still planned: the OpenCode
-> commands (T7.4) — code span until they land.
+> (T7.3 — tag-triggered build and publish) exist; so do the OpenCode
+> commands [`../../.opencode/commands/release.md`](../../.opencode/commands/release.md)
+> and [`../../.opencode/commands/release_patch.md`](../../.opencode/commands/release_patch.md)
+> (T7.4).
 
 ## What lives where
 
