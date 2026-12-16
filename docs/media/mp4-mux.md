@@ -1,9 +1,11 @@
 # MP4 — Muxing and Chunked Fetch
 
-> **Status:** current (phase 6, T6.2, 2026-12-15). Code:
+> **Status:** current (phase 9, T9.4, 2026-12-16; formerly phase 6, T6.2). Code:
 > [`src/background/mux.js`](../../src/background/mux.js) (orchestration),
 > [`src/background/fetch-file.js`](../../src/background/fetch-file.js)
-> (transport), [`src/sites/youtube/background/picker.js`](../../src/sites/youtube/background/picker.js)
+> (transport), [`src/background/staging.js`](../../src/background/staging.js)
+> (disk staging, ADR-18),
+> [`src/sites/youtube/background/picker.js`](../../src/sites/youtube/background/picker.js)
 > (stream choice). Runs in the offscreen document (Chrome) or the background
 > page (Firefox) — never on the main thread or in the service worker.
 
@@ -35,11 +37,16 @@ Video and audio streams are ingested **sequentially** (one at a time — memory)
    long 1080p never holds the whole file in memory.
 3. The sink emits **fragmented output in batches of 256 samples or 1 МБ**:
    a `moof` (with `trun.data_offset` fixed to `moof.size + 8`) followed by an
-   `mdat` header and the sample bytes, each batch pushed into a `Blob` part.
-4. After both streams, the header (`ftyp` + `moov`) is serialized and put
-   **first**: `parts = [header, ...video, ...audio]` → `new Blob(parts,
-   { type: 'video/mp4' })`. This is the faststart layout — `moov` precedes
-   `mdat`, players can start before the end.
+   `mdat` header and the sample bytes. Each batch is written straight into the
+   staged file (`staging.js`, ADR-18, T9.4) — only the batch is in memory, the
+   whole MP4 is never assembled as one `Blob`. Writes are serialized through a
+   promise chain, and the ingest loop awaits it after every `appendBuffer`, so
+   the queue never grows deeper than one buffer.
+4. After both streams, the header (`ftyp` + `moov`) is serialized and written
+   **first**, then the payload is streamed into the final file through its
+   `blob:` URL (`copyStagedFile`: fetch → body reader → `write` per chunk,
+   size verified). This is the faststart layout — `moov` precedes `mdat`,
+   players can start before the end; the payload file is removed once copied.
 
 Track descriptions are taken from the input stsd entry (`avcC`, `hvcC`,
 `vpcC`, `av1C`…), so codec config is preserved verbatim. Each track keeps its
@@ -78,13 +85,13 @@ Media bytes come from `googlevideo.com` through the extension context
 |---|---|---|
 | File size | 600 MiB (`MAX_FILE_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` |
 | Streams | video `video/mp4` `avc1`/`av01` ≤ 1080p + audio `mp4a` itag 140 | `picker.js`; no AAC → no split option |
-| Memory | chunk 1 MiB + batch ≤ 1 МБ + Blob parts | the whole file is never one `ArrayBuffer` |
+| Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go to the staged file (ADR-18) |
 
 ## 5. Fast path and fallbacks
 
-- **Muxed itag 18 (360p)** — one file, no muxing: `runFetch` downloads it as
-  a plain Blob (Range chunks, or one `noRange` request when it came from
-  ANDROID). VISIONOS no longer returns muxed, so it is topped up from IOS
+- **Muxed itag 18 (360p)** — one file, no muxing: `runFetch` writes it to the
+  staged file chunk by chunk (Range chunks, or one `noRange` request when it
+  came from ANDROID). VISIONOS no longer returns muxed, so it is topped up from IOS
   (normal Range) or ANDROID (`noRange`) — `innertube.muxed_topup`, see
   [`../sites/youtube.md`](../sites/youtube.md) §5.
 - **Expired URL** (`FORBIDDEN`, 403/410 from the chunk layer): the job does
@@ -96,12 +103,14 @@ Media bytes come from `googlevideo.com` through the extension context
   height — a broken 1080p stream should not make the user wait on it.
   At most `MAX_ATTEMPTS = 5` attempts overall; the last attempt rethrows.
 - **Cancel**: `AbortSignal` unwinds the fetch loop; in the save window a
-  complete download is erased (`eraseIfComplete`, fixed in 0.8.1).
+  complete download is erased (`eraseIfComplete`, fixed in 0.8.1). Cancel and
+  failure also remove the staged files, so nothing is left on disk.
 
 ## 6. Output and save
 
-The runner returns `{ blobUrl, sizeBytes }`; `jobs.js` hands the blob URL to
-the `downloads` API (`conflictAction: 'uniquify'`) with the filename
+The runner returns `{ blobUrl, sizeBytes, key }` (the `key` is the staged
+file name, kept in `job.stagingKey` for the cleanup in T9.6); `jobs.js` hands
+the blob URL to the `downloads` API (`conflictAction: 'uniquify'`) with the filename
 `{title} [{videoId}] {quality}.mp4` (sanitized, ≤ 180 chars,
 `shared/filename.js`), then revokes the object URL.
 
@@ -111,6 +120,7 @@ the picker's label ±3 % — muxing does not change the size (§4 of
 
 ## Related
 
-- [`mp3.md`](mp3.md) — the audio pipeline (same transport layer).
+- [`mp3.md`](mp3.md) — the audio pipeline (same transport layer and staging).
+- [`../decisions.md`](../decisions.md) ADR-18 — why intermediate files go to OPFS.
 - [`../sites/youtube.md`](../sites/youtube.md) — InnerTube, `noRange`, sizes.
 - [`../architecture.md`](../architecture.md) §3 — job lifecycle around this code.
