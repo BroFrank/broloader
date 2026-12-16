@@ -225,5 +225,8 @@ the Release. Manual `git tag`/`git push` outside these commands is forbidden.
 Code: [`tools/changelog.mjs`](../tools/changelog.mjs) (T7.1),
 [`tools/package.mjs`](../tools/package.mjs) and
 [`tools/release.mjs`](../tools/release.mjs) (T7.2 — zip archives and the release
-scenario) exist. Planned (phase 7): `.github/workflows/release.yml` (T7.3),
+scenario) exist, as does
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) (T7.3 —
+tag push builds the release and publishes the GitHub Release; `workflow_dispatch`
+with `dry_run` builds the artifacts only). Planned (phase 7):
 `.opencode/commands/release.md` and `release_patch.md` (T7.4).

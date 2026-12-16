@@ -17,6 +17,10 @@ AGENTS.md        working rules for agents and developers (Russian)
 TASKS.md         tasks and the work plan (Russian) — the single task source
 CHANGELOG.md     Keep a Changelog; release entries go to docs/releases/
 build.mjs        esbuild build: dev → dist/chrome + dist/firefox
+.github/
+  workflows/
+    release.yml  tag push → gates, zip archives, GitHub Release
+                 (workflow_dispatch dry_run — artifacts only, T7.3)
 manifests/       base.json + chrome/firefox overrides (version from package.json)
 src/
   background/    app.js — общая проводка; точки входа index.js (release) и

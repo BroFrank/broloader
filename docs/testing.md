@@ -76,7 +76,7 @@ network artefact, not a wiring failure.
 ## 4. Release gate — `npm run verify:release`
 
 `tools/verify-release.mjs` (exported as `verify({ mode })`, CLI under a guard,
-so tests and the future release workflow can import it). 10 checks per
+so tests and the release workflow can import it). 10 checks per
 browser, exit 0/1/2, `--json` / `--report <file>`:
 
 1. manifest version = `package.json`, `manifest_version` 3, locales present;
