@@ -58,7 +58,14 @@ function startTask(type, payload) {
       });
       sendExtensionMessage({
         type: MESSAGE.OFFSCREEN_DONE,
-        payload: { jobId, blobUrl: result.blobUrl, sizeBytes: result.sizeBytes },
+        // key — ключ staged-файла на диске (ADR-18): фон хранит его в задаче
+        // и удаляет после сохранения. У mp3-раннера ключа ещё нет (T9.5) → null.
+        payload: {
+          jobId,
+          blobUrl: result.blobUrl,
+          sizeBytes: result.sizeBytes,
+          key: result.key ?? null,
+        },
       });
     } catch (error) {
       logErrorFrom('offscreen', 'task_failed', error, { type, jobId });

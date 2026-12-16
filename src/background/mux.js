@@ -1,9 +1,12 @@
 // Склейка MP4 без перекодирования: mp4box.js, фрагментированный вывод
 // с moov в начале (faststart). Работает в offscreen (Chrome) и background page (Firefox).
+// Результат пишется на диск (ADR-18, T9.4): батчи и чанки идут сразу в файл
+// OPFS, весь файл в память не поднимается ни на одной стадии.
 import { createFile, DataStream } from 'mp4box';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
-import { logInfo } from '../shared/log.js';
+import { logInfo, logWarn } from '../shared/log.js';
 import { fetchStream, fetchWhole } from './fetch-file.js';
+import { openStagedFile, removeStagedFile } from './staging.js';
 
 const BATCH_SAMPLES = 256;
 const BATCH_BYTES = 1024 * 1024;
@@ -91,11 +94,17 @@ function addAudioTrack(out, input, track) {
 }
 
 // Копит выборки и пишет их пачками: один moof на 256 кадров вместо moof на кадр.
-function createSink(out, trackId) {
+// Батч (moof+mdat) уходит в writer — staged-файл на диске; в памяти остаётся
+// только текущий батч. Записи сериализуются цепочкой: цикл ingest ждёт drained()
+// после каждого appendBuffer, поэтому очередь не глубже одного буфера.
+// Экспортируется ради тестов (как progressMapper).
+export function createSink(out, trackId, write) {
   const trak = out.getTrackById(trackId);
-  const parts = [];
   let batch = [];
   let batchBytes = 0;
+  let chain = Promise.resolve();
+  let batches = 0;
+  let bytesWritten = 0;
 
   function flush() {
     if (batch.length === 0) return;
@@ -147,7 +156,18 @@ function createSink(out, trackId) {
     new DataView(header.buffer).setUint32(0, data.byteLength + 8);
     header.set([0x6d, 0x64, 0x61, 0x74], 4); // 'mdat'
 
-    parts.push(new Blob([moofBytes, header, data]));
+    const bytes = new Uint8Array(moofBytes.byteLength + 8 + data.byteLength);
+    bytes.set(moofBytes, 0);
+    bytes.set(header, moofBytes.byteLength);
+    bytes.set(data, moofBytes.byteLength + 8);
+
+    batches += 1;
+    bytesWritten += bytes.byteLength;
+    const next = chain.then(() => write(bytes));
+    // Запись в очереди может так и не быть дожидана (отмена посреди ingest'а) —
+    // страховка от unhandled rejection; ждущие видят ошибку через drained()/finish().
+    next.catch(() => {});
+    chain = next;
     batch = [];
     batchBytes = 0;
   }
@@ -169,9 +189,14 @@ function createSink(out, trackId) {
         if (batch.length >= BATCH_SAMPLES || batchBytes >= BATCH_BYTES) flush();
       }
     },
+    /** Ждёт записи всех накопленных батчей на диск. */
+    drained() {
+      return chain;
+    },
+    /** Дописывает последний батч и ждёт всю цепочку: { batches, bytes }. */
     finish() {
       flush();
-      return parts;
+      return chain.then(() => ({ batches, bytes: bytesWritten }));
     },
   };
 }
@@ -184,6 +209,7 @@ async function ingestStream({
   out,
   kind,
   createTrack,
+  writer,
   onBytes,
 }) {
   const input = createFile();
@@ -208,7 +234,7 @@ async function ingestStream({
     }
     trackId = track.id;
     const outputTrackId = createTrack(out, input, track);
-    sink = createSink(out, outputTrackId);
+    sink = createSink(out, outputTrackId, writer);
     input.setExtractionOptions(track.id, null, { nbSamples: Number.MAX_SAFE_INTEGER });
     input.start();
   };
@@ -250,6 +276,9 @@ async function ingestStream({
     // Сырые буферы больше не нужны — иначе длинное 1080p держит весь файл в памяти.
     input.stream.cleanBuffers?.();
     if (failure) throw failure;
+    // Ждём запись батчей на диск: очередь не глубже одного буфера,
+    // память освобождается раньше (T9.4).
+    await sink?.drained?.();
   }
 
   if (failure) throw failure;
@@ -263,10 +292,15 @@ async function ingestStream({
   input.flush();
   await tick();
   if (failure) throw failure;
-  return { parts: sink.finish(), bytesReceived };
+  const stats = await sink.finish();
+  return { ...stats, bytesReceived };
 }
 
-function serializeHeader(out) {
+// ftyp+moov — заголовок готового файла. moov ссылается на выборки, поэтому
+// сериализуется только после ingest'а обоих потоков: faststart достигается
+// копированием (заголовок → начало финального файла, payload → следом).
+// Экспортируется ради тестов (генерация входных стримов).
+export function serializeHeader(out) {
   const stream = new DataStream();
   out.ftyp.write(stream);
   out.moov.write(stream);
@@ -285,126 +319,247 @@ export function progressMapper(onProgress, from, to, expectedBytes) {
   };
 }
 
+// Копия payload-файла в финальный: blob:-URL → body reader → write чанками.
+// Потоковый fetch blob:-URL из OPFS проверен в обоих браузерах (T9.2), поэтому
+// весь файл в память не поднимается. Отмена и сбой — ошибкой раннера,
+// временные файлы убирает catch в runMux.
+async function copyStagedFile(staged, write, signal) {
+  const source = await staged.finish();
+  try {
+    let response;
+    try {
+      response = await fetch(source.blobUrl, { signal });
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') throw abortError();
+      throw new BroLoaderError(ERROR_CODES.MUX_FAILED, `копия: ${error?.message ?? error}`, {
+        phase: 'copy',
+        key: source.key,
+      });
+    }
+    if (!response.ok) {
+      throw new BroLoaderError(ERROR_CODES.MUX_FAILED, `копия: HTTP ${response.status}`, {
+        phase: 'copy',
+        status: response.status,
+      });
+    }
+    const reader = response.body?.getReader?.();
+    if (!reader) {
+      throw new BroLoaderError(ERROR_CODES.MUX_FAILED, 'копия: нет потока тела', { phase: 'copy' });
+    }
+
+    let copied = 0;
+    try {
+      for (;;) {
+        if (signal?.aborted) {
+          await reader.cancel().catch(() => {});
+          throw abortError();
+        }
+        const part = await reader.read();
+        if (part.done) break;
+        const view = part.value;
+        if (!view?.byteLength) continue;
+        await write(view);
+        copied += view.byteLength;
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+
+    if (copied !== source.sizeBytes) {
+      throw new BroLoaderError(
+        ERROR_CODES.MUX_FAILED,
+        `копия: размер не совпал: ${copied} != ${source.sizeBytes}`,
+        { phase: 'copy', copied, expected: source.sizeBytes },
+      );
+    }
+    return source;
+  } catch (error) {
+    // Копия не удалась: blob:-URL payload'а больше не нужен (файл убирает
+    // catch в runMux), иначе URL держал бы файл до конца жизни документа.
+    try {
+      URL.revokeObjectURL(source.blobUrl);
+    } catch {
+      // уже отозван
+    }
+    throw error;
+  }
+}
+
 /**
- * Скачивает video+audio и склеивает их в MP4.
+ * Скачивает video+audio и склеивает их в MP4. Результат пишется на диск (ADR-18):
+ * батчи (moof+mdat) идут сразу в payload-файл; заголовок (ftyp+moov) сериализуется
+ * в конце, а payload потоково копируется в финальный файл — faststart сохранён,
+ * весь файл в память не накапливается. Отмена и ошибка удаляют staged-файлы.
  * @param {{
+ *   jobId?: string,
  *   video: { url: string, contentLength?: number, noRange?: boolean },
  *   audio: { url: string, contentLength?: number, noRange?: boolean },
  * }} payload
- * @param {{ signal?: AbortSignal, onProgress?: (progress: number) => void }} [options]
- * @returns {Promise<{ blobUrl: string, sizeBytes: number }>}
+ * @param {{
+ *   signal?: AbortSignal,
+ *   onProgress?: (progress: number) => void,
+ *   getRoot?: () => Promise<FileSystemDirectoryHandle>,
+ * }} [options]
+ * @returns {Promise<{ blobUrl: string, sizeBytes: number, key: string }>}
  */
-export async function runMux(payload, { signal, onProgress } = {}) {
+export async function runMux(payload, { signal, onProgress, getRoot } = {}) {
   if (!payload?.video?.url || !payload?.audio?.url) {
     throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'нет потоков для склейки');
   }
   if (signal?.aborted) throw abortError();
 
-  const out = createFile();
-  onProgress?.(0);
-  const startedAt = Date.now();
-  logInfo('mux', 'start', {
-    videoBytes: payload.video.contentLength ?? null,
-    audioBytes: payload.audio.contentLength ?? null,
-  });
+  const jobId = payload.jobId ?? 'mux';
+  const payloadFile = await openStagedFile(`${jobId}-payload`, { getRoot });
+  let finalFile = null;
 
-  const video = await ingestStream({
-    url: payload.video.url,
-    expectedBytes: payload.video.contentLength,
-    signal,
-    noRange: payload.video.noRange === true,
-    out,
-    kind: 'video',
-    createTrack: addVideoTrack,
-    onBytes: progressMapper(onProgress, 0, 50, payload.video.contentLength),
-  });
-  onProgress?.(50);
-  logInfo('mux', 'stream_done', {
-    kind: 'video',
-    expected: payload.video.contentLength ?? null,
-    received: video.bytesReceived,
-    parts: video.parts.length,
-    ms: Date.now() - startedAt,
-  });
+  try {
+    const out = createFile();
+    onProgress?.(0);
+    const startedAt = Date.now();
+    logInfo('mux', 'start', {
+      videoBytes: payload.video.contentLength ?? null,
+      audioBytes: payload.audio.contentLength ?? null,
+    });
 
-  const audio = await ingestStream({
-    url: payload.audio.url,
-    expectedBytes: payload.audio.contentLength,
-    signal,
-    noRange: payload.audio.noRange === true,
-    out,
-    kind: 'audio',
-    createTrack: addAudioTrack,
-    onBytes: progressMapper(onProgress, 50, 75, payload.audio.contentLength),
-  });
-  onProgress?.(75);
-  logInfo('mux', 'stream_done', {
-    kind: 'audio',
-    expected: payload.audio.contentLength ?? null,
-    received: audio.bytesReceived,
-    parts: audio.parts.length,
-    ms: Date.now() - startedAt,
-  });
+    const video = await ingestStream({
+      url: payload.video.url,
+      expectedBytes: payload.video.contentLength,
+      signal,
+      noRange: payload.video.noRange === true,
+      out,
+      kind: 'video',
+      createTrack: addVideoTrack,
+      writer: (bytes) => payloadFile.write(bytes),
+      onBytes: progressMapper(onProgress, 0, 50, payload.video.contentLength),
+    });
+    onProgress?.(50);
+    logInfo('mux', 'stream_done', {
+      kind: 'video',
+      expected: payload.video.contentLength ?? null,
+      received: video.bytesReceived,
+      batches: video.batches,
+      bytes: video.bytes,
+      ms: Date.now() - startedAt,
+    });
 
-  const header = serializeHeader(out);
-  const parts = [header, ...video.parts, ...audio.parts];
-  onProgress?.(95);
+    const audio = await ingestStream({
+      url: payload.audio.url,
+      expectedBytes: payload.audio.contentLength,
+      signal,
+      noRange: payload.audio.noRange === true,
+      out,
+      kind: 'audio',
+      createTrack: addAudioTrack,
+      writer: (bytes) => payloadFile.write(bytes),
+      onBytes: progressMapper(onProgress, 50, 75, payload.audio.contentLength),
+    });
+    onProgress?.(75);
+    logInfo('mux', 'stream_done', {
+      kind: 'audio',
+      expected: payload.audio.contentLength ?? null,
+      received: audio.bytesReceived,
+      batches: audio.batches,
+      bytes: audio.bytes,
+      ms: Date.now() - startedAt,
+    });
 
-  const blob = new Blob(parts, { type: 'video/mp4' });
-  const blobUrl = URL.createObjectURL(blob);
-  // 100 % не репортим: диапазон 96–100 принадлежит стадии saving/done в jobs.js.
-  // Иначе прогресс откатывался 100 → 96 и контрол дёргался на стыке стадий.
-  logInfo('mux', 'done', {
-    sizeBytes: blob.size,
-    headerBytes: header.byteLength,
-    parts: parts.length,
-    ms: Date.now() - startedAt,
-  });
-  return { blobUrl, sizeBytes: blob.size };
+    const header = serializeHeader(out);
+    onProgress?.(95);
+
+    finalFile = await openStagedFile(jobId, { getRoot });
+    await finalFile.write(header);
+    const source = await copyStagedFile(payloadFile, (bytes) => finalFile.write(bytes), signal);
+
+    // Payload отработал: освобождаем blob:-URL и файл (best-effort — сироту
+    // подберёт prune при старте фона, T9.6).
+    try {
+      URL.revokeObjectURL(source.blobUrl);
+    } catch {
+      // уже отозван
+    }
+    await removeStagedFile(source.key, { getRoot }).catch((error) => {
+      logWarn('mux', 'payload_remove_failed', {
+        key: source.key,
+        message: String(error?.message ?? error),
+      });
+    });
+
+    // 100 % не репортим: диапазон 96–100 принадлежит стадии saving/done в jobs.js.
+    // Иначе прогресс откатывался 100 → 96 и контрол дёргался на стыке стадий.
+    const result = await finalFile.finish();
+    logInfo('mux', 'done', {
+      sizeBytes: result.sizeBytes,
+      headerBytes: header.byteLength,
+      payloadBytes: source.sizeBytes,
+      ms: Date.now() - startedAt,
+    });
+    return result;
+  } catch (error) {
+    // Отмена или ошибка: временные файлы убираем, на диске ничего не остаётся.
+    if (finalFile) await finalFile.cancel();
+    await payloadFile.cancel();
+    throw error;
+  }
 }
 
 /**
- * Скачивает один muxed-поток и отдаёт как Blob (без mp4box).
+ * Скачивает один muxed-поток и пишет его на диск (staging) чанками, без mp4box.
+ * Отмена и ошибка удаляют staged-файл.
  * noRange: поток тянется одним запросом без Range — ссылки клиента ANDROID
  * отдают 403 на повторные Range-запросы (AGENTS.md §8).
- * @param {{ url: string, contentLength?: number, noRange?: boolean }} payload
- * @param {{ signal?: AbortSignal, onProgress?: (progress: number) => void }} [options]
- * @returns {Promise<{ blobUrl: string, sizeBytes: number }>}
+ * @param {{ jobId?: string, url: string, contentLength?: number, noRange?: boolean }} payload
+ * @param {{
+ *   signal?: AbortSignal,
+ *   onProgress?: (progress: number) => void,
+ *   getRoot?: () => Promise<FileSystemDirectoryHandle>,
+ * }} [options]
+ * @returns {Promise<{ blobUrl: string, sizeBytes: number, key: string }>}
  */
-export async function runFetch(payload, { signal, onProgress } = {}) {
+export async function runFetch(payload, { signal, onProgress, getRoot } = {}) {
   if (!payload?.url) throw new BroLoaderError(ERROR_CODES.NETWORK, 'нет ссылки на поток');
-  const parts = [];
+  const staged = await openStagedFile(payload.jobId ?? 'fetch', { getRoot });
   const expectedBytes = payload.contentLength;
   const startedAt = Date.now();
-  logInfo('fetch', 'start', { expectedBytes: expectedBytes ?? null, noRange: payload.noRange === true });
-  const stream = payload.noRange === true
-    ? fetchWhole({
-        url: payload.url,
-        expectedBytes,
-        signal,
-        onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
-      })
-    : fetchStream({
-        url: payload.url,
-        expectedBytes,
-        signal,
-        onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
-      });
-
-  for await (const buffer of stream) {
-    if (signal?.aborted) throw abortError();
-    parts.push(new Blob([buffer]));
-  }
-
-  const blob = new Blob(parts, { type: 'video/mp4' });
-  const blobUrl = URL.createObjectURL(blob);
-  // 96–100 % — за стадией saving/done (jobs.js): раннер кончается на 95,
-  // чтобы прогресс задачи не откатывался назад (разбор лога 10.12, пункт 8).
-  logInfo('fetch', 'done', {
-    sizeBytes: blob.size,
+  let chunks = 0;
+  logInfo('fetch', 'start', {
     expectedBytes: expectedBytes ?? null,
-    parts: parts.length,
-    ms: Date.now() - startedAt,
+    noRange: payload.noRange === true,
   });
-  return { blobUrl, sizeBytes: blob.size };
+
+  try {
+    const stream = payload.noRange === true
+      ? fetchWhole({
+          url: payload.url,
+          expectedBytes,
+          signal,
+          onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
+        })
+      : fetchStream({
+          url: payload.url,
+          expectedBytes,
+          signal,
+          onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
+        });
+
+    for await (const buffer of stream) {
+      if (signal?.aborted) throw abortError();
+      // Чанк 1 МиБ уходит сразу на диск: в памяти остаётся только текущий чанк.
+      await staged.write(buffer);
+      chunks += 1;
+    }
+
+    const result = await staged.finish();
+    // 96–100 % — за стадией saving/done (jobs.js): раннер кончается на 95,
+    // чтобы прогресс задачи не откатывался назад (разбор лога 10.12, пункт 8).
+    logInfo('fetch', 'done', {
+      sizeBytes: result.sizeBytes,
+      expectedBytes: expectedBytes ?? null,
+      chunks,
+      ms: Date.now() - startedAt,
+    });
+    return result;
+  } catch (error) {
+    await staged.cancel();
+    throw error;
+  }
 }

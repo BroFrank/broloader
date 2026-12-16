@@ -1,7 +1,7 @@
 // Ретраи Range-чанков и детали сетевой ошибки (разбор лога 10.12, пункт 1).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fetchStream } from '../src/background/fetch-file.js';
+import { fetchStream, fetchWhole } from '../src/background/fetch-file.js';
 
 const URL = 'https://r1---sn-test.googlevideo.com/videoplayback?id=137';
 
@@ -141,6 +141,45 @@ test('fetchStream: постоянный обрыв тела — NETWORK с phase
       },
     );
     assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+// Читатель может отдавать виды в общий пул буферов: yield обязан быть
+// копией (toBuffer), иначе следующий read() перезапишет уже отданные байты.
+test('fetchWhole: куски тела — автономные копии, а не виды общего буфера', async () => {
+  const original = globalThis.fetch;
+  const backing = new Uint8Array(16).fill(1);
+  let position = 0;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    body: {
+      getReader: () => ({
+        async read() {
+          if (position >= backing.byteLength) return { done: true, value: undefined };
+          const end = Math.min(position + 4, backing.byteLength);
+          const view = backing.subarray(position, end);
+          position = end;
+          return { done: false, value: view };
+        },
+        async cancel() {},
+        releaseLock() {},
+      }),
+    },
+  });
+  try {
+    const parts = await collect(fetchWhole({ url: URL }));
+    assert.equal(parts.length, 4);
+    for (const part of parts) {
+      assert.equal(part.buffer.byteLength, part.byteLength, 'выданный кусок — отдельный буфер');
+      assert.deepEqual([...part], [1, 1, 1, 1]);
+    }
+    // Копии независимы: правка исходного буфера их не трогает.
+    backing.fill(2);
+    assert.deepEqual([...parts[0]], [1, 1, 1, 1]);
   } finally {
     globalThis.fetch = original;
   }

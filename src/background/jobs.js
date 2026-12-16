@@ -81,6 +81,9 @@ function snapshot(job) {
     tabId: job.tabId ?? null,
     downloadId: job.downloadId ?? null,
     blobUrl: job.blobUrl ?? null,
+    // Ключ staged-файла на диске (ADR-18): переживает сон SW, чтобы чистка
+    // (prune, T9.6) знала, какие файлы принадлежат живым задачам.
+    stagingKey: job.stagingKey ?? null,
   };
 }
 
@@ -552,6 +555,8 @@ async function runJob(job, option, videoOptions = []) {
     }
 
     job.blobUrl = output.blobUrl;
+    // Ключ staged-файла: у runFetch/runMux есть (T9.4), у runMp3 пока нет (T9.5).
+    job.stagingKey = output.key ?? null;
     job.stage = 'saving';
     logInfo('job', 'blob_ready', {
       jobId: job.id,
@@ -692,6 +697,7 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     controller: null,
     downloadId: null,
     blobUrl: null,
+    stagingKey: null,
     stage: 'prepare',
     lastProgressAt: Date.now(),
     lastProgressValue: 0,
@@ -805,7 +811,11 @@ export async function handleOffscreenDone(payload) {
   const pending = pendingTasks.get(payload?.jobId);
   if (pending) {
     pendingTasks.delete(payload.jobId);
-    pending.resolve({ blobUrl: payload.blobUrl, sizeBytes: payload.sizeBytes });
+    pending.resolve({
+      blobUrl: payload.blobUrl,
+      sizeBytes: payload.sizeBytes,
+      key: payload.key ?? null,
+    });
     return { delivered: true };
   }
 
@@ -820,6 +830,7 @@ export async function handleOffscreenDone(payload) {
     return { ignored: true };
   }
   job.blobUrl = payload.blobUrl;
+  job.stagingKey = payload.key ?? null;
   const controller = new AbortController();
   job.controller = controller;
   logInfo('job', 'offscreen_resume', {
