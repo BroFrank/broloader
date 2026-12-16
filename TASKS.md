@@ -1428,12 +1428,29 @@ GitHub Release. `/release` и `/release_patch` делают версию, тег
     ветка синхронна с origin. Продукт не менялся — записи в `CHANGELOG.md`
     нет (по аналогии с T7.1–T7.4).
 
-- [ ] **T7.6. Обновить README под релизы.**
+- [x] **T7.6. Обновить README под релизы.** (2026-12-16)
   - Убрать «Release packages are coming soon».
   - Добавить ссылки на последний релиз, имена архивов, установку из zip.
   - Те же правки в `README.ru.md`.
   - **Ворота:** ссылки ведут на `https://github.com/BroFrank/broloader/releases`.
   - **Коммит:** `docs: установка из GitHub Releases`.
+  - Итог: в обоих README удалены строки «Release packages are coming soon» /
+    «Пакеты релизов появятся позже». Секция Download: ссылка на
+    `https://github.com/BroFrank/broloader/releases`, таблица архивов
+    (`broloader-chrome-vX.Y.Z.zip` для Brave/Chrome,
+    `broloader-firefox-vX.Y.Z.zip` для Firefox — имена сверены с
+    `tools/package.mjs`), пометка, что `manifest.json` в корне архива и это
+    релизная сборка без журнала и диагностики, Node.js для установки не нужен.
+    Секция Install: требования уточнены (Node.js 20+ — только для сборки из
+    исходников), новая секция «Install from zip» / «Установка из zip» —
+    распаковать → Load unpacked (или Load Temporary Add-on → `manifest.json`
+    в распакованной папке), прежние пути сборки из исходников сохранены
+    (якоря `#build-from-source` / `#сборка-из-исходников` рабочие).
+    Примечание: первый релиз (T8.3) ещё не опубликован — ссылка ведёт на
+    страницу Releases; конкретные архивы появятся с первым тегом. Продукт не
+    менялся (README — доки) — записи в `CHANGELOG.md` нет. Ворота: build без
+    warning'ов, 171/171 тестов; «coming soon» в README — 0 вхождений;
+    ссылка на Releases — в обоих файлах.
 
 ---
 

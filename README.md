@@ -6,16 +6,37 @@ A local browser extension for conveniently downloading media.
 
 ## Download
 
-Grab the latest release from [GitHub Releases](https://github.com/BroFrank/broloader/releases).
+Grab the latest release from [GitHub Releases](https://github.com/BroFrank/broloader/releases):
 
-> Release packages are coming soon. Until then, [build from source](#build-from-source).
+| Archive | Browser |
+|---|---|
+| `broloader-chrome-vX.Y.Z.zip` | Brave / Chrome |
+| `broloader-firefox-vX.Y.Z.zip` | Firefox |
+
+Each archive holds the extension files with `manifest.json` in its root — it is a release build, without logging or diagnostics. No Node.js or build step needed.
 
 ## Install
 
 ### Requirements
 
-- Node.js 20 or newer
 - Chrome 116+ or Firefox 121+
+- Node.js 20+ — only for [building from source](#build-from-source)
+
+### Install from zip
+
+**Brave / Chrome**
+
+1. Unzip `broloader-chrome-vX.Y.Z.zip` into a folder.
+2. Open `brave://extensions` (or `chrome://extensions`).
+3. Enable **Developer mode**.
+4. Click **Load unpacked** and select the unzipped folder.
+
+**Firefox**
+
+1. Unzip `broloader-firefox-vX.Y.Z.zip` into a folder.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and select `manifest.json` in the unzipped folder.
+4. A temporary add-on lives until the browser restarts — load it again afterwards.
 
 ### Build from source
 
@@ -24,20 +45,7 @@ npm install
 npm run build    # produces dist/chrome and dist/firefox
 ```
 
-### Brave / Chrome
-
-1. `npm run build`
-2. Open `brave://extensions` (or `chrome://extensions`).
-3. Enable **Developer mode**.
-4. Click **Load unpacked** and select the `dist/chrome` folder.
-5. After a rebuild, refresh the extension with the ↻ button on its card.
-
-### Firefox
-
-1. `npm run build`
-2. Open `about:debugging#/runtime/this-firefox`.
-3. Click **Load Temporary Add-on…** and select `dist/firefox/manifest.json`.
-4. A temporary add-on lives until the browser restarts — load it again afterwards.
+Then load the build the same way: **Load unpacked** → `dist/chrome`, or **Load Temporary Add-on…** → `dist/firefox/manifest.json`. After a rebuild, refresh the extension with the ↻ button on its card.
 
 ## Supported sites
 
