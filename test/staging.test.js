@@ -9,6 +9,7 @@ import {
   openStagedFile,
   pruneStaleStaging,
   removeStagedFile,
+  stagedKeysForJob,
 } from '../src/background/staging.js';
 
 const domError = (name, message = name) => {
@@ -262,4 +263,23 @@ test('pruneStaleStaging: сироты удалены, живые задачи с
   const rest = await pruneStaleStaging({ getRoot: getRoot(storage) });
   assert.equal(rest.removed, 1);
   assert.equal(storage.entries.size, 0);
+});
+
+test('stagedKeysForJob: ключи совпадают с файлами раннеров до их finish', async () => {
+  const storage = fakeStorage();
+  const jobId = 'job-1700000000000-7';
+  // Финальный файл и payload склейки создаются самими раннерами — имена
+  // должны совпасть с выведенными из job id (иначе prune съест живое).
+  const final = await openStagedFile(jobId, { getRoot: getRoot(storage) });
+  const payload = await openStagedFile(`${jobId}-payload`, { getRoot: getRoot(storage) });
+  await final.write(new Uint8Array([1]));
+  await payload.write(new Uint8Array([2]));
+
+  const keys = stagedKeysForJob(jobId);
+  assert.deepEqual([...keys].sort(), [final.key, payload.key].sort());
+  assert.deepEqual([...keys].sort(), [`${jobId}.bin`, `${jobId}-payload.bin`].sort());
+
+  // prune с этим keep не трогает ни один из файлов.
+  const result = await pruneStaleStaging({ keep: keys, getRoot: getRoot(storage) });
+  assert.deepEqual({ removed: result.removed, kept: result.kept }, { removed: 0, kept: 2 });
 });

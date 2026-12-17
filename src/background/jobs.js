@@ -11,6 +11,7 @@ import { clearKeepAlive, syncKeepAlive } from './keep-alive.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
 import { getBackgroundSite } from './sites.js';
+import { pruneStaleStaging, removeStagedFile, stagedKeysForJob } from './staging.js';
 
 const ACTIVE_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
 const STALL_MS = 25000;
@@ -196,6 +197,22 @@ async function loadJobs() {
       }
     } catch {
       // пустое хранилище — нормальный старт
+    }
+
+    // Чистка сирот при старте фона (T9.6, ADR-18): файлы задач, не доживших
+    // до терминального состояния (сон SW, убийство браузера, отмена в окне
+    // сохранения). Await намеренно: startJob создаёт первый staged-файл уже
+    // после loadJobs, поэтому prune не может гонка с записью. Файлы идущих
+    // задач держим по id задачи — ключ известен только после finish.
+    try {
+      const keep = new Set();
+      for (const job of jobs.values()) {
+        if (job.stagingKey) keep.add(job.stagingKey);
+        for (const key of stagedKeysForJob(job.id)) keep.add(key);
+      }
+      await pruneStaleStaging({ keep });
+    } catch {
+      // OPFS недоступен или каталог не читается — не фатально: задачи работают.
     }
   })();
   return loadPromise;
@@ -388,6 +405,20 @@ function jobFilename(job) {
   // Токены имени (title/videoId/quality/ext) даёт адаптер сайта; шаблон —
   // дефолтный (AGENTS.md §10), настройка шаблона удалена в T3.4.
   return buildFilename(siteFor(job.siteId).filenameTokens(job));
+}
+
+// Best-effort удаление staged-файла (T9.6): сбой уходит в журнал и не
+// прерывает задачу — файл уже удалён (NotFoundError — не ошибка) или его
+// подберёт prune при следующем старте фона. Идемпотентно: повторное
+// удаление той же ключи просто не находит файл.
+async function dropStaged(key) {
+  if (!key) return false;
+  try {
+    return await removeStagedFile(key);
+  } catch (error) {
+    logWarn('staging', 'drop_failed', { key, message: String(error?.message ?? error) });
+    return false;
+  }
 }
 
 function revokeBlob(job) {
@@ -602,6 +633,11 @@ async function runJob(job, option, videoOptions = []) {
     pendingTasks.delete(job.id);
     lastBroadcast.delete(job.id);
     revokeBlob(job);
+    // Staged-файл больше не нужен на любом исходе (done/error/cancelled):
+    // сохранение уже завершено или отменено (T9.6). Отменённая через
+    // cancelJob ключи удалена — removeStagedFile её просто не найдёт.
+    await dropStaged(job.stagingKey);
+    job.stagingKey = null;
     job.controller = null;
     job.downloadId = null;
     void flushSave();
@@ -784,6 +820,10 @@ export async function cancelJob(jobId) {
     pending.reject(abortError());
   }
   job.controller?.abort();
+  // Отмена в окне сохранения: staged-файл уже готов (ключ на месте), но
+  // скачивание отменяется — убираем файл до/вместе с downloads.cancel
+  // (T9.6). Тот же файл finally задачи попробует удалить снова — идемпотентно.
+  await dropStaged(job.stagingKey);
   if (job.downloadId) await cancelDownload(job.downloadId);
   if (!isFirefox && api.offscreen) {
     sendMessageSafe({ type: MESSAGE.OFFSCREEN_CANCEL, payload: { jobId } });
@@ -827,6 +867,9 @@ export async function handleOffscreenDone(payload) {
     if (payload?.blobUrl) {
       sendMessageSafe({ type: MESSAGE.OFFSCREEN_REVOKE, payload: { url: payload.blobUrl } });
     }
+    // Файл некому принять (задачи нет в памяти — SW спал или её отменили):
+    // удаляем по ключу из payload, иначе он переживёт всех (T9.6).
+    await dropStaged(payload?.key);
     return { ignored: true };
   }
   job.blobUrl = payload.blobUrl;
@@ -869,6 +912,10 @@ export async function handleOffscreenDone(payload) {
     updateJob(job, { state: 'error', error: toErrorPayload(error) });
   } finally {
     revokeBlob(job);
+    // Восстановление после сна SW доведено до терминального состояния —
+    // staged-файл больше не нужен (T9.6).
+    await dropStaged(job.stagingKey);
+    job.stagingKey = null;
     job.controller = null;
     job.downloadId = null;
     void flushSave();

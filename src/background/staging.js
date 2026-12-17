@@ -175,6 +175,19 @@ export async function openStagedFile(jobId, { getRoot } = {}) {
 }
 
 /**
+ * Ключи файлов идущей задачи. Ключ становится известен только после
+ * finish(), а prune при старте фона (T9.6) обязан сохранить файлы живых
+ * задач до их finish — выводим имена из job id: финальный файл и payload
+ * склейки (mux.js называет его `${jobId}-payload`).
+ * @param {string} jobId
+ * @returns {Set<string>}
+ */
+export function stagedKeysForJob(jobId) {
+  const base = sanitizeName(jobId);
+  return new Set([`${base}${FILE_SUFFIX}`, `${base}-payload${FILE_SUFFIX}`]);
+}
+
+/**
  * Удаляет staged-файл. NotFoundError — уже удалён, не ошибка.
  * @param {string} key имя файла из openStagedFile
  * @param {{ getRoot?: () => Promise<FileSystemDirectoryHandle> }} [options]
