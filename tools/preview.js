@@ -96,12 +96,15 @@ const stubScript = `
             return;
           }
           // Фон тоже отказывает сверхлимитным: так же ведёт себя настоящий background.
+          // Лимит по типу файла (T10.1): видео 2 ГиБ, аудио 1 ГиБ.
           if (fmt && (fmt.tooBig || fmt.tooLong)) {
             callback?.({
               ok: false,
               error: {
                 code: fmt.tooLong ? 'TOO_LONG' : 'TOO_BIG',
-                message: fmt.tooLong ? 'длительность больше лимита MP3' : 'файл больше 600 МБ',
+                message: fmt.tooLong
+                  ? 'длительность больше лимита MP3'
+                  : kind === 'audio' ? 'файл больше 1 ГБ' : 'файл больше 2 ГБ',
               },
             });
             return;

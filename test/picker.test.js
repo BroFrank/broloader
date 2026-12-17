@@ -187,7 +187,8 @@ test('publicOptions: ссылки и служебные поля не уходя
   assert.equal(publicVideo[0].url, undefined);
 });
 
-// 4-часовое видео op5iFWp0H1k (разбор лога 10.12, пункт 6): 1080p = 4,4 ГБ — сверхлимит.
+// 4-часовое видео op5iFWp0H1k (разбор лога 10.12, пункт 6): 1080p = 4,4 ГБ —
+// сверх лимита видео 2 ГиБ.
 test('buildFormatOptions: сверхлимитный размер помечается tooBig, пункт не скрывается', () => {
   const player = makePlayer();
   player.formats[0] = videoFormat(137, 1080, 'avc1.640028', 4700000000);
@@ -198,8 +199,24 @@ test('buildFormatOptions: сверхлимитный размер помечае
   assert.equal(video.find((option) => option.id === '720p').tooBig, false);
 });
 
-// MP3 320 на 4 часах = 610 760 000 Б — проходит лимит 600 МБ, но декодирование
-// держит весь поток в памяти: режет длительность, а не размер.
+// Границы T10.1: размер пункта видео = видеопоток + аудио, поэтому граница
+// 2 ГиБ задаётся contentLength видео; ровно лимит проходит, +1 байт — сверх.
+test('buildFormatOptions: видео ровно 2 ГиБ проходит, плюс один байт — tooBig', () => {
+  const videoGiB = 2 * 1024 * 1024 * 1024;
+  const player = makePlayer();
+  player.formats[0] = videoFormat(137, 1080, 'avc1.640028', videoGiB - AUDIO_LENGTH);
+  const exact = findOption(buildFormatOptions(player).video, '1080p');
+  assert.equal(exact.sizeBytes, videoGiB);
+  assert.equal(exact.tooBig, false);
+
+  player.formats[0] = videoFormat(137, 1080, 'avc1.640028', videoGiB - AUDIO_LENGTH + 1);
+  const over = findOption(buildFormatOptions(player).video, '1080p');
+  assert.equal(over.sizeBytes, videoGiB + 1);
+  assert.equal(over.tooBig, true);
+});
+
+// MP3 320 на 4 часах = 610 760 000 Б — проходит лимит аудио 1 ГиБ, но
+// декодирование держит весь поток в памяти: режет длительность, а не размер.
 test('buildFormatOptions: длинное видео помечает MP3 tooLong даже в пределах лимита', () => {
   const player = makePlayer({ durationMs: 15269000 });
   const { audio } = buildFormatOptions(player);
@@ -210,6 +227,18 @@ test('buildFormatOptions: длинное видео помечает MP3 tooLong
   assert.equal(isMp3TooLong(15269), true);
   assert.equal(isMp3TooLong(7200), false);
   assert.equal(isMp3TooLong(7201), true);
+});
+
+// Граница T10.1: MP3 320 на 7 ч 27 мин = 1 073 760 000 Б — сверх 1 ГиБ;
+// MP3 128 того же видео (429 504 000 Б) — внутри лимита.
+test('buildFormatOptions: MP3 сверх 1 ГиБ помечается tooBig, меньший битрейт — нет', () => {
+  const player = makePlayer({ durationMs: 26844000 });
+  const { audio } = buildFormatOptions(player);
+  const top = findOption(audio, 'mp3_320');
+  assert.equal(top.sizeBytes, 1073760000);
+  assert.equal(top.tooBig, true);
+  assert.equal(top.tooLong, true);
+  assert.equal(findOption(audio, 'mp3_128').tooBig, false);
 });
 
 // Очень короткое видео (кейс фазы 6): MP3-пункты остаются, размеры маленькие,
@@ -225,12 +254,22 @@ test('buildFormatOptions: короткое видео — MP3 с малым ра
   assert.equal(middle.durationSec, 8.4);
 });
 
-test('findOption и isTooBig', () => {
+test('findOption: пункт по id, чужой — null', () => {
   const { video } = buildFormatOptions(makePlayer());
   assert.equal(findOption(video, '720p')?.label, '720p');
   assert.equal(findOption(video, '1440p'), null);
-  assert.equal(isTooBig(601 * 1024 * 1024), true);
-  assert.equal(isTooBig(10 * 1024 * 1024), false);
+});
+
+// Границы T10.1: ровно лимит проходит, плюс один байт — сверх; лимит свой
+// у каждого типа. Старый общий лимит 600 МБ ушёл: 1 ГиБ видео теперь проходит.
+test('isTooBig: лимит зависит от типа — 2 ГиБ для видео, 1 ГиБ для аудио', () => {
+  const GIB = 1024 * 1024 * 1024;
+  assert.equal(isTooBig(2 * GIB, 'video'), false);
+  assert.equal(isTooBig(2 * GIB + 1, 'video'), true);
+  assert.equal(isTooBig(GIB, 'audio'), false);
+  assert.equal(isTooBig(GIB + 1, 'audio'), true);
+  assert.equal(isTooBig(GIB, 'video'), false);
+  assert.equal(isTooBig(2 * GIB, 'audio'), true);
 });
 
 test('pickLowerVideoOption: следующий меньший пункт, ниже 240p — null', () => {

@@ -424,3 +424,41 @@ test('пробуждение после сна SW: сохранение дове
   // Файл удалён в finally восстановленного прогона.
   assert.equal(env.root.entries.size, 0);
 });
+
+// T10.1: граница лимита видео в startJob — ровно 2 ГиБ проходит проверку
+// (задача стартует и падает уже на сети), плюс один байт — отказ TOO_BIG
+// до первого байта загрузки. Свои videoId у каждого теста: memoryCache в
+// api.js живёт между freshJobs() (импортируется без query), и чужой плеер
+// в кэше подменил бы сид.
+test('startJob: видео ровно 2 ГиБ проходит проверку лимита', async () => {
+  resetEnv();
+  seedPlayer('exactLim001', 2 * 1024 * 1024 * 1024);
+  env.fetchImpl = failingFetch();
+
+  const jobs = await freshJobs();
+  const start = await jobs.startJob({ videoId: 'exactLim001', kind: 'video', id: '360p' });
+  assert.match(start.jobId, /^job-\d+-\d+$/);
+
+  // Терминал — когда flushSave записал пустой список задач после сетевого
+  // сбоя: до этого ключа в session нет, поэтому ждём именно undefined → [].
+  await waitFor(15000, () => {
+    const saved = env.session.get('jobs');
+    return saved !== undefined && saved.length === 0 && env.fetchCalls >= 1;
+  });
+});
+
+test('startJob: видео сверх 2 ГиБ отклоняется TOO_BIG, fetch не вызывается', async () => {
+  resetEnv();
+  seedPlayer('overLim0001', 2 * 1024 * 1024 * 1024 + 1);
+
+  const jobs = await freshJobs();
+  await assert.rejects(
+    () => jobs.startJob({ videoId: 'overLim0001', kind: 'video', id: '360p' }),
+    (error) => {
+      assert.equal(error.code, 'TOO_BIG');
+      assert.match(error.message, /2 ГБ/);
+      return true;
+    },
+  );
+  assert.equal(env.fetchCalls, 0);
+});

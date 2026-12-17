@@ -1,6 +1,6 @@
 // Выбор потоков и расчёт размеров (AGENTS.md §9).
 // Модуль чистый: на вход — нормализованный player, на выход — пункты списка.
-import { MAX_FILE_BYTES, MAX_MP3_DURATION_SEC } from '../../../shared/constants.js';
+import { MAX_AUDIO_BYTES, MAX_MP3_DURATION_SEC, MAX_VIDEO_BYTES } from '../../../shared/constants.js';
 import { AUDIO_BITRATES } from '../constants.js';
 
 export const MAX_VIDEO_HEIGHT = 1080;
@@ -126,8 +126,9 @@ export function pickLowerVideoOption(options, current) {
 
 /**
  * Строит пункты списка. В пункте видео лежит готовый план задачи,
- * в пункте аудио — исходный поток и битрейт MP3. Сверх лимитов пункт
- * помечается tooBig/tooLong, но не скрывается (разбор лога 10.12, пункт 6).
+ * в пункте аудио — исходный поток и битрейт MP3. Сверх лимитов
+ * (видео 2 ГиБ, аудио 1 ГиБ) пункт помечается tooBig/tooLong, но не
+ * скрывается (разбор лога 10.12, пункт 6).
  * @param {import('./formats.js').Player} player
  */
 export function buildFormatOptions(player) {
@@ -162,7 +163,7 @@ export function buildFormatOptions(player) {
         kind: 'video',
         height: stream.height,
         sizeBytes,
-        tooBig: isTooBig(sizeBytes),
+        tooBig: isTooBig(sizeBytes, 'video'),
         muxed: isMuxed,
         video: stream,
         audio: isMuxed ? null : audio,
@@ -181,7 +182,7 @@ export function buildFormatOptions(player) {
           kind: 'audio',
           bitrateKbps,
           sizeBytes,
-          tooBig: isTooBig(sizeBytes),
+          tooBig: isTooBig(sizeBytes, 'audio'),
           // Лимит MP3 — по длительности источника: декодирование держит
           // весь поток в памяти и роняет offscreen (разбор лога 10.12, пункт 6).
           tooLong: durationSec > MAX_MP3_DURATION_SEC,
@@ -260,10 +261,14 @@ export function findOption(options, id) {
 }
 
 /**
+ * Лимит размера по типу файла (T10.1): видео — 2 ГиБ, аудио — 1 ГиБ.
+ * Ровно лимит проходит, плюс один байт — сверх.
  * @param {number} sizeBytes
+ * @param {'video'|'audio'} kind
  */
-export function isTooBig(sizeBytes) {
-  return Number(sizeBytes) > MAX_FILE_BYTES;
+export function isTooBig(sizeBytes, kind) {
+  const limit = kind === 'audio' ? MAX_AUDIO_BYTES : MAX_VIDEO_BYTES;
+  return Number(sizeBytes) > limit;
 }
 
 /**

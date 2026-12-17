@@ -1,6 +1,7 @@
 // Очередь задач: состояние в storage.session, прогресс в content script.
 // Сама работа идёт в offscreen (Chrome) или background page (Firefox).
-import { DEFAULT_SITE_ID, MAX_FILE_BYTES, MAX_PARALLEL_JOBS, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
+import { formatDataSize } from '../shared/bytes.js';
+import { DEFAULT_SITE_ID, MAX_AUDIO_BYTES, MAX_PARALLEL_JOBS, MAX_VIDEO_BYTES, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES, fromErrorPayload, toErrorPayload } from '../shared/errors.js';
 import { buildFilename } from '../shared/filename.js';
 import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
@@ -697,9 +698,12 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.NO_FORMATS });
     throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `нет пункта ${id}`);
   }
-  if (site.isTooBig(option.sizeBytes)) {
-    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_BIG, sizeBytes: option.sizeBytes });
-    throw new BroLoaderError(ERROR_CODES.TOO_BIG, 'файл больше 600 МБ');
+  // Лимит по типу файла (T10.1): видео — 2 ГиБ, аудио — 1 ГиБ. Сообщение и
+  // журнал содержат актуальный лимит; UI показывает текст по коду (errorTooBig).
+  if (site.isTooBig(option.sizeBytes, kind)) {
+    const limitBytes = kind === 'audio' ? MAX_AUDIO_BYTES : MAX_VIDEO_BYTES;
+    logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_BIG, sizeBytes: option.sizeBytes, limitBytes });
+    throw new BroLoaderError(ERROR_CODES.TOO_BIG, `файл больше ${formatDataSize(limitBytes)}`);
   }
   // Защита, хотя список уже помечает сверхлимитные пункты: сюда можно
   // попасть из popup или по устаревшему списку (разбор лога 10.12, пункт 6).
@@ -968,5 +972,3 @@ export async function keepAliveTick() {
   clearKeepAlive();
   syncKeepAlive(false);
 }
-
-export { MAX_FILE_BYTES };
