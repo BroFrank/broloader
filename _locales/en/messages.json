@@ -234,6 +234,9 @@
   "stateUnavailable": {
     "message": "Unavailable"
   },
+  "stateQueued": {
+    "message": "Queued"
+  },
   "listVideoQualities": {
     "message": "Video quality"
   },
@@ -259,6 +262,9 @@
     "placeholders": {
       "percent": { "content": "$1" }
     }
+  },
+  "ariaQueued": {
+    "message": "Queued, press to cancel"
   },
   "ariaDone": {
     "message": "Done"

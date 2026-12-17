@@ -234,6 +234,9 @@
   "stateUnavailable": {
     "message": "Недоступно"
   },
+  "stateQueued": {
+    "message": "В очереди"
+  },
   "listVideoQualities": {
     "message": "Качество видео"
   },
@@ -259,6 +262,9 @@
     "placeholders": {
       "percent": { "content": "$1" }
     }
+  },
+  "ariaQueued": {
+    "message": "В очереди, нажмите, чтобы отменить"
   },
   "ariaDone": {
     "message": "Готово"

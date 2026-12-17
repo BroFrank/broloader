@@ -75,7 +75,8 @@ html[dark] {
 }
 
 /* Состояния */
-.broloader-trigger[data-state="busy"] {
+.broloader-trigger[data-state="busy"],
+.broloader-trigger[data-state="queued"] {
   cursor: pointer;
 }
 
@@ -97,8 +98,9 @@ html[dark] {
   cursor: default;
 }
 
-/* В busy/done/error статус важнее экономии места: показываем его и в compact. */
+/* В busy/queued/done/error статус важнее экономии места: показываем его и в compact. */
 .broloader-trigger[data-state="busy"] .broloader-meta,
+.broloader-trigger[data-state="queued"] .broloader-meta,
 .broloader-trigger[data-state="done"] .broloader-meta,
 .broloader-trigger[data-state="error"] .broloader-meta {
   display: inline-block !important;
@@ -114,6 +116,7 @@ html[dark] {
 /* В compact статус важнее иконки: иначе «42 %» и «Ошибка» расширяют
    пилюлю настолько, что блок уходит в hidden на узких окнах. */
 .broloader-trigger[data-mode="compact"][data-state="busy"],
+.broloader-trigger[data-mode="compact"][data-state="queued"],
 .broloader-trigger[data-mode="compact"][data-state="done"],
 .broloader-trigger[data-mode="compact"][data-state="error"],
 .broloader-trigger[data-mode="compact"][data-state="unavailable"] {
@@ -122,6 +125,7 @@ html[dark] {
 }
 
 .broloader-trigger[data-mode="compact"][data-state="busy"] .broloader-icon,
+.broloader-trigger[data-mode="compact"][data-state="queued"] .broloader-icon,
 .broloader-trigger[data-mode="compact"][data-state="done"] .broloader-icon,
 .broloader-trigger[data-mode="compact"][data-state="error"] .broloader-icon,
 .broloader-trigger[data-mode="compact"][data-state="unavailable"] .broloader-icon,
@@ -163,8 +167,10 @@ html[dark] {
   display: block;
 }
 
-/* В busy/done шеврон не нужен: место дороже, а клик по контролу отменяет/завершает. */
+/* В busy/queued/done шеврон не нужен: место дороже, а клик по контролу
+   отменяет задачу или завершает её (T11.2). */
 .broloader-trigger[data-state="busy"] .broloader-chevron,
+.broloader-trigger[data-state="queued"] .broloader-chevron,
 .broloader-trigger[data-state="done"] .broloader-chevron {
   display: none;
 }

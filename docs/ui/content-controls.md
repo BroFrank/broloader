@@ -68,7 +68,7 @@ selected = pickMode(previous, slack);   // shared/mode.js, hysteresis 12–24 px
 ```
 
 - `full` — icon + `· 118 МБ` + chevron (≈260 px for two pills).
-- `compact` — icon + chevron only; in `busy`/`done`/`error` the size is
+- `compact` — icon + chevron only; in `busy`/`queued`/`done`/`error` the size is
   replaced by the status, and in narrow space even the icon/chevron are hidden
   so the status fits (≈112 px). `done` falls back to `✓`, error/unavailable to
   `!`.
@@ -87,15 +87,16 @@ each burst could flip the mode back and forth.
 | `idle` | `· 118 МБ` (selected format's size) | click opens the list |
 | `open` | as idle | chevron rotated, portal visible |
 | `busy` | `42 %` + thin progress bar | `aria-busy="true"`; click cancels (tooltip «Нажмите, чтобы отменить») |
+| `queued` | «В очереди» / «Queued», no progress bar | job waits its slot (one running job, FIFO queue); click/Enter/Space cancels the queued job; moves to `busy` on the first progress after the pump picks it up |
 | `done` | «Готово ✓» for 4 s, then idle | compact shows `✓` |
 | `error` | «Ошибка» (red) | tooltip carries the reason; click re-opens the list for a retry |
 | `unavailable` | reason (`LOGIN_REQUIRED`, host permissions, …) | `aria-disabled`; click retries (requests permissions when they are missing) |
 
 Progress is smoothed (`shared/progress.js`): monotonic towards the target,
-step ≤ 12 %, no jump at the mux/encode stage boundary. An active job is
-restored after reload/SPA navigation from `GET_JOBS` (state lives in
+step ≤ 12 %, no jump at the mux/encode stage boundary. An active or queued
+job is restored after reload/SPA navigation from `GET_JOBS` (state lives in
 `storage.session`, so a sleeping service worker or a page reload does not
-cancel it).
+cancel it); a queued job restores as «В очереди».
 
 ## 5. List — portal, order, items
 

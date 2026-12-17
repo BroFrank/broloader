@@ -27,7 +27,52 @@ const ruMessages = JSON.parse(await readFile(path.join(ROOT, '_locales', 'ru', '
 const stubScript = `
   const MESSAGES = ${JSON.stringify(ruMessages)};
   const listeners = [];
+  // jobId -> { interval, kind, label, bytes, progress }. Один слот и FIFO-очередь,
+  // как в фоне (T11.1): у выполняющей задачи interval не null, у ожидающей — null.
   const jobs = new Map();
+  let activeJobId = null;
+  const queue = []; // jobIds ожидающих задач, первый — самый старый
+
+  // Запускает задачу в единственный слот: прогресс каждые 500 мс, терминал —
+  // 100 %; после терминала слот освобождает и поднимает следующую из очереди.
+  function startActive(jobId) {
+    activeJobId = jobId;
+    const meta = jobs.get(jobId);
+    let progress = meta?.progress ?? 0;
+    const interval = setInterval(() => {
+      progress = Math.min(100, progress + 7);
+      if (meta) meta.progress = progress;
+      for (const listener of listeners) {
+        listener({
+          type: 'job_progress',
+          payload: { jobId, kind: meta?.kind, progress, state: progress >= 100 ? 'done' : 'downloading' },
+        });
+      }
+      if (progress >= 100) {
+        clearInterval(interval);
+        jobs.delete(jobId);
+        activeJobId = null;
+        pumpQueue();
+      }
+    }, 500);
+    if (meta) meta.interval = interval;
+  }
+
+  function pumpQueue() {
+    const next = queue.shift();
+    if (!next) return;
+    // Фон при взятии задачи со слота рассылает state 'resolving' — контрол
+    // переходит из «В очереди» в busy по первому прогрессу (T11.2).
+    for (const listener of listeners) {
+      const meta = jobs.get(next);
+      listener({
+        type: 'job_progress',
+        payload: { jobId: next, kind: meta?.kind, progress: 0, state: 'resolving' },
+      });
+    }
+    startActive(next);
+  }
+
   const VIDEO_PREVIEW = [
     // Сверхлимитный пункт для проверки пометки в списке (разбор лога 10.12, п. 6).
     { id: '1440p', label: '1440p', kind: 'video', sizeBytes: 4724464025, tooBig: true },
@@ -80,23 +125,29 @@ const stubScript = `
           return;
         }
         if (message.type === 'get_jobs') {
-          reply([]);
+          // Живые задачи (выполняющаяся и очередь) — форма как у фона
+          // getJobs (T11.1), чтобы стенд показывал и восстановление.
+          const live = [];
+          for (const [jobId, meta] of jobs) {
+            live.push({
+              jobId,
+              kind: meta.kind,
+              optionId: meta.optionId ?? null,
+              label: meta.label,
+              state: jobId === activeJobId ? 'downloading' : 'queued',
+              progress: meta.progress ?? 0,
+              bytes: meta.bytes ?? 0,
+            });
+          }
+          reply(live);
           return;
         }
         if (message.type === 'start_job') {
           const { kind, id } = message.payload || {};
           const list = kind === 'audio' ? AUDIO_PREVIEW : VIDEO_PREVIEW;
           const fmt = list.find((option) => option.id === id);
-          // Лимит параллельных задач, как в фоне (AGENTS.md §6.2).
-          if (jobs.size >= 2) {
-            callback?.({
-              ok: false,
-              error: { code: 'TOO_MANY_JOBS', message: 'уже качается 2 задачи' },
-            });
-            return;
-          }
-          // Фон тоже отказывает сверхлимитным: так же ведёт себя настоящий background.
           // Лимит по типу файла (T10.1): видео 2 ГиБ, аудио 1 ГиБ.
+          // Фон тоже отказывает сверхлимитным — так же ведёт себя background.
           if (fmt && (fmt.tooBig || fmt.tooLong)) {
             callback?.({
               ok: false,
@@ -109,30 +160,51 @@ const stubScript = `
             });
             return;
           }
+          // Слот и очередь как в фоне (T11.1): активна одна задача, остальные
+          // ждут в FIFO; хвост ограничен, как MAX_QUEUED_JOBS.
+          if (activeJobId && queue.length >= 8) {
+            callback?.({
+              ok: false,
+              error: { code: 'TOO_MANY_JOBS', message: 'очередь полна' },
+            });
+            return;
+          }
           const jobId = kind + '-' + id + '-' + Date.now();
-          let progress = 0;
-          const interval = setInterval(() => {
-            progress = Math.min(100, progress + 7);
-            for (const listener of listeners) {
-              listener({
-                type: 'job_progress',
-                payload: { jobId, kind, progress, state: progress >= 100 ? 'done' : 'progress' },
-              });
-            }
-            if (progress >= 100) {
-              clearInterval(interval);
-              jobs.delete(jobId);
-            }
-          }, 500);
-          jobs.set(jobId, interval);
-          reply({ jobId });
+          jobs.set(jobId, {
+            interval: null,
+            kind,
+            label: fmt?.label ?? id,
+            optionId: id,
+            bytes: fmt?.sizeBytes ?? 0,
+            progress: 0,
+          });
+          if (activeJobId) {
+            queue.push(jobId);
+            reply({ jobId, bytes: fmt?.sizeBytes ?? 0, state: 'queued' });
+            return;
+          }
+          startActive(jobId);
+          reply({ jobId, bytes: fmt?.sizeBytes ?? 0, state: 'resolving' });
           return;
         }
         if (message.type === 'cancel_job') {
-          const interval = jobs.get(message.payload?.jobId);
-          if (interval) clearInterval(interval);
-          jobs.delete(message.payload?.jobId);
-          reply({ cancelled: true });
+          const jobId = message.payload?.jobId;
+          const meta = jobs.get(jobId);
+          if (meta) {
+            if (jobId === activeJobId) {
+              clearInterval(meta.interval);
+              jobs.delete(jobId);
+              activeJobId = null;
+              // Слот освободился — стартует следующая из очереди (T11.1).
+              pumpQueue();
+            } else {
+              // Отмена ожидающей: убираем из очереди, активную не трогаем.
+              const index = queue.indexOf(jobId);
+              if (index >= 0) queue.splice(index, 1);
+              jobs.delete(jobId);
+            }
+          }
+          reply({ cancelled: Boolean(meta) });
           return;
         }
         reply({});

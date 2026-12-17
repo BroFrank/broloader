@@ -209,6 +209,13 @@ function createCombobox(kind) {
       trigger.title = translate('tooltipCancel');
       trigger.setAttribute('aria-label', translate('ariaBusy', [String(value)]));
       trigger.removeAttribute('aria-disabled');
+    } else if (state === 'queued') {
+      // Ждёт своей очереди (T11.2): прогресс-бара нет, клик отменяет задачу.
+      meta.textContent = translate('stateQueued');
+      progress.style.width = '0%';
+      trigger.title = translate('tooltipCancel');
+      trigger.setAttribute('aria-label', translate('ariaQueued'));
+      trigger.removeAttribute('aria-disabled');
     } else if (state === 'done') {
       meta.textContent = translate('tooltipDone');
       progress.style.width = '100%';
@@ -315,7 +322,8 @@ function createCombobox(kind) {
 
   function openList() {
     const state = trigger.dataset.state;
-    if (state === 'busy' || state === 'loading' || state === 'unavailable') return;
+    // busy/queued не открывают список: клик по ним отменяет задачу (T11.2).
+    if (state === 'busy' || state === 'queued' || state === 'loading' || state === 'unavailable') return;
     if (cb.formats.length === 0) return;
     if (activeList && activeList.combobox !== cb) {
       activeList.combobox.closeList({ restoreFocus: false });
@@ -416,7 +424,11 @@ function createCombobox(kind) {
         if (token !== cb.jobToken) return;
         cb.starting = false;
         cb.currentJobId = response?.jobId ?? null;
-        logDebug('ui', 'job_started', { kind, jobId: cb.currentJobId });
+        // Слот был занят: задача встала в очередь (T11.1). Контрол показывает
+        // «В очереди», пока pump не поднимет её — переход на busy даст
+        // первый прогресс после state 'resolving'.
+        if (response?.state === 'queued') setState('queued');
+        logDebug('ui', 'job_started', { kind, jobId: cb.currentJobId, state: response?.state ?? null });
       })
       .catch((error) => {
         if (token !== cb.jobToken) return;
@@ -482,11 +494,18 @@ function createCombobox(kind) {
     setState('busy', { pct: cb.smoother.step(pct) });
   }
 
-  // Восстанавливает активную задачу после перезагрузки/SPA-перехода.
+  // Восстанавливает активную или ожидающую задачу после перезагрузки/SPA-перехода.
   function restoreJob(job) {
     if (!job || job.kind !== kind || !job.jobId) return false;
     cb.currentJobId = job.jobId;
     cb.starting = false;
+    if (job.state === 'queued') {
+      // Ожидающая задача прогресса ещё не имеет: статус «В очереди» (T11.2).
+      cb.smoother.set(0);
+      logInfo('ui', 'job_restore', { kind, jobId: job.jobId, state: 'queued' });
+      setState('queued');
+      return true;
+    }
     cb.smoother.set(job.progress ?? 0);
     logInfo('ui', 'job_restore', { kind, jobId: job.jobId, progress: job.progress ?? 0 });
     setState('busy', { pct: cb.smoother.value });
@@ -530,7 +549,9 @@ function createCombobox(kind) {
 
     const state = trigger.dataset.state;
     if (cb.formats.length === 0) {
-      if (state !== 'busy' && state !== 'open' && state !== 'done') {
+      // busy/queued/open/done держат состояние задачи: пустой список
+      // форматов его не отменяет (T11.2).
+      if (state !== 'busy' && state !== 'queued' && state !== 'open' && state !== 'done') {
         setState('unavailable', { reason: emptyReason || translate('errorNoFormats') });
       }
     } else if (state === 'loading' || state === 'idle' || state === 'unavailable') {
@@ -560,7 +581,9 @@ function createCombobox(kind) {
     switch (event.key) {
       case 'Enter':
       case ' ':
-        if (state === 'busy') {
+        // busy/queued: нажатие отменяет задачу — активную или стоящую
+        // в очереди (T11.2).
+        if (state === 'busy' || state === 'queued') {
           cancel();
         } else if (activeList && activeList.combobox === cb) {
           selectAt(activeList.activeIndex);
@@ -613,7 +636,7 @@ function createCombobox(kind) {
 
   trigger.addEventListener('click', () => {
     const state = trigger.dataset.state;
-    if (state === 'busy') {
+    if (state === 'busy' || state === 'queued') {
       cancel();
       return;
     }
