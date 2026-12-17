@@ -80,7 +80,7 @@ Events are named `<scope>.<event>`; the main scopes:
 | `popup` | `probe`, `probe_failed`, `report_downloaded`, `report_copied`, `logs_cleared`, `verbose`, `permissions_*`, `formats_failed` |
 | `innertube` | `visitor`, `visitor_failed`, `client_fail`, `muxed_topup`, `topup_fail` |
 | `player` | `cache_hit`, `cache_skip`, `resolved` |
-| `job` | `run`, `queued`, `queued_start`, `queued_cancel`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `error` |
+| `job` | `run`, `queued`, `queued_start`, `queued_cancel`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `zombie`, `error` |
 | `net` / `fetch` | `chunk_retry`, `start`, `done` |
 | `mux` / `mp3` | `start`, `stream_done`, `done`, `decoded`, `task_failed` |
 | `save` | `start`, `complete`, `interrupted`, `no_id` |
@@ -90,6 +90,8 @@ Events are named `<scope>.<event>`; the main scopes:
 Sentinel events (things that should not happen but are watched):
 `ui.anchor_missing` and `ui.retry_exhausted` (the controls never appeared on a
 page with a `videoId`; polling does not run on the home page or Shorts),
-`job.stalled` (25 s without progress), `popup.probe` / `popup.probe_failed`
-(the content script does not answer), `save.interrupted` (downloads API
-failure).
+`job.stalled` (25 s without progress), `job.zombie` (a running job restored
+from `storage.session` with no controller — its pipeline died with the previous
+page instance — retired as `INTERRUPTED` after 60 s of silence),
+`popup.probe` / `popup.probe_failed` (the content script does not answer),
+`save.interrupted` (downloads API failure).

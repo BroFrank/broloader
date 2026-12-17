@@ -24,6 +24,10 @@ export const ERROR_CODES = Object.freeze({
   BUSY: 'BUSY',
   TOO_MANY_JOBS: 'TOO_MANY_JOBS',
   CANCELLED: 'CANCELLED',
+  // Задачу снял сторож: фон перезапустился, а её конвейер молчал дольше
+  // окна зомби (T11.4). Отличается от CANCELLED (решение пользователя) и от
+  // PAGE_UNAVAILABLE (резолв): загрузка уже шла и была прервана.
+  INTERRUPTED: 'INTERRUPTED',
 });
 
 export class BroLoaderError extends Error {

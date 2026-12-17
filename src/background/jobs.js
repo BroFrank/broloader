@@ -26,6 +26,39 @@ const RUNNING_STATES = new Set(['resolving', 'downloading', 'processing', 'savin
 const LIVE_STATES = new Set([...RUNNING_STATES, QUEUED_STATE]);
 const STALL_MS = 25000;
 const STALL_CHECK_MS = 10000;
+// Зомби — восстановленная из storage.session running-задача без контроллера
+// (T11.4): её конвейер умер вместе с прежней страницей (сон SW, выгрузка
+// background page, перезапуск браузера), а слот она держит — очередь за ней
+// стоит вечно. Окно щедрее STALL_MS: в Chrome offscreen мог доиграть задачу
+// и отдать результат позже (оживляет handleOffscreenDone), так что молчание
+// длиннее этого окна — уже приговор, и задачу снимает сторож.
+const ZOMBIE_GRACE_MS = 60000;
+// Offscreen закрывается через 10 с простоя (Chrome): между задачами очереди
+// документ держать дешевле, чем пересоздавать его на каждый produce.
+const OFFSCREEN_CLOSE_MS = 10000;
+// Терминальная задача остаётся в карте 5 с: UI ещё читает её через GET_JOBS.
+const TERMINAL_KEEP_MS = 5000;
+// Тайминги в одном объекте: продакшен их не меняет, а юнит-тесту (T11.4)
+// не хочется ждать минуту тишины. Правит только конечные положительные числа.
+const timings = {
+  stallMs: STALL_MS,
+  checkMs: STALL_CHECK_MS,
+  zombieMs: ZOMBIE_GRACE_MS,
+  offscreenCloseMs: OFFSCREEN_CLOSE_MS,
+};
+
+/**
+ * Тайминги сторожа и закрытия offscreen. Нужен тестам (T11.4): прожить
+ * минуту тишины в юнит-тесте нельзя, а сам сторож — часть контракта
+ * очереди. Продакшен не вызывает.
+ * @param {Partial<{ stallMs: number, checkMs: number, zombieMs: number, offscreenCloseMs: number }>} patch
+ */
+export function setJobTimings(patch) {
+  for (const key of Object.keys(timings)) {
+    const value = patch?.[key];
+    if (Number.isFinite(value) && value > 0) timings[key] = value;
+  }
+}
 // Сетевой сбой конкретного потока: пробуем следующее меньшее качество,
 // чтобы пользователь не ждал один и тот же 1080p заново (разбор лога, пункт 1).
 const FALLBACK_CODES = new Set([ERROR_CODES.NETWORK, ERROR_CODES.TIMEOUT]);
@@ -184,32 +217,39 @@ async function flushSave() {
 async function loadJobs() {
   if (loadPromise) return loadPromise;
   loadPromise = (async () => {
-    if (!sessionGet) return;
-    try {
-      const stored = await sessionGet({ [STORAGE_KEYS.JOBS]: [] });
-      for (const raw of stored?.[STORAGE_KEYS.JOBS] ?? []) {
-        if (!raw?.id || !LIVE_STATES.has(raw.state)) continue;
-        jobs.set(raw.id, {
-          ...raw,
-          // Задачи из старых сессий siteId не имеют: считаем youtube.
-          siteId: raw.siteId ?? DEFAULT_SITE_ID,
-          controller: null,
-          // После сна service worker реальное время последнего прогресса неизвестно:
-          // отсчёт сторожа начинается заново, чтобы не дать ложную тревогу.
-          lastProgressAt: Date.now(),
-          lastProgressValue: raw.progress ?? 0,
-          stalledKey: null,
-        });
-        logInfo('job', 'resumed', {
-          jobId: raw.id,
-          kind: raw.kind,
-          state: raw.state,
-          progress: raw.progress ?? 0,
-          stage: raw.stage ?? null,
-        });
+    let restored = 0;
+    if (sessionGet) {
+      try {
+        const stored = await sessionGet({ [STORAGE_KEYS.JOBS]: [] });
+        for (const raw of stored?.[STORAGE_KEYS.JOBS] ?? []) {
+          if (!raw?.id || !LIVE_STATES.has(raw.state)) continue;
+          jobs.set(raw.id, {
+            ...raw,
+            // Задачи из старых сессий siteId не имеют: считаем youtube.
+            siteId: raw.siteId ?? DEFAULT_SITE_ID,
+            controller: null,
+            // После сна service worker реальное время последнего прогресса неизвестно:
+            // отсчёт сторожа начинается заново, чтобы не дать ложную тревогу.
+            lastProgressAt: Date.now(),
+            lastProgressValue: raw.progress ?? 0,
+            stalledKey: null,
+          });
+          restored += 1;
+          // Счётчик sequence не начинается заново: иначе новая задача получила
+          // бы меньший sequence, чем восстановленная, и тай-брейк FIFO в
+          // queue.js перепутал бы их при совпавшем createdAt.
+          sequence = Math.max(sequence, Number.isInteger(raw.sequence) ? raw.sequence : 0);
+          logInfo('job', 'resumed', {
+            jobId: raw.id,
+            kind: raw.kind,
+            state: raw.state,
+            progress: raw.progress ?? 0,
+            stage: raw.stage ?? null,
+          });
+        }
+      } catch {
+        // пустое хранилище — нормальный старт
       }
-    } catch {
-      // пустое хранилище — нормальный старт
     }
 
     // Чистка сирот при старте фона (T9.6, ADR-18): файлы задач, не доживших
@@ -231,6 +271,11 @@ async function loadJobs() {
     // Очередь переживает сон service worker: восстановленным queued-задача
     // получают слот, если он свободен (T11.1).
     pumpQueue();
+
+    // Сторож нужен и восстановленным задачам (T11.4): у running-зомби нет ни
+    // finally, ни прогресса, а слот они держат — без первого тика проверка
+    // никогда бы не началась, и очередь за ними стояла бы вечно.
+    if (restored > 0) scheduleStallCheck();
   })();
   return loadPromise;
 }
@@ -272,18 +317,25 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
   // Сторож — только у выполняющихся: ждущая задача в очереди может ждать
   // долго, это не «зависание» (T11.1).
   if (RUNNING_STATES.has(job.state)) scheduleStallCheck();
-  syncKeepAlive(hasDrivenJob());
+  syncKeepAlive(hasPendingWork());
 }
 
 // Сторож зависшей задачи: 25 с без роста прогресса при активном состоянии.
 // Это ловит сон service worker, зависший Range-запрос и молчащий offscreen.
+// Задача без контроллера (зомби, T11.4) живёт по своему окну: её снимает
+// retireZombie, иначе слот и вся очередь за ней застревают навсегда.
 function checkStalled() {
   const now = Date.now();
   for (const job of jobs.values()) {
     if (!RUNNING_STATES.has(job.state)) continue;
     const lastAt = job.lastProgressAt ?? job.createdAt ?? now;
     const silentMs = now - lastAt;
-    if (silentMs < STALL_MS) continue;
+    if (!job.controller) {
+      if (silentMs < timings.zombieMs) continue;
+      retireZombie(job, silentMs);
+      continue;
+    }
+    if (silentMs < timings.stallMs) continue;
     const key = `${job.state}:${job.stage ?? ''}:${Math.round(job.progress ?? 0)}`;
     if (job.stalledKey === key) continue;
     job.stalledKey = key;
@@ -302,12 +354,53 @@ function checkStalled() {
   if (runningCount() > 0) scheduleStallCheck();
 }
 
+// Снимает зомби: терминал INTERRUPTED, слот свободен, очередь пошла (T11.4).
+// Конвейера у задачи уже нет (его убила выгрузка страницы), поэтому всё, что
+// обычно делает finally в runJob, здесь своё: staged-файл, ключи рассылки,
+// снимок в storage.session. Из карты задача уходит не сразу — UI ещё
+// TERMINAL_KEEP_MS читает терминал через GET_JOBS.
+function retireZombie(job, silentMs) {
+  logWarn('job', 'zombie', {
+    jobId: job.id,
+    kind: job.kind,
+    videoId: job.videoId,
+    state: job.state,
+    stage: job.stage ?? null,
+    progress: Math.round(job.progress ?? 0),
+    silentMs: Math.round(silentMs / 1000) * 1000,
+    bytes: job.bytes ?? null,
+    downloadId: job.downloadId ?? null,
+  });
+  updateJob(job, {
+    state: 'error',
+    progress: 0,
+    error: toErrorPayload(
+      new BroLoaderError(
+        ERROR_CODES.INTERRUPTED,
+        `фон перезапустился, задач молчал ${Math.round(silentMs / 1000)} с`,
+      ),
+    ),
+  });
+  lastBroadcast.delete(job.id);
+  // Blob URL прежней страницы всё равно не живёт после её выгрузки, а
+  // опоздавший offscreen-результат уберёт себя сам (handleOffscreenDone).
+  const key = job.stagingKey;
+  job.stagingKey = null;
+  job.controller = null;
+  job.downloadId = null;
+  void dropStaged(key);
+  void flushSave();
+  scheduleOffscreenClose();
+  setTimeout(() => jobs.delete(job.id), TERMINAL_KEEP_MS);
+  pumpQueue();
+}
+
 function scheduleStallCheck() {
   if (stallTimer) return;
   stallTimer = setTimeout(() => {
     stallTimer = null;
     checkStalled();
-  }, STALL_CHECK_MS);
+  }, timings.checkMs);
 }
 
 function runningCount() {
@@ -316,7 +409,8 @@ function runningCount() {
 
 // Задача «ведётся» этим экземпляром страницы, пока у неё есть живой контроллер.
 // Зомби, восстановленный из storage.session после выгрузки страницы (loadJobs),
-// контроллера не имеет: вести его некому, и будильник его не спасёт.
+// контроллера не имеет: вести его некому, и будильник его не спасёт — его
+// снимает сторож (retireZombie).
 export function isJobDriven(job) {
   return RUNNING_STATES.has(job?.state) && Boolean(job?.controller);
 }
@@ -326,6 +420,18 @@ function hasDrivenJob() {
     if (isJobDriven(job)) return true;
   }
   return false;
+}
+
+// Есть ли работа, ради которой страницу держат живой (T11.4): выполняющаяся
+// задача с контроллером ИЛИ непустая очередь. Между задачами очереди
+// контроллера ещё нет (pump → резолв плеера → runJob), но выгрузка страницы
+// здесь стоила бы ожидающей задачи старта — и зомби, за которым стоит
+// очередь, оставалась бы на слоте навсегда. Экспорт — под тест предиката:
+// будильник живёт только у Firefox (isFirefox && api.alarms), в Node-harness'е
+// syncKeepAlive — no-op, поэтому предикат читают напрямую.
+export function hasPendingWork() {
+  if (hasDrivenJob()) return true;
+  return queuedCount(jobs.values()) > 0;
 }
 
 async function ensureOffscreen() {
@@ -360,13 +466,16 @@ function scheduleOffscreenClose() {
   if (isFirefox || !api.offscreen) return;
   clearTimeout(closeTimer);
   closeTimer = setTimeout(async () => {
-    if (runningCount() > 0) return;
+    // Пока идёт очередь — документ не закрываем (T11.4): следующая задача
+    // стартует сразу, а пересоздание документа стоило бы ей первого produce.
+    // Проверка повторная: пока ждали таймер, могла закончиться и своя задача.
+    if (runningCount() > 0 || queuedCount(jobs.values()) > 0) return;
     try {
       await api.offscreen.closeDocument();
     } catch {
       // документа уже нет
     }
-  }, 10000);
+  }, timings.offscreenCloseMs);
 }
 
 function waitForTask(jobId, signal) {
@@ -473,7 +582,7 @@ async function runJob(job, option, videoOptions = []) {
   const controller = new AbortController();
   job.controller = controller;
   job.stage = 'prepare';
-  syncKeepAlive(hasDrivenJob());
+  syncKeepAlive(hasPendingWork());
 
   logInfo('job', 'run', {
     jobId: job.id,
@@ -665,7 +774,7 @@ async function runJob(job, option, videoOptions = []) {
     pumpQueue();
     setTimeout(() => {
       jobs.delete(job.id);
-    }, 5000);
+    }, TERMINAL_KEEP_MS);
   }
 }
 
@@ -674,7 +783,8 @@ async function runJob(job, option, videoOptions = []) {
 // восстановлении очереди после сна service worker. Слот занимается
 // синхронно (state → 'resolving' до первого await), иначе два pump-вызова
 // могли бы стартовать две задачи. Зомби — восстановленная running-задача
-// без контроллера — слот занимает; их разбор отложен до T11.4.
+// без контроллера — слот занимает тоже; его снимает сторож (retireZombie)
+// и зовёт pump заново, здесь разбирать его не нужно.
 function pumpQueue() {
   if (runningCount() >= MAX_RUNNING_JOBS) return;
   const next = nextQueued(jobs.values());
@@ -984,6 +1094,9 @@ export async function handleOffscreenProgress(payload) {
   await loadJobs();
   const job = jobs.get(payload?.jobId);
   if (!job) return { ignored: true };
+  // Опоздавший прогресс зомби, снятого сторожем (T11.4): задача уже в
+  // терминале, оживлять её нельзя — progress вернулся бы в storage.session.
+  if (!RUNNING_STATES.has(job.state)) return { ignored: true };
   if (Number.isFinite(payload.progress)) {
     updateJob(job, {
       state: job.state === 'saving' ? 'saving' : 'downloading',
@@ -1085,7 +1198,9 @@ export async function handleOffscreenFailed(payload) {
   }
   await loadJobs();
   const job = jobs.get(payload?.jobId);
-  if (job) {
+  // Провал опоздал до терминала этой страницы (зомби снят сторожем, отмена,
+  // очередь) — состояние не трогаем (T11.4).
+  if (job && RUNNING_STATES.has(job.state)) {
     logErrorFrom('job', 'error', error, {
       jobId: job.id,
       kind: job.kind,
@@ -1100,7 +1215,7 @@ export async function handleOffscreenFailed(payload) {
     // слот освободился — стартуем следующую задачу очереди (T11.1).
     pumpQueue();
   }
-  return { ignored: !job };
+  return { ignored: !job || !RUNNING_STATES.has(job.state) };
 }
 
 /** Сколько задач выполняется сейчас (без очереди) — для записи bg.suspend. */
@@ -1109,13 +1224,19 @@ export function activeJobCount() {
 }
 
 // Пульс будильника keep-alive. На живой странице — перепроверка (дёшево:
-// loadJobs мемоизирован, syncKeepAlive идемпотентен). После пробуждения
+// loadJobs мемоизирован, syncKeepAlive идемпотентен). Будильник держится,
+// пока есть работа — ведомая задача ИЛИ непустая очередь (T11.4): между
+// задачами очереди контроллера ещё нет, и гаснуть здесь значило бы выгрузить
+// страницу ровно в момент, когда очередь просит слот. После пробуждения
 // выгруженной страницы задачи в очереди — зомби (контроллер null): будильник
 // снимается безусловно, даже если этот экземпляр его не ставил (он пережил
 // выгрузку прежнего экземпляра), чтобы страница не просыпалась вечно.
 export async function keepAliveTick() {
   await loadJobs();
-  if (hasDrivenJob()) {
+  // Тик — единственный периодический повод перепроверить очередь: если
+  // pump не сработал (сон между слотом и запуском), тик поднимет задачу.
+  pumpQueue();
+  if (hasPendingWork()) {
     syncKeepAlive(true);
     return;
   }

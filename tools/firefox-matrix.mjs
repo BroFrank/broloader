@@ -469,22 +469,38 @@ const CASES = [
   },
 
   {
-    id: 'parallel',
-    title: 'Параллельно видео + аудио: обе задачи независимы',
+    id: 'queue',
+    title: 'Очередь: видео в слоте, аудио ждёт, отмена ожидающей, старт после терминала',
     page: VIDEO,
     async run(ctx) {
-      const { js, stateOf, downloadDir } = ctx;
+      const { js, stateOf, downloadDir, saveShot } = ctx;
       const baseline = Date.now() - 1000;
+      const state = (kind) => js(`
+        return document.querySelector('[data-broloader="${kind}"] .broloader-trigger')?.dataset.state ?? null;
+      `);
+
+      // Видео занимает единственный слот; аудио встаёт в очередь и ждёт.
       const videoClicked = await clickItem(js, 'video', '360p');
+      const videoBusy = await pollUntil(60000, async () => (
+        (await state('video')) === 'busy' ? true : undefined
+      ), { interval: 300 });
       const audioClicked = await clickItem(js, 'audio', 'MP3 128');
-      // Обе busy одновременно: опрашиваем пару состояний одним скриптом.
-      const bothBusy = await pollUntil(20000, async () => {
-        const pair = await js(`
-          const st = (kind) => document.querySelector(\`[data-broloader="\${kind}"] .broloader-trigger\`)?.dataset.state;
-          return { video: st('video'), audio: st('audio') };
-        `);
-        return pair?.video === 'busy' && pair?.audio === 'busy' ? pair : undefined;
-      }, { interval: 500 });
+      const queued = await pollUntil(20000, async () => (
+        (await state('audio')) === 'queued' ? true : undefined
+      ), { interval: 300 });
+      const shot = queued ? await saveShot('queue-audio-queued') : null;
+      const videoStillBusy = (await state('video')) === 'busy';
+
+      // Отмена ожидающей не трогает активную: слот остаётся за видео.
+      await js(`document.querySelector('[data-broloader="audio"] .broloader-trigger').click(); return true;`);
+      const afterCancel = await pollUntil(20000, async () => {
+        const value = await state('audio');
+        return value && value !== 'queued' ? value : undefined;
+      }, { interval: 300 });
+
+      // Вторая постановка — уже во время работы видео: дожидаемся его
+      // терминала, очередь берёт аудио (со свежим force-резолвом плеера).
+      const audioClicked2 = await clickItem(js, 'audio', 'MP3 128');
       const video = await waitJob(stateOf, 'video', 600000);
       const audio = await waitJob(stateOf, 'audio', 300000);
       const files = await filesAfter(downloadDir, baseline);
@@ -504,14 +520,19 @@ const CASES = [
       const audioOk = audio.value?.state === 'done' && Boolean(aProbe)
         && aProbe.streams.some((s) => s.codec === 'mp3');
       return {
-        ok: videoClicked && audioClicked && Boolean(bothBusy)
+        ok: videoClicked && Boolean(videoBusy) && audioClicked && Boolean(queued)
+          && videoStillBusy === true && Boolean(afterCancel) && audioClicked2
           && video.value?.state === 'done' && audio.value?.state === 'done'
           && videoOk && audioOk,
-        bothBusy,
+        videoBusy: Boolean(videoBusy),
+        queuedSeen: Boolean(queued),
+        videoStillBusy,
+        afterCancel,
         videoStates: video.states,
         audioStates: audio.states,
         videoMaxPct: video.maxPct,
         audioMaxPct: audio.maxPct,
+        shot,
         files: files.map((f) => ({ name: f.name, size: f.size })),
         probes: probes.map((p) => ({ name: p.name, codecs: p.streams.map((s) => s.codec).join('+') })),
       };
@@ -674,7 +695,7 @@ const CASES = [
       await sleep(2000); // дай фону доесть отмену
       const files = await filesAfter(downloadDir, baseline);
       // Только файл самой отменённой задачи: baseline overlap подсовывает
-      // файлы соседних кейсов (parallel пишет 360p/MP3 128 прямо перед нами).
+      // файлы соседних кейсов (queue пишет 360p/MP3 128 прямо перед нами).
       const completed = files.filter((f) => f.name.includes('720p')
         && f.size > 0 && !f.name.endsWith('.part'));
       return {
@@ -1054,6 +1075,12 @@ async function main() {
         errorSamples: errors.slice(0, 5),
         jobCancelled: count('job', 'cancelled'),
         jobStateCancelled,
+        // Сторож очереди (T11.4): queued-задачи обязаны быть в журнале,
+        // зомби и ложных «зависаний» — нет.
+        jobQueued: count('job', 'queued'),
+        jobQueuedStart: count('job', 'queued_start'),
+        jobZombie: count('job', 'zombie'),
+        jobStalled: count('job', 'stalled'),
         uiStarts: count('ui', 'start'),
         uiSelects: count('ui', 'select'),
         boots: count('bg', 'boot'),

@@ -186,6 +186,9 @@
   "errorCancelled": {
     "message": "download cancelled"
   },
+  "errorInterrupted": {
+    "message": "the download was interrupted by a background restart, try again"
+  },
   "errorForbidden": {
     "message": "link expired, try again"
   },

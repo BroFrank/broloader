@@ -186,6 +186,9 @@
   "errorCancelled": {
     "message": "загрузка отменена"
   },
+  "errorInterrupted": {
+    "message": "загрузка прервана перезапуском фона, попробуйте ещё раз"
+  },
   "errorForbidden": {
     "message": "ссылка устарела, попробуйте ещё раз"
   },

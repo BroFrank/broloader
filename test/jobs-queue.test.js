@@ -613,6 +613,228 @@ test('queue: ошибка ожидающей задачи не блокируе�
   assert.deepEqual(env.tabCalls, ['qT6vid00001', 'qT6vid00002']);
 });
 
+// ---------------------------------------------------------------------------
+// T11.4: жизненный цикл — зомби, сторож, восстановленный порядок очереди
+// ---------------------------------------------------------------------------
+
+test('T11.4: сторож снимает зомби (INTERRUPTED), очередь получает слот', async () => {
+  resetEnv();
+  seedPlayer('qT8vid00001', MiB);
+  seedPlayer('qT8vid00002', MiB);
+  env.session.set('jobs', [
+    // Зомби: восстановленный running без конвейера (controller null ставит
+    // loadJobs сам). Слот держит, очередь за ним стоит вечно — до сторожа.
+    jobSnapshot({
+      id: 'job-zombie',
+      videoId: 'qT8vid00001',
+      kind: 'video',
+      optionId: '360p',
+      label: '360p',
+      state: 'downloading',
+      progress: 42,
+      stage: 'downloading',
+      createdAt: Date.now() - 120000,
+      sequence: 1,
+      tabId: 31,
+    }),
+    jobSnapshot({
+      id: 'job-waiting',
+      videoId: 'qT8vid00002',
+      kind: 'audio',
+      optionId: 'mp3_192',
+      label: 'MP3 192',
+      state: 'queued',
+      progress: 0,
+      stage: 'prepare',
+      createdAt: Date.now() - 119000,
+      sequence: 2,
+      tabId: 32,
+    }),
+  ]);
+  const jobs = await freshJobs();
+  // Продакшен-окна (25 с / 60 с) в юнит-тесте не проживаем — ужимаем.
+  jobs.setJobTimings({ zombieMs: 80, checkMs: 25, stallMs: 5000 });
+
+  await jobs.getJobs('qT8vid00001'); // loadJobs: зомби + очередь восстановлены
+
+  // Сторож снимает зомби и рассылает терминал INTERRUPTED; слот освобождается.
+  await waitFor(5000, () =>
+    env.runtimeMessages.some(
+      (message) =>
+        message?.type === MESSAGE.JOB_PROGRESS &&
+        message.payload?.jobId === 'job-zombie' &&
+        message.payload?.state === 'error' &&
+        message.payload?.error?.code === 'INTERRUPTED',
+    ),
+  );
+
+  // Очередь пошла: ждущая задача резолвится со страницы и доигрывает MP3.
+  await waitFor(10000, () => env.tabCalls.includes('qT8vid00002'));
+  env.gate.release();
+  await waitFor(10000, () => env.downloads.downloadCalls === 1);
+  await waitFor(10000, () => env.session.get('jobs')?.length === 0);
+  assert.match(env.downloads.lastProps.filename, /qT8vid00002.*\.mp3$/);
+
+  // Опоздавший offscreen-прогресс снятого зомби его не оживляет.
+  assert.deepEqual(
+    await jobs.handleOffscreenProgress({ jobId: 'job-zombie', progress: 80 }),
+    { ignored: true },
+  );
+});
+
+test('T11.4: отмена зомби освобождает слот — очередь стартует', async () => {
+  resetEnv();
+  seedPlayer('qT9vid00001', MiB);
+  seedPlayer('qT9vid00002', MiB);
+  env.session.set('jobs', [
+    jobSnapshot({
+      id: 'job-zombie9',
+      videoId: 'qT9vid00001',
+      kind: 'video',
+      optionId: '360p',
+      label: '360p',
+      state: 'processing',
+      progress: 60,
+      stage: 'processing',
+      createdAt: Date.now() - 120000,
+      sequence: 1,
+      tabId: 41,
+    }),
+    jobSnapshot({
+      id: 'job-waiting9',
+      videoId: 'qT9vid00002',
+      kind: 'audio',
+      optionId: 'mp3_192',
+      label: 'MP3 192',
+      state: 'queued',
+      progress: 0,
+      stage: 'prepare',
+      createdAt: Date.now() - 119000,
+      sequence: 2,
+      tabId: 42,
+    }),
+  ]);
+  const jobs = await freshJobs();
+  // Сторож далёкий (зомби снимает именно отмена пользователя), но не
+  // бесконечный: остаточный таймер не должен держать event loop теста.
+  jobs.setJobTimings({ zombieMs: 5000, checkMs: 100 });
+
+  await jobs.getJobs('qT9vid00001');
+
+  const result = await jobs.cancelJob('job-zombie9');
+  assert.equal(result.cancelled, true);
+
+  // cancelJob — единственная точка, где зомби освобождает слот без сторожа:
+  // pump сразу берёт ждущую задачу.
+  await waitFor(10000, () => env.tabCalls.includes('qT9vid00002'));
+  env.gate.release();
+  await waitFor(10000, () => env.downloads.downloadCalls === 1);
+  await waitFor(10000, () => env.session.get('jobs')?.length === 0);
+  assert.match(env.downloads.lastProps.filename, /qT9vid00002.*\.mp3$/);
+});
+
+test('T11.4: предикат keep-alive видит очередь за зомби', async () => {
+  resetEnv();
+  seedPlayer('qT11vid0003', MiB);
+  env.session.set('jobs', [
+    jobSnapshot({
+      id: 'job-zombie3',
+      videoId: 'qT11vid0003',
+      kind: 'audio',
+      optionId: 'mp3_128',
+      label: 'MP3 128',
+      state: 'processing',
+      progress: 40,
+      stage: 'processing',
+      createdAt: Date.now() - 120000,
+      sequence: 1,
+      tabId: 61,
+    }),
+    jobSnapshot({
+      id: 'job-queued3',
+      videoId: 'qT11vid0003',
+      kind: 'audio',
+      optionId: 'mp3_192',
+      label: 'MP3 192',
+      state: 'queued',
+      progress: 0,
+      stage: 'prepare',
+      createdAt: Date.now() - 1000,
+      sequence: 2,
+      tabId: 62,
+    }),
+  ]);
+  const jobs = await freshJobs();
+  // Сторож далёкий: снимаем предикат до того, как зомби успеют убрать.
+  jobs.setJobTimings({ zombieMs: 1000, checkMs: 25, stallMs: 5000 });
+
+  await jobs.getJobs('qT11vid0003');
+
+  // Слот занят зомби (контроллера нет), за ним очередь. hasDrivenJob() —
+  // false, но страницу держать всё равно надо: иначе ждущая не стартует.
+  assert.equal(jobs.hasPendingWork(), true);
+
+  // Отмена ждущей освобождает предикат: держать страницу не ради чего.
+  const result = await jobs.cancelJob('job-queued3');
+  assert.equal(result.cancelled, true);
+  assert.equal(jobs.hasPendingWork(), false);
+
+  // Хвост доигрываем: сторож снимает зомби, таймеры гаснут.
+  await waitFor(10000, () =>
+    env.runtimeMessages.some(
+      (message) =>
+        message?.type === MESSAGE.JOB_PROGRESS
+        && message.payload?.jobId === 'job-zombie3'
+        && message.payload?.state === 'error',
+    ));
+});
+
+test('T11.4: восстановленный FIFO — порядок хвоста по sequence переживает сон', async () => {
+  resetEnv();
+  seedPlayer('qT11vid0001', MiB);
+  seedPlayer('qT11vid0002', MiB);
+  const createdAt = Date.now();
+  // Два восстановленных queued с одинаковым createdAt: порядок задаёт
+  // sequence, и loadJobs обязан его восстановить, иначе хвост перемешается.
+  env.session.set('jobs', [
+    jobSnapshot({
+      id: 'job-a',
+      videoId: 'qT11vid0001',
+      kind: 'audio',
+      optionId: 'mp3_128',
+      label: 'MP3 128',
+      state: 'queued',
+      progress: 0,
+      stage: 'prepare',
+      createdAt,
+      sequence: 2,
+      tabId: 51,
+    }),
+    jobSnapshot({
+      id: 'job-b',
+      videoId: 'qT11vid0002',
+      kind: 'audio',
+      optionId: 'mp3_128',
+      label: 'MP3 128',
+      state: 'queued',
+      progress: 0,
+      stage: 'prepare',
+      createdAt,
+      sequence: 1,
+      tabId: 52,
+    }),
+  ]);
+  const jobs = await freshJobs();
+  await jobs.getJobs('qT11vid0001');
+
+  await waitFor(5000, () => env.tabCalls.length >= 1);
+  env.gate.release();
+  await waitFor(10000, () => env.downloads.downloadCalls === 2);
+  await waitFor(10000, () => env.session.get('jobs')?.length === 0);
+  // job-b (sequence 1) раньше job-a (sequence 2), несмотря на порядок в снимке.
+  assert.deepEqual(env.tabCalls, ['qT11vid0002', 'qT11vid0001']);
+});
+
 test('queue: восстановленная после сна SW задача получает слот', async () => {
   resetEnv();
   env.session.set('jobs', [

@@ -5,9 +5,10 @@
 // Покрывает то, что не покрыто матрицей §6 (tools/firefox-matrix.mjs, Firefox):
 // DOM-контракт по ширинам §11.2, сценарии §11.3 (cold load + SPA, портал,
 // отмена/повтор, MP4 1080p и MP3 192 с ffprobe, темы и масштаб, live/возрастное,
-// перезагрузка во время MP3, диагностика: probe/отчёт/кольцо журнала) и
-// сторожа ui.anchor_missing. Firefox-сторона (§11.3.8) цитируется прогоном
-// матрицы от 14.12.2026 (18/18), видео без звука — превью-стендом фазы 6.
+// перезагрузка во время MP3, диагностика: probe/отчёт/кольцо журнала),
+// сторожа ui.anchor_missing и жизненный цикл очереди T11.4 (две вкладки,
+// отмена ожидающей, сон service worker). Firefox-сторона (§11.3.8) цитируется
+// прогоном матрицы, видео без звука — превью-стендом фазы 6.
 //
 //   node tools/chromium-final.mjs [--binary /usr/bin/brave] [--only a,b]
 //                                 [--report путь] [--port 9417] [--keep-profile]
@@ -43,6 +44,7 @@ const VIDEO = 'dcKxYScvUsU';
 const LIVE = 'rFZHOHl-L8A';
 const AGE = 'EX_8ZjT2sO4';
 const BROKEN = 'aaaaaaaaaaa'; // несуществующий id: страница с videoId, но без якоря
+const SECOND = 'jNQXAC9IVRw'; // короткое видео (19 с): вторая вкладка кейса очереди
 const WIDTHS = [896, 1024, 1280, 1440, 1920, 2560];
 
 // --- Аргументы -------------------------------------------------------------
@@ -311,6 +313,66 @@ async function findExtensionId(browserCdp, port) {
   return fallback ? /chrome-extension:\/\/([\w-]+)/.exec(fallback.url)?.[1] ?? null : null;
 }
 
+// --- Вторая вкладка --------------------------------------------------------
+
+/**
+ * Отдельная вкладка со своим набором инструментов страницы. Нужна кейсу
+ * очереди: глобальность FIFO доказывается двумя страницами YouTube, у которых
+ * слот один на фон, а не на вкладку (T11.4). Загрузка — через about:blank +
+ * navigate, иначе момент создания таргета и его URL гоняются с pollUntil.
+ */
+async function makePageTab(browserCdp, port, downloadDir) {
+  const { targetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
+  const wsUrl = await pollUntil(20000, async () => {
+    const list = await httpJson(port, '/json/list');
+    const target = list.find((t) => t.id === targetId && t.webSocketDebuggerUrl);
+    return target ? target.webSocketDebuggerUrl : undefined;
+  });
+  const cdp = await connectWs(wsUrl);
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  const js = makeEval(cdp);
+  let lastLoadTs = -1;
+  cdp.on('Page.loadEventFired', () => { lastLoadTs = Date.now(); });
+  const navigate = async (url, timeoutMs = 90000) => {
+    const before = lastLoadTs;
+    await cdp.send('Page.navigate', { url });
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (lastLoadTs > before) return true;
+      await sleep(150);
+    }
+    return false;
+  };
+  const stateOf = makeStateOf(js);
+  const { openList, closeList } = makeListTools({ js });
+  const saveShot = async (stage) => {
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    const file = path.join(SHOTS, `${SHOT_PREFIX}-${stage}.png`);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, Buffer.from(data, 'base64'));
+    return path.relative(ROOT, file);
+  };
+  return {
+    targetId,
+    cdp,
+    js,
+    navigate,
+    stateOf,
+    openList,
+    closeList,
+    waitIdle: makeWaitIdle(stateOf),
+    waitJob: makeWaitJob(stateOf),
+    clickItem: (kind, match) => clickItem({ js, openList }, kind, match),
+    saveShot,
+    activate: () => browserCdp.send('Target.activateTarget', { targetId }),
+    close: async () => {
+      await browserCdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      cdp.close();
+    },
+  };
+}
+
 // --- Кейсы -----------------------------------------------------------------
 
 const CASES = [
@@ -481,6 +543,185 @@ const CASES = [
         maxPct: job?.maxPct ?? null,
         file: file ? { name: file.name, size: file.size, uuidName: file.uuidName } : null,
         shot,
+      };
+    },
+  },
+
+  {
+    // T11.4. Очередь — глобальная (слот один на фон), переживает перезапуск
+    // service worker и отмену ожидающей задачи. Доказательства: состояния
+    // контролов двух вкладок, скриншоты, журнал (ring.boots растёт после сна SW).
+    id: 'queue_two_tabs',
+    title: 'T11.4: очередь из двух вкладок, отмена ожидающей, сон SW',
+    page: VIDEO,
+    async run(ctx) {
+      const {
+        stateOf, waitJob, clickItem, saveShot, filesAfter,
+        browserCdp, port, pageTargetId, openExtPage,
+      } = ctx;
+      const baseline = Date.now() - 1000;
+      const steps = {};
+
+      const ringOf = async () => {
+        const ext = await openExtPage();
+        try {
+          const ring = await readLogReport({ js: ext.js });
+          const count = (scope, event) => ring.entries.filter(
+            (e) => e.scope === scope && e.event === event,
+          ).length;
+          return {
+            boots: count('bg', 'boot'),
+            resumed: count('job', 'resumed'),
+            zombie: count('job', 'zombie'),
+            stalled: count('job', 'stalled'),
+            // Сэмплы ошибок: при провале кейса видно причину, не поднимая
+            // весь дамп журнала (firefox-matrix пишет их в report.ring).
+            errors: (ring.errors ?? []).slice(-8).map((e) => ({
+              scope: e.scope,
+              event: e.event,
+              jobId: e.data?.jobId ?? null,
+              stage: e.data?.stage ?? null,
+              progress: e.data?.progress ?? null,
+              code: e.data?.error?.code ?? null,
+              message: e.data?.error?.message ?? null,
+              details: e.data?.error?.details ?? null,
+            })),
+          };
+        } finally {
+          await ext.close();
+        }
+      };
+      steps.ringBefore = await ringOf();
+
+      // 1. Вкладка B (другое видео) готовится ПЕРВОЙ: загрузка YouTube и
+      // инициализация контролов — медленная часть сценария. Клик по видео
+      // на вкладке A идёт после: иначе загрузка второй вкладки обгоняла
+      // всю загрузку вкладки A, и очередь просто не успевала formedться.
+      const second = await makePageTab(browserCdp, port, ctx.downloadDir);
+      try {
+        await second.navigate(`https://www.youtube.com/watch?v=${SECOND}`);
+        steps.secondReady = await pollUntil(120000, async () => {
+          const href = String(await second.js('return location.href;').catch(() => '') ?? '');
+          if (/consent\.youtube\.com/.test(href)) {
+            await second.js(`
+              const button = [...document.querySelectorAll('button')]
+                .find((el) => /принять все|accept all/i.test(el.textContent ?? ''));
+              button?.click();
+              return button?.textContent?.trim() ?? null;
+            `).catch(() => null);
+            return undefined;
+          }
+          const block = await second.js(
+            `return Boolean(document.getElementById('broloader-actions'));`,
+          ).catch(() => null);
+          return block === true ? href : undefined;
+        }, { interval: 800 }) ?? null;
+
+        // 2. Вкладка A: видео 1080p занимает единственный слот. Наблюдение
+        // за jobA стартует параллельно: контрол выходит из done в idle
+        // через 4 с, и waitJob, запущенный позже, крутился бы впустую.
+        steps.videoClicked = await clickItem('video', '1080p');
+        steps.busy = await pollUntil(90000, async () => {
+          const v = await stateOf('video');
+          return v?.state === 'busy' ? v : undefined;
+        }, { interval: 300 }) ?? null;
+        steps.shotBusy = steps.busy ? await saveShot('queue-tab1-busy') : null;
+        const jobAWatch = waitJob('video', 900000);
+
+        // 3. Вкладка B: аудио встаёт в ту же очередь — задача вкладки A
+        // только что началась, слот занят.
+        await second.activate();
+        steps.audioClicked = await second.clickItem('audio', 'MP3 128');
+        steps.queued = await pollUntil(30000, async () => {
+          const v = await second.stateOf('audio');
+          return v?.state === 'queued' ? v : undefined;
+        }, { interval: 300 }) ?? null;
+        steps.shotQueued = steps.queued ? await second.saveShot('queue-tab2-queued') : null;
+        // Активная задача вкладки A не сдвинулась: слот один на весь фон.
+        steps.tab1StillBusy = (await stateOf('video'))?.state === 'busy';
+
+        // 4. Отмена ожидающей: клик по queued-триггеру второй вкладки снимает
+        // её из очереди и не трогает активную задачу первой.
+        await second.js(
+          `document.querySelector('[data-broloader="audio"] .broloader-trigger').click(); return true;`,
+        );
+        steps.cancelled = await pollUntil(20000, async () => {
+          const v = await second.stateOf('audio');
+          return v && v.state !== 'queued' ? v : undefined;
+        }, { interval: 300 }) ?? null;
+        steps.tab1StillBusyAfterCancel = (await stateOf('video'))?.state === 'busy';
+
+        // 5. Сон service worker при идущей задаче: SW снимают, фон просыпается
+        // на сообщении (offscreen/контрол) и продолжает с storage.session.
+        // Домен ServiceWorker (stopAll) headless-сборка не отдаёт (-32601),
+        // поэтому таргет SW закрывается напрямую — процесс гаснет, а следующий
+        // Message поднимает новый boot (считается по журнал: ring.boots).
+        const swTarget = async () => ((await browserCdp.send('Target.getTargets')).targetInfos ?? [])
+          .find((t) => t.type === 'service_worker' && t.url.startsWith('chrome-extension://'));
+        steps.swStop = await (async () => {
+          const target = await swTarget();
+          if (!target) return 'no-sw';
+          const closed = await browserCdp.send('Target.closeTarget', { targetId: target.targetId });
+          return closed?.success === true ? 'ok' : JSON.stringify(closed);
+        })().catch((error) => String(error?.message ?? error));
+        steps.swGone = await pollUntil(10000, async () => (
+          (await swTarget()) ? undefined : true
+        ), { interval: 300 }) === true;
+        await browserCdp.send('Target.activateTarget', { targetId: pageTargetId }).catch(() => {});
+        // Прогресс после пробуждения: мета обязана вырасти относительно
+        // снимка до сна (иначе «пробуждение» неотличимо от остановленной задачи).
+        steps.pctBefore = parsePct(steps.busy?.meta);
+        steps.progressAfterWake = await pollUntil(60000, async () => {
+          const v = await stateOf('video');
+          return v?.state === 'busy' && parsePct(v.meta) > steps.pctBefore ? v : undefined;
+        }, { interval: 500 }) ?? null;
+
+        // 6. Терминал активной задачи освобождает слот: очередь, поставленная
+        // второй вкладкой, стартует со свежим резолвом и доигрывает.
+        const jobA = await jobAWatch;
+        steps.jobA = {
+          state: jobA?.value?.state ?? null,
+          states: jobA?.states ?? null,
+          maxPct: jobA?.maxPct ?? null,
+        };
+        const jobBWatch = second.waitJob('audio', 300000);
+        steps.audioClicked2 = await second.clickItem('audio', 'MP3 128');
+        const jobB = await jobBWatch;
+        steps.jobB = {
+          state: jobB?.value?.state ?? null,
+          states: jobB?.states ?? null,
+          maxPct: jobB?.maxPct ?? null,
+        };
+        steps.ringAfter = await ringOf();
+      } finally {
+        await second.close().catch(() => {});
+      }
+
+      const files = await filesAfter(baseline, 120000);
+      const mp4 = pickFile(files, '1080p', 'mp4');
+      const mp3 = pickFile(files, 'MP3 128', 'mp3');
+      const probe = mp3 ? await ffprobeInfo(mp3.full) : null;
+      const stream = probe?.streams?.find((s) => s.type === 'audio') ?? null;
+
+      return {
+        ok: Boolean(steps.videoClicked) && Boolean(steps.busy)
+          && Boolean(steps.secondReady) && Boolean(steps.audioClicked)
+          && Boolean(steps.queued) && steps.tab1StillBusy === true
+          && Boolean(steps.cancelled) && steps.cancelled?.state !== 'queued'
+          && steps.tab1StillBusyAfterCancel === true
+          && steps.swStop === 'ok' && steps.swGone === true
+          && steps.jobA?.state === 'done' && steps.jobB?.state === 'done'
+          && Boolean(mp4) && Boolean(mp3) && stream?.codec === 'mp3'
+          && (steps.ringAfter?.boots ?? 0) > steps.ringBefore.boots
+          && (steps.ringAfter?.zombie ?? 0) === 0,
+        steps,
+        files: {
+          mp4: mp4 ? { name: mp4.name, size: mp4.size, uuidName: mp4.uuidName } : null,
+          mp3: mp3 ? { name: mp3.name, size: mp3.size, uuidName: mp3.uuidName } : null,
+        },
+        mp3Stream: stream
+          ? { codec: stream.codec, sampleRate: stream.sampleRate, channels: stream.channels }
+          : null,
       };
     },
   },
@@ -1148,6 +1389,11 @@ async function main() {
       clickItem: (kind, match) => clickItem({ js, openList }, kind, match),
       filesAfter: (baseline, timeoutMs) => filesAfter(downloadDir, baseline, timeoutMs),
       activateTarget: (targetId) => browserCdp.send('Target.activateTarget', { targetId }),
+      browserCdp,
+      port,
+      pageTargetId: pageTarget.id,
+      // Страница расширения для чтения кольца журнала (report_ring делает то же).
+      openExtPage: () => makePopupTab(browserCdp, port, facts.extId, pageTarget.id),
       downloadDir,
       facts,
       popup: null,

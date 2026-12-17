@@ -126,13 +126,21 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
 5. **Cancel** (click on a `busy` control / `CANCEL_JOB`): aborts the fetch and,
    in the save window, erases a complete download.
 6. **Watchdogs**: 25 s without progress logs `job.stalled` (dev journal).
+   A running job without a controller — a *zombie* restored from
+   `storage.session` whose pipeline died with the previous page instance — is
+   retired after a wider grace (60 s of silence): terminal `error` with code
+   `INTERRUPTED`, `job.zombie` in the journal, and the queue pumps on. Without
+   this the zombie would hold the only slot forever. The watchdog also starts
+   on restore (`loadJobs`), otherwise after an SW restart it never ticks.
 
 State lives in `storage.session` (snapshot key `jobs`), so a page reload or a
 sleeping service worker does not lose the job; on boot the queue is restored
 and `busy` controls re-attach. Firefox additionally arms `chrome.alarms`
-(15 s) while jobs run —
-[`src/background/keep-alive.js`](../src/background/keep-alive.js) — because
-the event page is unloaded on idle and would kill the pipelines.
+(15 s) while there is work — a running job *or a non-empty queue* — and the
+offscreen document closes 10 s after the queue drains
+([`src/background/keep-alive.js`](../src/background/keep-alive.js)): the
+event page is unloaded on idle and would kill the pipelines, and between two
+queued jobs the page must not sleep exactly when the queue asks for the slot.
 
 ## 4. Storage
 
