@@ -211,7 +211,7 @@ Formatting: base 1024, one decimal, `Intl.NumberFormat('ru-RU')`, suffix
 |---|---|---|
 | Max file size | 600 MiB (`TOO_BIG`) | `MAX_FILE_BYTES`, `shared/constants.js`; item flagged `tooBig`, job refuses |
 | Max MP3 duration | 2 h (`TOO_LONG`) | `MAX_MP3_DURATION_SEC`; the decoded stream lives in memory (≈ 0.34 МБ/s stereo float32, ≈ 2.5 ГБ peak — longer crashes the offscreen document). Flagged `tooLong`; re-checked inside `runMp3` as a second gate |
-| Parallel jobs | 2 (`TOO_MANY_JOBS`) | `MAX_PARALLEL_JOBS`, `background/jobs.js` — one video + one audio at most |
+| Concurrent jobs | 1 (`TOO_MANY_JOBS` past `MAX_QUEUED_JOBS` queued) | `MAX_RUNNING_JOBS`, `background/queue.js` — one job at a time, the rest queue FIFO |
 | Attempts per job | 5 | `MAX_ATTEMPTS`, `background/jobs.js` |
 
 - Media URL expired (`FORBIDDEN` = 403/410): **one fresh re-resolve**

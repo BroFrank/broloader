@@ -211,7 +211,7 @@
     "message": "not enough disk space for the file"
   },
   "errorBusy": {
-    "message": "this control is already downloading"
+    "message": "this control already has a job"
   },
   "stateLoading": {
     "message": "Loading formats…"
@@ -350,7 +350,7 @@
     "message": "Could not clear the log."
   },
   "errorTooManyJobs": {
-    "message": "Too many parallel downloads — wait for one to finish or cancel one."
+    "message": "Too many jobs — wait for one to finish or cancel one."
   },
   "popupDisclaimer": {
     "message": "Personal extension for downloading video and audio from YouTube. All data stays on this machine."

@@ -52,8 +52,12 @@ export const PLAYER_FAIL_CACHE_TTL_MS = 3 * 60 * 1000;
 // до первого байта загрузки (TOO_BIG) и помечают сверхлимитные пункты списка.
 export const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_AUDIO_BYTES = 1 * 1024 * 1024 * 1024;
-// Максимум параллельных задач (AGENTS.md §6.2): видео + аудио, не больше.
-export const MAX_PARALLEL_JOBS = 2;
+// Слот загрузки один (T11.1, AGENTS.md §6.2): видео и аудио не качаются
+// параллельно — вторая задача встаёт в FIFO-очередь и стартует после терминала
+// первой. Хвост очереди ограничен: сверх предела startJob отклоняется
+// TOO_MANY_JOBS.
+export const MAX_RUNNING_JOBS = 1;
+export const MAX_QUEUED_JOBS = 8;
 // MP3 декодируется целиком в память: Float32-стерео 44,1 кГц — ≈ 0,34 МБ в секунду.
 // Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData роняет offscreen
 // (разбор лога 10.12, пункт 6).

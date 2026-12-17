@@ -79,7 +79,7 @@ stage in `jobs.js` (the runner deliberately stops at 95). `jobs.js` saves the
 |---|---|---|
 | Duration | **2 h** (`MAX_MP3_DURATION_SEC`) | the *source* lives in memory: stereo Float32 44,1 кГц ≈ 0.34 МБ/s → ≈ 2.5 ГБ peak; longer crashes the offscreen document (log analysis 10.12). The output no longer adds to that (T9.5 — frames go to disk). Enforced twice: `startJob` refuses (`TOO_LONG`) and `runMp3` re-checks as a second gate |
 | File size | 600 MiB (`TOO_BIG`) | same shared limit as video; MP3 items are flagged `tooBig` when over |
-| Parallel jobs | 2 | `MAX_PARALLEL_JOBS` (shared with video) |
+| Concurrent jobs | 1 | `MAX_RUNNING_JOBS`, shared with video; the rest queue FIFO (`src/background/queue.js`) |
 | Memory | batch ≤ 1 МиБ кадров | the whole MP3 is never one `ArrayBuffer`/`Blob` (ADR-18) |
 
 The picker flags over-limit items `tooLong` / `tooBig` — they are dimmed in

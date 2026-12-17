@@ -1,7 +1,9 @@
 // Очередь задач: состояние в storage.session, прогресс в content script.
 // Сама работа идёт в offscreen (Chrome) или background page (Firefox).
+// Слот загрузки один (MAX_RUNNING_JOBS, T11.1): вторая задача встаёт в
+// FIFO-очередь (queue.js) и стартует после терминала первой.
 import { formatDataSize } from '../shared/bytes.js';
-import { DEFAULT_SITE_ID, MAX_AUDIO_BYTES, MAX_PARALLEL_JOBS, MAX_VIDEO_BYTES, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
+import { DEFAULT_SITE_ID, MAX_AUDIO_BYTES, MAX_RUNNING_JOBS, MAX_VIDEO_BYTES, MESSAGE, STORAGE_KEYS } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES, fromErrorPayload, toErrorPayload } from '../shared/errors.js';
 import { buildFilename } from '../shared/filename.js';
 import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
@@ -11,10 +13,17 @@ import { cancelDownload, saveFile } from './download.js';
 import { clearKeepAlive, syncKeepAlive } from './keep-alive.js';
 import { runMp3 } from './mp3.js';
 import { runFetch, runMux } from './mux.js';
+import { QUEUED_STATE, canEnqueue, isQueued, nextQueued, queuedCount } from './queue.js';
 import { getBackgroundSite } from './sites.js';
 import { pruneStaleStaging, removeStagedFile, stagedKeysForJob } from './staging.js';
 
-const ACTIVE_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
+// Состояния, в которых задача занимает слот загрузки (T11.1: слот один).
+// 'resolving' — от создания задачи (или взятия ждущей задачи со слотом в
+// pumpQueue) до первого байта загрузки.
+const RUNNING_STATES = new Set(['resolving', 'downloading', 'processing', 'saving']);
+// Живые задачи: выполняются или ждут слота. Их snapshot живёт в
+// storage.session и доезжает до UI через GET_JOBS (T11.1).
+const LIVE_STATES = new Set([...RUNNING_STATES, QUEUED_STATE]);
 const STALL_MS = 25000;
 const STALL_CHECK_MS = 10000;
 // Сетевой сбой конкретного потока: пробуем следующее меньшее качество,
@@ -80,6 +89,9 @@ function snapshot(job) {
     stage: job.stage ?? null,
     error: job.error ?? null,
     createdAt: job.createdAt,
+    // Порядок FIFO в очереди переживает сон SW: без sequence два восстановленных
+    // queued-задачи с одинаковым createdAt неопределённо перепутались бы.
+    sequence: job.sequence ?? null,
     tabId: job.tabId ?? null,
     downloadId: job.downloadId ?? null,
     blobUrl: job.blobUrl ?? null,
@@ -146,7 +158,7 @@ function scheduleSave() {
   if (!sessionSet || saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    const active = [...jobs.values()].filter((job) => ACTIVE_STATES.has(job.state));
+    const active = [...jobs.values()].filter((job) => LIVE_STATES.has(job.state));
     patchSession({ [STORAGE_KEYS.JOBS]: active.map(snapshot) }).catch(() => {});
   }, 400);
 }
@@ -165,7 +177,7 @@ async function flushSave() {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  const active = [...jobs.values()].filter((job) => ACTIVE_STATES.has(job.state));
+  const active = [...jobs.values()].filter((job) => LIVE_STATES.has(job.state));
   await patchSession({ [STORAGE_KEYS.JOBS]: active.map(snapshot) });
 }
 
@@ -176,7 +188,7 @@ async function loadJobs() {
     try {
       const stored = await sessionGet({ [STORAGE_KEYS.JOBS]: [] });
       for (const raw of stored?.[STORAGE_KEYS.JOBS] ?? []) {
-        if (!raw?.id || !ACTIVE_STATES.has(raw.state)) continue;
+        if (!raw?.id || !LIVE_STATES.has(raw.state)) continue;
         jobs.set(raw.id, {
           ...raw,
           // Задачи из старых сессий siteId не имеют: считаем youtube.
@@ -215,6 +227,10 @@ async function loadJobs() {
     } catch {
       // OPFS недоступен или каталог не читается — не фатально: задачи работают.
     }
+
+    // Очередь переживает сон service worker: восстановленным queued-задача
+    // получают слот, если он свободен (T11.1).
+    pumpQueue();
   })();
   return loadPromise;
 }
@@ -253,7 +269,9 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
 
   if (save) scheduleSave();
   if (emit) broadcast(job);
-  if (ACTIVE_STATES.has(job.state)) scheduleStallCheck();
+  // Сторож — только у выполняющихся: ждущая задача в очереди может ждать
+  // долго, это не «зависание» (T11.1).
+  if (RUNNING_STATES.has(job.state)) scheduleStallCheck();
   syncKeepAlive(hasDrivenJob());
 }
 
@@ -262,7 +280,7 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
 function checkStalled() {
   const now = Date.now();
   for (const job of jobs.values()) {
-    if (!ACTIVE_STATES.has(job.state)) continue;
+    if (!RUNNING_STATES.has(job.state)) continue;
     const lastAt = job.lastProgressAt ?? job.createdAt ?? now;
     const silentMs = now - lastAt;
     if (silentMs < STALL_MS) continue;
@@ -281,7 +299,7 @@ function checkStalled() {
       downloadId: job.downloadId ?? null,
     });
   }
-  if (activeCount() > 0) scheduleStallCheck();
+  if (runningCount() > 0) scheduleStallCheck();
 }
 
 function scheduleStallCheck() {
@@ -292,15 +310,15 @@ function scheduleStallCheck() {
   }, STALL_CHECK_MS);
 }
 
-function activeCount() {
-  return [...jobs.values()].filter((job) => ACTIVE_STATES.has(job.state)).length;
+function runningCount() {
+  return [...jobs.values()].filter((job) => RUNNING_STATES.has(job.state)).length;
 }
 
 // Задача «ведётся» этим экземпляром страницы, пока у неё есть живой контроллер.
 // Зомби, восстановленный из storage.session после выгрузки страницы (loadJobs),
 // контроллера не имеет: вести его некому, и будильник его не спасёт.
 export function isJobDriven(job) {
-  return ACTIVE_STATES.has(job?.state) && Boolean(job?.controller);
+  return RUNNING_STATES.has(job?.state) && Boolean(job?.controller);
 }
 
 function hasDrivenJob() {
@@ -342,7 +360,7 @@ function scheduleOffscreenClose() {
   if (isFirefox || !api.offscreen) return;
   clearTimeout(closeTimer);
   closeTimer = setTimeout(async () => {
-    if (activeCount() > 0) return;
+    if (runningCount() > 0) return;
     try {
       await api.offscreen.closeDocument();
     } catch {
@@ -643,9 +661,82 @@ async function runJob(job, option, videoOptions = []) {
     job.downloadId = null;
     void flushSave();
     scheduleOffscreenClose();
+    // Слот освободился: стартует следующая задача очереди (T11.1).
+    pumpQueue();
     setTimeout(() => {
       jobs.delete(job.id);
     }, 5000);
+  }
+}
+
+// Запуск следующей задачи из очереди (T11.1). Вызывается после каждого
+// терминала активной задачи (runJob/cancel/offscreen-ветки) и при
+// восстановлении очереди после сна service worker. Слот занимается
+// синхронно (state → 'resolving' до первого await), иначе два pump-вызова
+// могли бы стартовать две задачи. Зомби — восстановленная running-задача
+// без контроллера — слот занимает; их разбор отложен до T11.4.
+function pumpQueue() {
+  if (runningCount() >= MAX_RUNNING_JOBS) return;
+  const next = nextQueued(jobs.values());
+  if (!next) return;
+  updateJob(next, { state: 'resolving' });
+  void startQueued(next);
+}
+
+// Ожидавшая задача стартует со свежим плеером: ссылки за время ожидания
+// могли истечь, формат — исчезнуть или вырасти сверх лимита. Ошибка этой
+// задачи не блокирует очередь: она уходит в терминальный error, а pump
+// продолжается со следующей.
+async function startQueued(job) {
+  const site = siteFor(job.siteId);
+  try {
+    const player = await site.resolvePlayer(job.videoId, { force: true, tabId: job.tabId });
+    // Отмена могла придти во время резолва: из карты задачи уже нет.
+    if (jobs.get(job.id) !== job) return;
+    const options = site.buildFormatOptions(player);
+    const list = job.kind === 'video' ? options.video : options.audio;
+    const option = site.findOption(list, job.optionId);
+    if (!option) throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'формат исчез из списка');
+    job.title = player.title;
+    job.bytes = option.sizeBytes;
+    // Лимиты повторяются (T10.1/T10.2): за время ожидания player мог
+    // поменяться, а список в UI — устареть.
+    if (site.isTooBig(option.sizeBytes, job.kind)) {
+      const limitBytes = job.kind === 'audio' ? MAX_AUDIO_BYTES : MAX_VIDEO_BYTES;
+      throw new BroLoaderError(ERROR_CODES.TOO_BIG, `файл больше ${formatDataSize(limitBytes)}`);
+    }
+    if (job.kind === 'audio' && site.isMp3TooLong(option.durationSec)) {
+      throw new BroLoaderError(ERROR_CODES.TOO_LONG, 'длительность больше лимита MP3');
+    }
+    if (job.kind === 'video' && !option.muxed && (!option.video?.url || !option.audio?.url)) {
+      throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'нет пары потоков для склейки');
+    }
+    if (job.kind === 'audio' && !option.audio?.url) {
+      throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'в видео нет звука');
+    }
+    logInfo('job', 'queued_start', {
+      jobId: job.id,
+      kind: job.kind,
+      videoId: job.videoId,
+      option: optionLog(option),
+    });
+    await runJob(job, option, job.kind === 'video' ? options.video : []);
+  } catch (error) {
+    logErrorFrom('job', 'error', error, {
+      jobId: job.id,
+      kind: job.kind,
+      videoId: job.videoId,
+      optionId: job.optionId,
+      stage: job.stage ?? null,
+      bytes: job.bytes ?? null,
+      via: 'queue',
+    });
+    // Задача могла быть отменена во время резолва: в карте её уже нет.
+    if (jobs.get(job.id) === job) {
+      updateJob(job, { state: 'error', error: toErrorPayload(error) });
+    }
+  } finally {
+    pumpQueue();
   }
 }
 
@@ -662,25 +753,30 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип: ${kind}`);
   }
   for (const job of jobs.values()) {
-    if (ACTIVE_STATES.has(job.state) && job.videoId === videoId && job.kind === kind) {
+    // Занят и выполняющийся, и ожидающий: повторный выбор того же пункта
+    // того же контрола отклоняется, пока задача жива (T11.1).
+    if (LIVE_STATES.has(job.state) && job.videoId === videoId && job.kind === kind) {
       logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.BUSY, busyJobId: job.id });
-      throw new BroLoaderError(ERROR_CODES.BUSY, 'этот контрол уже занят загрузкой');
+      throw new BroLoaderError(ERROR_CODES.BUSY, 'этот контрол уже занят задачей');
     }
   }
-  // Лимит параллельных задач: считаем по всем задачам, а не только по тому
-  // же видео — два контрола одного видео плюс задача с другой вкладки
-  // не должны образовывать бесконечную очередь (AGENTS.md §6.2).
-  if (activeCount() >= MAX_PARALLEL_JOBS) {
+  // Слот загрузки один (T11.1): пока выполняется задача, новая встаёт в
+  // очередь; хвост ограничен MAX_QUEUED_JOBS, дальше — отказ TOO_MANY_JOBS.
+  // Считаем по всем задачам, а не только по тому же видео: контролы разных
+  // видео и вкладки не должны образовывать бесконечную очередь (AGENTS.md §6.2).
+  if (runningCount() >= MAX_RUNNING_JOBS && !canEnqueue(jobs.values())) {
+    const queued = queuedCount(jobs.values());
     logWarn('job', 'reject', {
       videoId,
       kind,
       id,
       code: ERROR_CODES.TOO_MANY_JOBS,
-      active: activeCount(),
+      running: runningCount(),
+      queued,
     });
     throw new BroLoaderError(
       ERROR_CODES.TOO_MANY_JOBS,
-      `уже качается ${activeCount()} ${activeCount() === 1 ? 'задача' : 'задач(и)'}`,
+      `очередь полна: выполняется ${runningCount()}, в очереди ${queued}`,
     );
   }
 
@@ -722,6 +818,20 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
   }
 
   sequence += 1;
+  // Слот перепроверяем после resolvePlayer (там await): два быстрых клика
+  // не должны оба увидеть пустой слот и запустить параллельную загрузку;
+  // хвост очереди мог заполниться пока ждали страницу.
+  const immediate = runningCount() < MAX_RUNNING_JOBS;
+  if (!immediate && !canEnqueue(jobs.values())) {
+    logWarn('job', 'reject', {
+      videoId,
+      kind,
+      id,
+      code: ERROR_CODES.TOO_MANY_JOBS,
+      queued: queuedCount(jobs.values()),
+    });
+    throw new BroLoaderError(ERROR_CODES.TOO_MANY_JOBS, 'очередь полна');
+  }
   const job = {
     id: `job-${Date.now()}-${sequence}`,
     siteId,
@@ -730,10 +840,11 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     kind,
     optionId: option.id,
     label: option.label,
-    state: 'resolving',
+    state: immediate ? 'resolving' : QUEUED_STATE,
     progress: 0,
     bytes: option.sizeBytes,
     createdAt: Date.now(),
+    sequence,
     tabId: Number.isInteger(tabId) ? tabId : null,
     controller: null,
     downloadId: null,
@@ -753,10 +864,25 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     sizeBytes: option.sizeBytes,
     tabId: job.tabId,
     client: player.client,
+    state: job.state,
+    queued: job.state === QUEUED_STATE ? queuedCount(jobs.values()) : null,
     option: optionLog(option),
   });
   jobs.set(job.id, job);
   scheduleSave();
+
+  if (job.state === QUEUED_STATE) {
+    // Слот занят: задача ждёт своей очереди. UI узнаёт о ней из ответа
+    // START_JOB (state) и из GET_JOBS; порядок старта — FIFO (queue.js).
+    logInfo('job', 'queued', {
+      jobId: job.id,
+      videoId,
+      kind,
+      optionId: option.id,
+      queued: queuedCount(jobs.values()),
+    });
+    return { jobId: job.id, bytes: option.sizeBytes, state: QUEUED_STATE };
+  }
   scheduleStallCheck();
 
   // Даём ответу START_JOB уйти в content script раньше первого прогресса.
@@ -764,7 +890,7 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     void runJob(job, option, kind === 'video' ? options.video : []);
   }, 0);
 
-  return { jobId: job.id, bytes: option.sizeBytes };
+  return { jobId: job.id, bytes: option.sizeBytes, state: job.state };
 }
 
 export async function resolveFormats(videoId, tabId = null, siteId = DEFAULT_SITE_ID) {
@@ -801,7 +927,8 @@ export async function getJobs(videoId, siteId = DEFAULT_SITE_ID) {
       (job) =>
         (job.siteId ?? DEFAULT_SITE_ID) === (siteId ?? DEFAULT_SITE_ID) &&
         job.videoId === videoId &&
-        ACTIVE_STATES.has(job.state),
+        // Ожидающие задачи доезжают до UI вместе с выполняющимися (T11.1).
+        LIVE_STATES.has(job.state),
     )
     .map((job) => ({
       jobId: job.id,
@@ -818,6 +945,17 @@ export async function cancelJob(jobId) {
   await loadJobs();
   const job = jobs.get(jobId);
   if (!job) return { cancelled: false };
+
+  // Отмена ожидающей задачи (T11.1): убираем её из очереди, активную не
+  // трогаем. Слот не освобождается, поэтому pump не нужен — следующая
+  // стартует после терминала текущей активной.
+  if (isQueued(job)) {
+    logInfo('job', 'queued_cancel', { jobId: job.id, kind: job.kind, videoId: job.videoId });
+    updateJob(job, { state: 'cancelled', progress: 0, error: null });
+    jobs.delete(jobId);
+    void flushSave();
+    return { cancelled: true };
+  }
 
   const pending = pendingTasks.get(jobId);
   if (pending) {
@@ -836,6 +974,9 @@ export async function cancelJob(jobId) {
   updateJob(job, { state: 'cancelled', progress: 0, error: null });
   jobs.delete(jobId);
   void flushSave();
+  // Обычно слот освобождает finally задачи (runJob) — но у зомби его нет:
+  // отмена здесь единственная точка, где он освобождается (T11.1).
+  pumpQueue();
   return { cancelled: true };
 }
 
@@ -868,7 +1009,10 @@ export async function handleOffscreenDone(payload) {
   // Файл уже готов, поэтому можно сразу сохранить его по данным из storage.
   await loadJobs();
   const job = jobs.get(payload?.jobId);
-  if (!job || !payload?.blobUrl || job.state === 'done' || job.state === 'error' || job.state === 'cancelled') {
+  // Живая задача — выполняющаяся (resume) либо терминальная/ожидающая: последним
+  // файл некому достаться — отозываем и удаляем (queued в offscreen не работал,
+  // так что это устаревшее сообщение прежнего экземпляра).
+  if (!job || !payload?.blobUrl || !LIVE_STATES.has(job.state)) {
     if (payload?.blobUrl) {
       sendMessageSafe({ type: MESSAGE.OFFSCREEN_REVOKE, payload: { url: payload.blobUrl } });
     }
@@ -925,6 +1069,8 @@ export async function handleOffscreenDone(payload) {
     job.downloadId = null;
     void flushSave();
     scheduleOffscreenClose();
+    // Слот освободился: стартует следующая задача очереди (T11.1).
+    pumpQueue();
   }
   return { resumed: true };
 }
@@ -950,13 +1096,16 @@ export async function handleOffscreenFailed(payload) {
       via: 'offscreen',
     });
     updateJob(job, { state: 'error', error: toErrorPayload(error) });
+    // Терминал в памяти этого экземпляра (runJob его не доигрывает):
+    // слот освободился — стартуем следующую задачу очереди (T11.1).
+    pumpQueue();
   }
   return { ignored: !job };
 }
 
-/** Сколько задач сейчас в активном состоянии — для записи bg.suspend. */
+/** Сколько задач выполняется сейчас (без очереди) — для записи bg.suspend. */
 export function activeJobCount() {
-  return activeCount();
+  return runningCount();
 }
 
 // Пульс будильника keep-alive. На живой странице — перепроверка (дёшево:

@@ -80,7 +80,7 @@ Events are named `<scope>.<event>`; the main scopes:
 | `popup` | `probe`, `probe_failed`, `report_downloaded`, `report_copied`, `logs_cleared`, `verbose`, `permissions_*`, `formats_failed` |
 | `innertube` | `visitor`, `visitor_failed`, `client_fail`, `muxed_topup`, `topup_fail` |
 | `player` | `cache_hit`, `cache_skip`, `resolved` |
-| `job` | `run`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `error` |
+| `job` | `run`, `queued`, `queued_start`, `queued_cancel`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `error` |
 | `net` / `fetch` | `chunk_retry`, `start`, `done` |
 | `mux` / `mp3` | `start`, `stream_done`, `done`, `decoded`, `task_failed` |
 | `save` | `start`, `complete`, `interrupted`, `no_id` |

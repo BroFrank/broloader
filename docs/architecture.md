@@ -94,12 +94,16 @@ Client chain and headers: AGENTS.md §8; the code is the source of truth
 ## 3. Job lifecycle
 
 [`src/background/jobs.js`](../src/background/jobs.js) owns the queue. States:
-`resolving → downloading → processing → saving → done | error | cancelled`.
+`queued → resolving → downloading → processing → saving → done | error |
+cancelled`. Exactly one job runs at a time (`MAX_RUNNING_JOBS = 1`); further
+`START_JOB` requests enqueue FIFO (cap `MAX_QUEUED_JOBS`, then `TOO_MANY_JOBS`;
+the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)).
 
 1. **Start** (`START_JOB`): the option must belong to the site and the media;
-   at most `MAX_PARALLEL_JOBS = 2` run at once (`TOO_MANY_JOBS`), one job per
-   kind. Limits are checked before any byte is fetched (`TOO_BIG` > 600 MiB,
-   `TOO_LONG` for MP3 over 2 h — items are dimmed, not hidden).
+   the slot is taken when the job leaves `queued` — a queued job re-resolves
+   the player with fresh links when it starts. Limits are checked before any
+   byte is fetched (`TOO_BIG` > 600 MiB, `TOO_LONG` for MP3 over 2 h — items
+   are dimmed, not hidden).
 2. **Resolve**: `resolvePlayer` through the tab (§2); on 403/410 one fresh
    re-resolve (`retryPlan`), then the error.
 3. **Work**:
