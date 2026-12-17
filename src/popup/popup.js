@@ -170,7 +170,10 @@ function applyJob(job) {
     if (job.optionId) select.value = job.optionId;
     select.disabled = true;
   }
-  showProgress(job.progress ?? 0);
+  // Ожидающая задача (T11.3): прогресса ещё нет — статус «В очереди»,
+  // селект заблокирован; переход на прогресс даст первое сообщение фона.
+  if (job.state === 'queued') setDownloadStatus(translate('stateQueued'), 'pending');
+  else showProgress(job.progress ?? 0);
 }
 
 function showProgress(progress) {
@@ -190,7 +193,12 @@ async function startFromSelect(kind, select) {
       { timeoutMs: 30000 },
     );
     currentJobs.set(kind, data?.jobId ?? null);
-    setDownloadStatus(translate('popupDownloadStarted'), 'pending');
+    // Слот был занят: задача встала в очередь (T11.1/T11.3). Терминал
+    // активной поднимёт её, и статус переключится на прогресс.
+    setDownloadStatus(
+      data?.state === 'queued' ? translate('stateQueued') : translate('popupDownloadStarted'),
+      'pending',
+    );
   } catch (error) {
     resetSelect(kind);
     setDownloadStatus(translate('popupDownloadError', [localizedError(error, kind)]), 'error');
@@ -222,6 +230,9 @@ api.runtime.onMessage.addListener((message) => {
     currentJobs.delete(payload.kind);
     resetSelect(payload.kind);
     setDownloadStatus(translate('popupDownloadCancelled'), 'muted');
+  } else if (payload.state === 'queued') {
+    // Ждущая задача (T11.3): без прогресс-бара, статус «В очереди».
+    setDownloadStatus(translate('stateQueued'), 'pending');
   } else {
     showProgress(payload.progress ?? 0);
   }

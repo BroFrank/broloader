@@ -55,6 +55,13 @@ language only (`getUiLanguage()`), rendered once at open.
   download; `JOB_PROGRESS` messages update the `role="status"` line while the
   popup is open (progress → «Готово» / error / «Отменено»). `GET_JOBS` restores
   an in-flight job when the popup is reopened.
+- Queue (T11.3): the download slot is single, so a job started while another
+  runs is queued (`START_JOB` answers `state: 'queued'`). The popup then shows
+  «В очереди» (`stateQueued`) and blocks the select of the waiting job, the
+  same way `GET_JOBS` restoration does; the first progress message after the
+  slot frees moves the status to progress. Error and cancellation of either
+  the running or the waiting job are reflected like any other terminal state
+  (`currentJobs` is keyed by kind, so the two selects never collide).
 - On an unsupported page (`example.com`, the YouTube home page, Shorts) the
   section stays hidden, the status says «not a watch page», and the rest of
   the popup works.

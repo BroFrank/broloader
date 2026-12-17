@@ -4,7 +4,10 @@
 // chrome.* отдаёт watch-страницу и форматы, clipboard пишёт в __previewCopied.
 // Покрывает ворота T3.6: fallback-скачивание, донат-экран (открыть/копировать/
 // QR/назад/Esc), клавиатура, ширины 320/360/400, светлая/тёмная тема,
-// отсутствие настроек в разметке. Запуск:
+// отсутствие настроек в разметке. T11.3 добавляет сценарий очереди:
+// «видео в слоте → аудио в очереди → отмена ожидающей → новая постановка в
+// очередь → reload → восстановление GET_JOBS → queued → прогресс → done».
+// Запуск:
 //   node tools/popup-preview-check.mjs [--binary /usr/bin/chromium] [--port 9435]
 //   [--report /tmp/opencode/popup-preview-check.json] [--keep-preview]
 // Скриншоты — dist/screenshots/ (в git не попадают). Выход 0/1 по ok.
@@ -229,16 +232,131 @@ try {
     audioHasNote: Boolean(downloads?.audio?.some((t) => /больше 1 ГБ/.test(t))),
   };
 
-  // Запуск MP3 128 из popup: select → change → «Готово» (заглушка стенда ~7 с).
-  await js(`
-    const audio = document.getElementById('audio-quality');
-    audio.value = 'mp3_128';
-    audio.dispatchEvent(new Event('change', { bubbles: true }));
+  // --- Ворота T11.3: очередь в popup ---
+  // Видео занимает единственный слот и стартует сразу; аудио, выбранное пока
+  // видео качается, встаёт в очередь: статус «В очереди», оба селекта
+  // заблокированы (заглушка стенда имитирует один слот и FIFO, как фон).
+  const pickOption = (selectId, value) => js(`
+    const select = document.getElementById('${selectId}');
+    select.value = '${value}';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   `);
-  const downloadDone = await pollUntil(25000, async () => {
-    const text = await js(`return document.getElementById('download-status')?.textContent?.trim() ?? '';`);
-    return /(Готово|Done)/.test(text) ? text : undefined;
+
+  await pickOption('video-quality', '720p');
+  await pickOption('audio-quality', 'mp3_128');
+  const queueState = await pollUntil(8000, async () => {
+    const state = await js(`
+      const status = document.getElementById('download-status')?.textContent?.trim() ?? '';
+      const video = document.getElementById('video-quality');
+      const audio = document.getElementById('audio-quality');
+      return {
+        status,
+        videoDisabled: video.disabled, videoValue: video.value,
+        audioDisabled: audio.disabled, audioValue: audio.value,
+      };
+    `);
+    return state && /(В очереди|Queued)/.test(state.status)
+      && state.audioDisabled && state.audioValue === 'mp3_128'
+      && state.videoDisabled && state.videoValue === '720p'
+      ? state
+      : undefined;
+  });
+  report.steps.queued = queueState ?? null;
+  await shot('t11.3-popup-queued.png');
+
+  // Отмена ожидающей задачи (её отменяют с контролов страницы — popup лишь
+  // отражает терминальный «cancelled»): статус «Отменена», селект разблокирован.
+  // Статус читаем сразу в том же прогоне: следующий тик видео перепишет его.
+  report.steps.queuedCancel = await js(`
+    let audioJobId = null;
+    for (const [jobId, meta] of globalThis.__previewJobs) {
+      if (meta.kind === 'audio') audioJobId = jobId;
+    }
+    const audio = document.getElementById('audio-quality');
+    const response = audioJobId
+      ? await new Promise((resolve) => {
+          globalThis.chrome.runtime.sendMessage(
+            { type: 'cancel_job', payload: { jobId: audioJobId } },
+            resolve,
+          );
+        })
+      : null;
+    return {
+      jobId: audioJobId,
+      cancelled: response?.data?.cancelled ?? null,
+      status: document.getElementById('download-status')?.textContent?.trim() ?? '',
+      audioDisabled: audio.disabled,
+      audioValue: audio.value,
+    };
+  `);
+
+  // Вторая постановка в очередь (уже после отмены) — для проверки восстановления.
+  await pickOption('audio-quality', 'mp3_320');
+
+  // Перезагрузка страницы: заглушка переживает её через sessionStorage, а
+  // popup восстанавливает активную и ожидающую задачи из GET_JOBS.
+  await pageCdp.send('Page.reload');
+  report.steps.restoredReady = await pollUntil(15000, async () => {
+    const count = await js(`return document.querySelectorAll('#site-list .popup__site').length;`);
+    return count > 0 ? count : undefined;
+  });
+  const restored = await pollUntil(15000, async () => {
+    const state = await js(`
+      const status = document.getElementById('download-status')?.textContent?.trim() ?? '';
+      const video = document.getElementById('video-quality');
+      const audio = document.getElementById('audio-quality');
+      return {
+        status,
+        videoDisabled: video.disabled, videoValue: video.value,
+        audioDisabled: audio.disabled, audioValue: audio.value,
+      };
+    `);
+    return state && /(В очереди|Queued)/.test(state.status)
+      && state.videoDisabled && state.videoValue === '720p'
+      && state.audioDisabled && state.audioValue === 'mp3_320'
+      ? state
+      : undefined;
+  });
+  report.steps.restored = restored ?? null;
+  await shot('t11.3-popup-restored.png');
+
+  // Переход queued → прогресс: терминал видео освобождает слот, ожидающая
+  // аудио-задача стартует (её первый прогресс переписывает статус).
+  const audioStarted = await pollUntil(40000, async () => {
+    const state = await js(`
+      const status = document.getElementById('download-status')?.textContent?.trim() ?? '';
+      const video = document.getElementById('video-quality');
+      const audio = document.getElementById('audio-quality');
+      return {
+        status,
+        videoDisabled: video.disabled,
+        audioDisabled: audio.disabled,
+      };
+    `);
+    return state && !state.videoDisabled && /(Загрузка|Downloading)/.test(state.status)
+      ? state
+      : undefined;
+  });
+  report.steps.audioStarted = audioStarted ?? null;
+
+  // Финал: обе задачи терминальны, статусы «Готово», селекты разблокированы.
+  const downloadDone = await pollUntil(40000, async () => {
+    const state = await js(`
+      const status = document.getElementById('download-status')?.textContent?.trim() ?? '';
+      const video = document.getElementById('video-quality');
+      const audio = document.getElementById('audio-quality');
+      return {
+        status,
+        videoDisabled: video.disabled, videoValue: video.value,
+        audioDisabled: audio.disabled, audioValue: audio.value,
+      };
+    `);
+    return state && /(Готово|Done)/.test(state.status)
+      && !state.videoDisabled && !state.audioDisabled
+      && state.videoValue === '' && state.audioValue === ''
+      ? state
+      : undefined;
   });
   report.steps.downloadDone = downloadDone ?? null;
   await shot('t3.6-popup-main.png');
@@ -374,12 +492,23 @@ try {
     return measure && measure.scrollWidth <= measure.innerWidth;
   }));
   const open = report.steps.donateOpen;
+  const queuedCancel = report.steps.queuedCancel;
   report.ok = Boolean(
     report.steps.ready > 0
     && downloads?.video?.length > 0 && downloads?.audio?.length > 0
     && report.steps.limitNotes.videoHasNote === true
     && report.steps.limitNotes.audioHasNote === false
-    && downloadDone
+    // T11.3: очередь в popup.
+    && report.steps.queued?.audioValue === 'mp3_128'
+    && report.steps.queued?.audioDisabled === true
+    && queuedCancel?.cancelled === true
+    && /(отменена|cancelled)/i.test(queuedCancel?.status ?? '')
+    && queuedCancel?.audioDisabled === false
+    && report.steps.restored?.audioValue === 'mp3_320'
+    && report.steps.restored?.audioDisabled === true
+    && report.steps.audioStarted && /(Загрузка|Downloading)/.test(report.steps.audioStarted.status)
+    && downloadDone?.status
+    && downloadDone?.videoValue === '' && downloadDone?.audioValue === ''
     && widthOk
     && open?.screenVisible === true && open.mainHidden === true && open.focus === 'donate-back'
     && open.wallets === WALLETS.length

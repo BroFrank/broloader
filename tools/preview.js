@@ -42,6 +42,7 @@ const stubScript = `
     const interval = setInterval(() => {
       progress = Math.min(100, progress + 7);
       if (meta) meta.progress = progress;
+      saveJobs();
       for (const listener of listeners) {
         listener({
           type: 'job_progress',
@@ -53,6 +54,7 @@ const stubScript = `
         jobs.delete(jobId);
         activeJobId = null;
         pumpQueue();
+        saveJobs();
       }
     }, 500);
     if (meta) meta.interval = interval;
@@ -72,6 +74,65 @@ const stubScript = `
     }
     startActive(next);
   }
+
+  // Персистентность очереди в sessionStorage (T11.3): перезагрузка страницы
+  // стенда не должна терять задачи — как storage.session в фоне, чтобы
+  // GET_JOBS отдавал popup'у восстановление активной и ожидающей задач.
+  const JOBS_STORE = 'broloader-preview-jobs';
+  globalThis.__previewJobs = jobs;
+
+  function saveJobs() {
+    try {
+      sessionStorage.setItem(JOBS_STORE, JSON.stringify({
+        active: activeJobId,
+        queue: queue.slice(),
+        jobs: [...jobs.entries()].map(([jobId, meta]) => ({
+          jobId,
+          kind: meta.kind,
+          label: meta.label,
+          optionId: meta.optionId,
+          bytes: meta.bytes ?? 0,
+          progress: meta.progress ?? 0,
+        })),
+      }));
+    } catch {
+      // sessionStorage недоступен — персистентность не случится, не фатально.
+    }
+  }
+
+  function hydrateJobs() {
+    let saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(JOBS_STORE) ?? 'null');
+    } catch {
+      saved = null;
+    }
+    if (!saved) return;
+    for (const entry of saved.jobs ?? []) {
+      jobs.set(entry.jobId, {
+        interval: null,
+        kind: entry.kind,
+        label: entry.label,
+        optionId: entry.optionId,
+        bytes: entry.bytes ?? 0,
+        progress: entry.progress ?? 0,
+      });
+    }
+    for (const jobId of saved.queue ?? []) queue.push(jobId);
+    // Выполнявшаяся задача продолжается с места остановки: слот по-прежнему
+    // один. Первый тик — с задержкой: восстановлению popup (GET_JOBS →
+    // «В очереди») нужно время показать очередь прежде строк прогресса (T11.3).
+    if (saved.active && jobs.has(saved.active)) {
+      activeJobId = saved.active;
+      const activeId = saved.active;
+      setTimeout(() => {
+        // Задача могла быть отменена в окне задержки — её не воскрешаем.
+        if (jobs.has(activeId)) startActive(activeId);
+      }, 800);
+    }
+  }
+
+  hydrateJobs();
 
   const VIDEO_PREVIEW = [
     // Сверхлимитный пункт для проверки пометки в списке (разбор лога 10.12, п. 6).
@@ -180,10 +241,12 @@ const stubScript = `
           });
           if (activeJobId) {
             queue.push(jobId);
+            saveJobs();
             reply({ jobId, bytes: fmt?.sizeBytes ?? 0, state: 'queued' });
             return;
           }
           startActive(jobId);
+          saveJobs();
           reply({ jobId, bytes: fmt?.sizeBytes ?? 0, state: 'resolving' });
           return;
         }
@@ -191,9 +254,18 @@ const stubScript = `
           const jobId = message.payload?.jobId;
           const meta = jobs.get(jobId);
           if (meta) {
-            if (jobId === activeJobId) {
-              clearInterval(meta.interval);
-              jobs.delete(jobId);
+            const isActive = jobId === activeJobId;
+            if (isActive) clearInterval(meta.interval);
+            jobs.delete(jobId);
+            // Терминальный «cancelled» фон рассылает, как cancelJob: контролы
+            // и popup выходят из busy/queued (T11.3).
+            for (const listener of listeners) {
+              listener({
+                type: 'job_progress',
+                payload: { jobId, kind: meta.kind, progress: 0, state: 'cancelled' },
+              });
+            }
+            if (isActive) {
               activeJobId = null;
               // Слот освободился — стартует следующая из очереди (T11.1).
               pumpQueue();
@@ -201,8 +273,8 @@ const stubScript = `
               // Отмена ожидающей: убираем из очереди, активную не трогаем.
               const index = queue.indexOf(jobId);
               if (index >= 0) queue.splice(index, 1);
-              jobs.delete(jobId);
             }
+            saveJobs();
           }
           reply({ cancelled: Boolean(meta) });
           return;
