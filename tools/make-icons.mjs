@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Генератор иконок расширения: PNG 16/32/48/128 из единственного источника
-// assets/logo/b2.png. Аналитического рисования больше нет — только ресайз
+// assets/logo/b5.png. Аналитического рисования больше нет — только ресайз
 // источника через sharp (dev-зависимость, в рантайм-бандл не попадает).
 import { mkdir, writeFile, access } from 'node:fs/promises';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const SRC = path.join(ROOT, 'assets', 'logo', 'b2.png');
+const SRC = path.join(ROOT, 'assets', 'logo', 'b5.png');
 const OUT_DIR = path.join(ROOT, 'icons');
 const SIZES = [16, 32, 48, 128];
 

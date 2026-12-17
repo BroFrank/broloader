@@ -41,10 +41,11 @@ Code: [`src/`](../src).
 
 ### ADR-10 (phase 6). Icons generated from a single source
 
-`assets/logo/b2.png` (512×512 RGBA) is the single source; `sharp` (a dev
+`assets/logo/b5.png` (512×512 RGBA) is the single source; `sharp` (a dev
 dependency only — never in the bundle) resizes it into `icons/16|32|48|128.png`
 via `npm run icons`. The old analytical arrow/gradient renderer in
-`tools/make-icons.mjs` was deleted.
+`tools/make-icons.mjs` was deleted. The source itself changed from `b2.png`
+to `b5.png` in phase 12 (T12.1) — new logo, same single-source contract.
 
 Code: [`tools/make-icons.mjs`](../tools/make-icons.mjs),
 [`assets/logo/README.md`](../assets/logo/README.md).

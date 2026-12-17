@@ -23,7 +23,7 @@ ESM). Node ≥ 20.
 | `npm run release:dry` | dry run: checks and gates for real, plan printed, nothing written or pushed |
 | `npm run test` | `node --test` unit tests |
 | `npm run preview` | local stand (`tools/preview.js`, port 8923) |
-| `npm run icons` | regenerate `icons/*.png` from `assets/logo/b2.png` |
+| `npm run icons` | regenerate `icons/*.png` from `assets/logo/b5.png` |
 | `npm run qr` | regenerate `assets/qr/*.svg` from the wallet addresses |
 
 `dist/` is a build artifact only — never edit it by hand, never commit it.
@@ -92,7 +92,7 @@ never reach the bundle.
 
 ## 6. Icons and QR
 
-- `assets/logo/b2.png` (512×512 RGBA) is the single icon source.
+- `assets/logo/b5.png` (512×512 RGBA) is the single icon source.
   `npm run icons` (`tools/make-icons.mjs`, dev dependency `sharp`) resizes it
   with lanczos3 into `icons/16|32|48|128.png`, transparency preserved. The
   old analytic renderer is gone (T5.2); `sharp` is dev-only.

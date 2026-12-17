@@ -55,7 +55,7 @@ npm run test            # node --test: юнит-тесты в test/
 npm run test:popup      # headless-прогон popup на превью-стенде (tools/popup-preview-check.mjs)
 npm run lint:firefox    # web-ext lint -s dist/firefox
 npm run preview         # tools/preview.js — макет контролов и popup в живой странице
-npm run icons           # icons/*.png из assets/logo/b2.png (tools/make-icons.mjs)
+npm run icons           # icons/*.png из assets/logo/b5.png (tools/make-icons.mjs)
 npm run qr              # assets/qr/*.svg из адресов кошельков (tools/make-qr.mjs)
 npm run release         # tools/release.mjs --major: ворота, версия, тег, GitHub Release
 npm run release:patch   # то же, патч-бамп
@@ -112,8 +112,8 @@ src/
   sites/youtube/{innertube,url,constants,preferences}.js
   vendor/lamejs/
 _locales/{ru,en}/messages.json
-icons/{16,32,48,128}.png             генерируются из assets/logo/b2.png
-assets/logo/b2.png                   источник иконок (512×512 RGBA)
+icons/{16,32,48,128}.png             генерируются из assets/logo/b5.png
+assets/logo/b5.png                   источник иконок (512×512 RGBA)
 assets/qr/{solana,bitcoin,ethereum}.svg   QR доната, локальные SVG
 tools/                               preview, measure-dom, firefox-check, firefox-matrix,
                                      chromium-final, popup-preview-check, make-icons,
@@ -373,7 +373,7 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 | Diag-ключи в release-локалях | `i18n.js` вшивает `_locales` в бандлы | `releaseLocalesPlugin` режет и вшитые таблицы (`filterDiagnosticKeys`) |
 | QR не декодируется | внешний сервис или искажённый масштаб | только локальные `assets/qr/*.svg`, перегенерация `npm run qr` |
 | Workflow «Version check» падает | тег ≠ `package.json` | версия и тег ставит только `/release`/`/release_patch` |
-| Иконки «поплыли» | правка `icons/` руками | источник — `assets/logo/b2.png`, перегенерация `npm run icons` |
+| Иконки «поплыли» | правка `icons/` руками | источник — `assets/logo/b5.png`, перегенерация `npm run icons` |
 
 ---
 

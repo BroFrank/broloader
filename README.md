@@ -62,7 +62,7 @@ npm run build        # dist/chrome and dist/firefox
 npm run build:release # release build: no logging or diagnostics
 npm run verify:release # release gate (tools/verify-release.mjs)
 npm run dev          # watch mode
-npm run icons        # regenerate icons/16..128.png from assets/logo/b2.png
+npm run icons        # regenerate icons/16..128.png from assets/logo/b5.png
 npm run qr           # regenerate assets/qr/*.svg from wallet addresses
 npm run lint:firefox # web-ext lint -s dist/firefox
 npm run test         # node --test: sizes and other pure functions

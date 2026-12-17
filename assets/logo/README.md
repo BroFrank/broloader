@@ -1,6 +1,6 @@
 # Logo source
 
-`b2.png` is the single source for the extension icons
+`b5.png` is the single source for the extension icons
 (`icons/16.png`, `icons/32.png`, `icons/48.png`, `icons/128.png`).
 
 - **Format:** PNG, 512×512, RGBA (transparent background), non-interlaced.
@@ -10,7 +10,7 @@
 
 ## Regenerating icons
 
-Replace `b2.png` with a new 512×512 PNG (keep the transparent background,
+Replace `b5.png` with a new 512×512 PNG (keep the transparent background,
 lowercase name, no spaces), then run:
 
 ```bash
