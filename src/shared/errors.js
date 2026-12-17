@@ -67,3 +67,17 @@ export function errorMessageKey(code) {
     .join('');
   return `error${suffix || 'Unknown'}`;
 }
+
+// Ключ локали с учётом типа файла: у TOO_BIG лимиты разные (видео — 2 ГиБ,
+// аудио — 1 ГиБ, T10.2), поэтому один общий ключ не годится — текст ошибки
+// обязан называть лимит своего типа. TOO_BIG показывают контролы и popup,
+// каждый знает свой kind; вызов без kind (диагностика) получает общий
+// ключ errorMessageKey — при отсутствии строки вызывающий показывает
+// сообщение самой ошибки.
+export function errorKeyFor(code, kind) {
+  if (code === ERROR_CODES.TOO_BIG) {
+    if (kind === 'video') return 'errorTooBigVideo';
+    if (kind === 'audio') return 'errorTooBigAudio';
+  }
+  return errorMessageKey(code);
+}

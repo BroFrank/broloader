@@ -16,9 +16,9 @@
 // (проверено пробой), поэтому KeyboardEvent рассылается на триггер — слушатель
 // на window (capture) ищет комбобокс по event.target, тот же путь, что у Esc.
 //
-// Длинное видео — op5iFWp0H1k (4 ч 15 мин, 15269 с): 1080p сверхлимит (tooBig),
-// MP3 сверхлимит длительности (tooLong, лимит 2 ч), самый мелкий свободный
-// пункт гоняется задачей — «прогресс, память, без таймаута».
+// Длинное видео — op5iFWp0H1k (4 ч 15 мин, 15269 с): 1080p сверхлимит видео
+// (tooBig, лимит 2 ГиБ), MP3 сверхлимит длительности (tooLong, лимит 2 ч),
+// самый мелкий свободный пункт гоняется задачей — «прогресс, память, без таймаута».
 //
 // Запуск:
 //   node tools/firefox-matrix.mjs [--binary /usr/bin/firefox]
@@ -829,7 +829,8 @@ const CASES = [
       await closeList('audio');
 
       const big = videoItems.find((i) => /1080p/.test(i.text)) ?? null;
-      const bigMarked = Boolean(big?.blocked) && /600/.test(big?.note ?? '');
+      // Подпись лимита видео — «больше 2 ГБ»/«over 2 GB» (T10.2); 600 — старый лимит.
+      const bigMarked = Boolean(big?.blocked) && /(?:2\s*(?:ГБ|GB)|600)/.test(big?.note ?? '');
       const audioBlocked = audioItems.length > 0
         && audioItems.every((i) => i.blocked && /2\s*(?:ч|h)\b/.test(i.note ?? ''));
 
@@ -874,7 +875,7 @@ const CASES = [
 
   {
     id: 'too_big',
-    title: 'Файл > 600 МБ: отказ с сообщением, без падения',
+    title: 'Файл сверх лимита видео (> 2 ГиБ): отказ с сообщением, без падения',
     page: LONG,
     async run(ctx) {
       const { js, stateOf, saveShot, closeList } = ctx;
@@ -891,7 +892,7 @@ const CASES = [
       await closeList('video');
       return {
         ok: Boolean(big) && clicked && err?.state === 'error'
-          && /600/.test(err?.title ?? '') && audio?.state === 'idle' && blockAlive === true,
+          && /(?:2\s*(?:ГБ|GB)|600)/.test(err?.title ?? '') && audio?.state === 'idle' && blockAlive === true,
         bigItem: big ? { text: big.text, note: big.note } : null,
         clicked,
         errorTitle: err?.title ?? null,

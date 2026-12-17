@@ -67,3 +67,39 @@ test('паритет ru/en: одинаковый набор ключей, неп
     );
   }
 });
+
+// Лимиты TOO_BIG по типу файла (T10.2): общий ключ itemTooBig/errorTooBig
+// с лимитом 600 МБ ушёл — у видео 2 ГБ, у аудио 1 ГБ, подписи раздельные.
+test('лимиты по типу файла: ключи «2 ГБ»/«1 ГБ» есть в обеих локалях', async () => {
+  const { errorKeyFor } = await import('../src/shared/errors.js');
+
+  const expected = [
+    ['ru', ruTable, {
+      errorTooBigVideo: 'файл больше 2 ГБ',
+      errorTooBigAudio: 'файл больше 1 ГБ',
+      itemTooBigVideo: 'больше 2 ГБ',
+      itemTooBigAudio: 'больше 1 ГБ',
+    }],
+    ['en', enTable, {
+      errorTooBigVideo: 'file exceeds the 2 GB limit',
+      errorTooBigAudio: 'file exceeds the 1 GB limit',
+      itemTooBigVideo: 'over 2 GB',
+      itemTooBigAudio: 'over 1 GB',
+    }],
+  ];
+  for (const [lang, table, entries] of expected) {
+    for (const [key, message] of Object.entries(entries)) {
+      assert.ok(table[key], `${lang}: нет ключа ${key}`);
+      assert.equal(table[key].message, message, `${lang}: текст ${key}`);
+    }
+    // Старых ключей с лимитом 600 МБ в локалях больше нет.
+    assert.ok(!table.errorTooBig, `${lang}: остался errorTooBig`);
+    assert.ok(!table.itemTooBig, `${lang}: остался itemTooBig`);
+  }
+
+  // Ключ ошибки TOO_BIG выбирается по типу файла; остальные коды — как были.
+  assert.equal(errorKeyFor('TOO_BIG', 'video'), 'errorTooBigVideo');
+  assert.equal(errorKeyFor('TOO_BIG', 'audio'), 'errorTooBigAudio');
+  assert.equal(errorKeyFor('TOO_LONG', 'audio'), 'errorTooLong');
+  assert.equal(errorKeyFor('NETWORK', 'video'), 'errorNetwork');
+});

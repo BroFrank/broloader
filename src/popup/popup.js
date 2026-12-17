@@ -4,7 +4,7 @@
 // #diagnostics-slot поверх этого модуля.
 import { formatDataSize } from '../shared/bytes.js';
 import { MESSAGE } from '../shared/constants.js';
-import { errorMessageKey } from '../shared/errors.js';
+import { errorKeyFor } from '../shared/errors.js';
 import { getMessage, getUiLanguage } from '../shared/i18n.js';
 import { initLogging, logInfo, logWarn } from '../shared/log.js';
 import { sendToBackground } from '../shared/messaging.js';
@@ -42,8 +42,9 @@ function formatSize(bytes) {
   });
 }
 
-function localizedError(error) {
-  const key = errorMessageKey(error?.code);
+function localizedError(error, kind) {
+  // TOO_BIG переводится по типу файла (видео 2 ГБ / аудио 1 ГБ, T10.2).
+  const key = errorKeyFor(error?.code, kind);
   // Пустой ключ (неизвестный код) — показываем текст самой ошибки.
   return getMessage(key) || error?.message || error?.code || translate('errorUnknown');
 }
@@ -126,7 +127,7 @@ let lastAudioOptions = [];
 
 // Пустой пункт-приглашение нужен, чтобы повторный выбор того же качества
 // снова запускал загрузку: change не срабатывает на то же самое значение.
-function fillSelect(select, options) {
+function fillSelect(select, options, kind) {
   if (!select) return;
   select.replaceChildren();
   const placeholder = document.createElement('option');
@@ -136,11 +137,12 @@ function fillSelect(select, options) {
   select.appendChild(placeholder);
   for (const option of options) {
     const item = document.createElement('option');
-    // Сверхлимитный пункт виден, но не выбирается: клик дал бы ошибку (разбор лога 10.12, п. 6).
+    // Сверхлимитный пункт виден, но не выбирается: клик дал бы ошибку
+    // (разбор лога 10.12, п. 6). Подпись лимита — по типу файла (T10.2).
     const blocked = Boolean(option.tooBig || option.tooLong);
     item.value = option.id;
     item.textContent = blocked
-      ? `${option.label} · ${formatSize(option.sizeBytes)} · ${translate(option.tooLong ? 'itemTooLong' : 'itemTooBig')}`
+      ? `${option.label} · ${formatSize(option.sizeBytes)} · ${translate(option.tooLong ? 'itemTooLong' : (kind === 'video' ? 'itemTooBigVideo' : 'itemTooBigAudio'))}`
       : `${option.label} · ${formatSize(option.sizeBytes)}`;
     item.disabled = blocked;
     select.appendChild(item);
@@ -191,7 +193,7 @@ async function startFromSelect(kind, select) {
     setDownloadStatus(translate('popupDownloadStarted'), 'pending');
   } catch (error) {
     resetSelect(kind);
-    setDownloadStatus(translate('popupDownloadError', [localizedError(error)]), 'error');
+    setDownloadStatus(translate('popupDownloadError', [localizedError(error, kind)]), 'error');
   }
 }
 
@@ -213,7 +215,7 @@ api.runtime.onMessage.addListener((message) => {
     currentJobs.delete(payload.kind);
     resetSelect(payload.kind);
     const reason = payload.error?.code
-      ? localizedError(payload.error)
+      ? localizedError(payload.error, payload.kind)
       : translate('errorUnknown');
     setDownloadStatus(translate('popupDownloadError', [reason]), 'error');
   } else if (payload.state === 'cancelled') {
@@ -258,8 +260,8 @@ async function initDownloads() {
     );
     lastVideoOptions = data?.video ?? [];
     lastAudioOptions = data?.audio ?? [];
-    fillSelect(videoSelect, lastVideoOptions);
-    fillSelect(audioSelect, lastAudioOptions);
+    fillSelect(videoSelect, lastVideoOptions, 'video');
+    fillSelect(audioSelect, lastAudioOptions, 'audio');
     // Видео без звука: объясняем, почему селект аудио пуст (фаза 6, матрица §6).
     setDownloadStatus(
       lastVideoOptions.length && !lastAudioOptions.length ? translate('errorNoAudio') : '',

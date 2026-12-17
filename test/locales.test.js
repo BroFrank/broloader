@@ -64,6 +64,8 @@ test('известные ключи: диагностика режется це�
     // Граница exact-списка: popupDownload* режется только точечно,
     // по префиксу popupDownload — нет.
     'popupDownloadStarting', 'popupDownloadStarted', 'popupDownloadDone',
+    // Подписи лимитов по типу файла (T10.2) — продукт, фильтр их не трогает.
+    'errorTooBigVideo', 'errorTooBigAudio', 'itemTooBigVideo', 'itemTooBigAudio',
   ];
 
   const filtered = filterDiagnosticKeys(ruTable);

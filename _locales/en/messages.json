@@ -165,14 +165,20 @@
   "errorNoFormats": {
     "message": "no suitable formats found"
   },
-  "errorTooBig": {
-    "message": "file exceeds the 600 MB limit"
+  "errorTooBigVideo": {
+    "message": "file exceeds the 2 GB limit"
+  },
+  "errorTooBigAudio": {
+    "message": "file exceeds the 1 GB limit"
   },
   "errorTooLong": {
     "message": "duration exceeds the MP3 limit"
   },
-  "itemTooBig": {
-    "message": "over 600 MB"
+  "itemTooBigVideo": {
+    "message": "over 2 GB"
+  },
+  "itemTooBigAudio": {
+    "message": "over 1 GB"
   },
   "itemTooLong": {
     "message": "over 2 h"

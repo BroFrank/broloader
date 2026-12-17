@@ -221,6 +221,14 @@ try {
   });
   report.steps.downloads = downloads;
 
+  // T10.2: сверхлимитный пункт подписан лимитом своего типа — у видео
+  // (заглушка стенда) это «больше 2 ГБ»; у аудио лимит «больше 1 ГБ» и
+  // сверхлимитных пунктов в заглушке нет вовсе.
+  report.steps.limitNotes = {
+    videoHasNote: Boolean(downloads?.video?.some((t) => /больше 2 ГБ/.test(t))),
+    audioHasNote: Boolean(downloads?.audio?.some((t) => /больше 1 ГБ/.test(t))),
+  };
+
   // Запуск MP3 128 из popup: select → change → «Готово» (заглушка стенда ~7 с).
   await js(`
     const audio = document.getElementById('audio-quality');
@@ -369,6 +377,8 @@ try {
   report.ok = Boolean(
     report.steps.ready > 0
     && downloads?.video?.length > 0 && downloads?.audio?.length > 0
+    && report.steps.limitNotes.videoHasNote === true
+    && report.steps.limitNotes.audioHasNote === false
     && downloadDone
     && widthOk
     && open?.screenVisible === true && open.mainHidden === true && open.focus === 'donate-back'

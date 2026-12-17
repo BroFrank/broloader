@@ -699,7 +699,8 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     throw new BroLoaderError(ERROR_CODES.NO_FORMATS, `нет пункта ${id}`);
   }
   // Лимит по типу файла (T10.1): видео — 2 ГиБ, аудио — 1 ГиБ. Сообщение и
-  // журнал содержат актуальный лимит; UI показывает текст по коду (errorTooBig).
+  // журнал содержат актуальный лимит; UI показывает текст по коду и типу
+  // файла (errorTooBigVideo/errorTooBigAudio, T10.2).
   if (site.isTooBig(option.sizeBytes, kind)) {
     const limitBytes = kind === 'audio' ? MAX_AUDIO_BYTES : MAX_VIDEO_BYTES;
     logWarn('job', 'reject', { videoId, kind, id, code: ERROR_CODES.TOO_BIG, sizeBytes: option.sizeBytes, limitBytes });

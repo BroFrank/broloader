@@ -4,7 +4,7 @@ import { api } from '../../../shared/platform.js';
 import { MESSAGE } from '../../../shared/constants.js';
 import { sendToBackground } from '../../../shared/messaging.js';
 import { formatDataSize } from '../../../shared/bytes.js';
-import { errorMessageKey } from '../../../shared/errors.js';
+import { errorKeyFor } from '../../../shared/errors.js';
 import { getMessage, getUiLanguage } from '../../../shared/i18n.js';
 import { logDebug, logInfo, logWarn } from '../../../shared/log.js';
 import { pickMode } from '../../../shared/mode.js';
@@ -74,8 +74,9 @@ function formatSize(bytes) {
   });
 }
 
-function localizedError(error) {
-  return translate(errorMessageKey(error?.code));
+function localizedError(error, kind) {
+  // TOO_BIG переводится по типу файла (видео 2 ГБ / аудио 1 ГБ, T10.2).
+  return translate(errorKeyFor(error?.code, kind));
 }
 
 function appendSvg(container, d, size) {
@@ -345,13 +346,16 @@ function createCombobox(kind) {
       label.textContent = `${fmt.label} · ${formatSize(fmt.sizeBytes)}`;
 
       item.append(check, label);
-      // Сверхлимитный пункт не прячем и не блокируем: подпись объясняет,
-      // а клик получит понятную ошибку от фона (разбор лога 10.12, пункт 6).
+      // Сверхлимитный пункт не прячем и не блокируем: подпись объясняет
+      // (лимит у видео и аудио свой — T10.2), а клик получит понятную
+      // ошибку от фона (разбор лога 10.12, пункт 6).
       if (fmt.tooBig || fmt.tooLong) {
         item.classList.add('broloader-item-blocked');
         const note = document.createElement('span');
         note.className = 'broloader-item-note';
-        note.textContent = translate(fmt.tooLong ? 'itemTooLong' : 'itemTooBig');
+        note.textContent = translate(fmt.tooLong
+          ? 'itemTooLong'
+          : (kind === 'video' ? 'itemTooBigVideo' : 'itemTooBigAudio'));
         item.appendChild(note);
       }
       item.addEventListener('click', () => selectAt(index));
@@ -423,7 +427,7 @@ function createCombobox(kind) {
           code: error?.code ?? null,
           message: error?.message ?? String(error),
         });
-        setState('error', { reason: localizedError(error) });
+        setState('error', { reason: localizedError(error, kind) });
       });
   }
 
@@ -439,7 +443,7 @@ function createCombobox(kind) {
       cb.currentJobId = null;
       cb.starting = false;
       const reason = data.error?.code
-        ? translate(errorMessageKey(data.error.code))
+        ? translate(errorKeyFor(data.error.code, kind))
         : translate('errorUnknown');
       logWarn('ui', 'job_error', {
         kind,

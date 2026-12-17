@@ -165,14 +165,20 @@
   "errorNoFormats": {
     "message": "подходящие форматы не найдены"
   },
-  "errorTooBig": {
-    "message": "файл больше 600 МБ"
+  "errorTooBigVideo": {
+    "message": "файл больше 2 ГБ"
+  },
+  "errorTooBigAudio": {
+    "message": "файл больше 1 ГБ"
   },
   "errorTooLong": {
     "message": "длительность больше лимита MP3"
   },
-  "itemTooBig": {
-    "message": "больше 600 МБ"
+  "itemTooBigVideo": {
+    "message": "больше 2 ГБ"
+  },
+  "itemTooBigAudio": {
+    "message": "больше 1 ГБ"
   },
   "itemTooLong": {
     "message": "длиннее 2 ч"
