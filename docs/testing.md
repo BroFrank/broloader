@@ -1,6 +1,6 @@
 # Testing
 
-> **Status:** current (phase 6, T6.3, 2026-12-15). Code: `test/`, `tools/`,
+> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `test/`, `tools/`,
 > `build.mjs`. The checklists are `AGENTS.md` §11–§12 (Russian); the code and
 > the runs are the source of truth.
 
@@ -10,7 +10,7 @@ test artifacts never go into git.
 
 ## 1. Unit tests — `npm test`
 
-`node --test` over `test/*.js` (23 files, 150+ tests). No DOM, no browser:
+`node --test` over `test/*.js` (28 files, 220+ tests). No DOM, no browser:
 pure logic and module boundaries. Coverage highlights:
 
 | Area | Tests |
@@ -18,9 +18,11 @@ pure logic and module boundaries. Coverage highlights:
 | formats, picker, sizes, filenames, bytes | `formats`, `picker`, `mp3`, `filename`, `bytes`, `progress`, `mode` |
 | site registry and boundary | `sites` (no direct `sites/youtube/*` imports from the core, adapter contracts, match patterns vs manifest), `site-youtube`, `url`, `preferences` |
 | network layer | `innertube`, `fetch-file`, `keep-alive`, `messaging`, `permissions` (+`-noapi`) |
-| media | `mux` (mp4box fixtures) |
+| jobs | `jobs` (states, retries, fallback), `jobs-queue` (FIFO policy, one running slot, tail limit) |
+| media | `mux` (mp4box fixtures), `staging` (OPFS write/read/cleanup on every outcome) |
 | logging and locales | `log`, `log-noop` (alias parity), `locales` (ru/en parity, release filter) |
 | i18n and wallets | `i18n`, `wallets` (canonical addresses, QR SVG validity) |
+| release plumbing | `package`, `release` |
 
 ## 2. Preview stand — `npm run preview`
 
@@ -63,6 +65,18 @@ keyDown → char → keyUp with an activated target.
   encoding, diagnostics (probe, report, ring), `ui.anchor_missing` sentinel.
   Partial runs (`--only`) report a global `ok: false` when a case they don't
   include (e.g. `report_ring`) is missing — that is expected, not a failure.
+- **`tools/staging-check.mjs`** — the staging lifecycle in the real browsers
+  (`--browser all|chromium|firefox`): a big video (staging grows during the
+  fetch and empties after `done`), a cancel mid-download, a page reload mid-
+  download and a media error — on every outcome the staged file is gone and
+  nothing is left in the downloads list. The OPFS directory is read from a
+  context of the same extension origin (a popup tab in Chromium, `popup.html`
+  in Firefox). `node tools/staging-check.mjs`.
+- **`tools/opfs-spike.mjs`** — the T9.2 spike behind ADR-18: OPFS in the real
+  contexts (offscreen + service worker on Chromium, extension page +
+  background page on Firefox), a 120 MiB write in 1 MiB chunks with timing and
+  heap deltas, read-back, `createSyncAccessHandle` availability and streaming
+  through a `blob:` URL. Run once to decide, kept as evidence.
 - **`tools/measure-dom.js`** — prints a snippet to paste into the DevTools
   console of a live watch page (no automation dependency): anchor, `free`,
   `total`, `wrapped`, `portalInBody`, `likeHeight`/`pillHeight`/`heightDelta`
@@ -99,9 +113,12 @@ journal never having been built.
 
 The checklist every product change should walk through: cold load and SPA
 transitions; portal open/close (Esc, outside click); pick → download →
-progress → cancel → retry; MP4 1080p and MP3 192 verified with `ffprobe`
+progress → cancel → retry; the queue (a second pick waits its slot, starts
+after the first terminal, cancel of a waiting job leaves the running one
+alone); MP4 1080p and MP3 192 verified with `ffprobe`
 (±3 % of the labelled size); light/dark themes at 100 %/125 % scale; no-audio,
-live and private videos; reload during MP3 encoding; Firefox host permissions;
+live and private videos; reload during MP3 encoding; staging cleaned on every
+outcome (`tools/staging-check.mjs`); Firefox host permissions;
 diagnostics (`ui.anchor_missing`, popup probe, report without URLs with
 queries, tokens or titles).
 

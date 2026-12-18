@@ -1,6 +1,7 @@
 # MP3 — Transcode Pipeline
 
-> **Status:** current (phase 9, T9.5, 2026-12-16; formerly phase 6, T6.2). Code:
+> **Status:** current (phase 13, T13.1, 2026-12-18; formerly phase 9, T9.5).
+> Code:
 > [`src/background/mp3.js`](../../src/background/mp3.js) (pipeline; pure
 > helpers `floatTo16`, `resampleChannel`, `getStereoChannels`, `encodeMp3` are
 > unit-tested), transport in
@@ -78,12 +79,12 @@ stage in `jobs.js` (the runner deliberately stops at 95). `jobs.js` saves the
 | Limit | Value | Why / where |
 |---|---|---|
 | Duration | **2 h** (`MAX_MP3_DURATION_SEC`) | the *source* lives in memory: stereo Float32 44,1 кГц ≈ 0.34 МБ/s → ≈ 2.5 ГБ peak; longer crashes the offscreen document (log analysis 10.12). The output no longer adds to that (T9.5 — frames go to disk). Enforced twice: `startJob` refuses (`TOO_LONG`) and `runMp3` re-checks as a second gate |
-| File size | 600 MiB (`TOO_BIG`) | same shared limit as video; MP3 items are flagged `tooBig` when over |
+| File size | 1 GiB (`MAX_AUDIO_BYTES`) | its own audio limit (video: 2 GiB); MP3 items are flagged `tooBig` when over |
 | Concurrent jobs | 1 | `MAX_RUNNING_JOBS`, shared with video; the rest queue FIFO (`src/background/queue.js`) |
 | Memory | batch ≤ 1 МиБ кадров | the whole MP3 is never one `ArrayBuffer`/`Blob` (ADR-18) |
 
-The picker flags over-limit items `tooLong` / `tooBig` — they are dimmed in
-the list, not hidden, so the user sees *why* the item is dimmed. The limit is
+The picker flags over-limit items `tooLong` / `tooBig` — they are listed with a
+note, not hidden, so the user sees *why* the item is flagged. The limit is
 computed from the **source duration**, since decoding is bounded by the
 source, not the MP3 bitrate.
 

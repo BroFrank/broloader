@@ -1,6 +1,6 @@
 # Popup
 
-> **Status:** current (phase 6, T6.3, 2026-12-15). Code: `src/popup/`
+> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `src/popup/`
 > (`popup.html`, `popup.js` release entry, `popup-dev.js` dev entry,
 > `donate.js`, `diagnostics.js`, `popup.css`). The Russian summary is the
 > popup block of `TASKS.md` phase 3; the code is the source of truth.

@@ -15,11 +15,11 @@
 - **видео** — качества `1080p`, `720p`, `480p`, `360p`, `240p`, в каждом пункте указан размер файла;
 - **аудио** — `MP3 320`, `MP3 192`, `MP3 128` (высокое качество сверху), в каждом пункте указан размер файла.
 
-Выбор пункта **сразу запускает скачивание**. Контролы встраиваются в штатный блок действий под плеером, слева от кнопок «нравится/поделиться», и выглядят как нативные «пилюли» YouTube. Во время работы контрол показывает прогресс, по завершении — «Готово», при ошибке — причину.
+Выбор пункта **сразу запускает скачивание**; если слот занят — задача встаёт в FIFO-очередь («В очереди») и стартует автоматически после терминала текущей. Контролы встраиваются в штатный блок действий под плеером, слева от кнопок «нравится/поделиться», и выглядят как нативные «пилюли» YouTube. Во время работы контрол показывает прогресс, по завершении — «Готово», при ошибке — причину.
 
 Целевые браузеры: **Brave** (Chromium) и **Firefox**. Язык интерфейса — русский (второй — английский); язык берётся из браузера.
 
-Статус: **реализация** (версия `0.8.1`). Мультисайтовый рефакторинг завершён: YouTube — первый сайт в `src/sites/youtube/`, ядро (фон, контент, popup) знает о нём только через реестр сайтов и адаптеры. Архитектура готова к добавлению других сайтов — контракт в `docs/sites/adding-a-site.md`. Задачи — в `TASKS.md`, решения — в `docs/decisions.md`, история версий — в `docs/releases/`.
+Статус: **реализация** (версия `1.0.0`). Мультисайтовый рефакторинг завершён: YouTube — первый сайт в `src/sites/youtube/`, ядро (фон, контент, popup) знает о нём только через реестр сайтов и адаптеры. Архитектура готова к добавлению других сайтов — контракт в `docs/sites/adding-a-site.md`. Одновременно качается **одна задача** (остальные — в очереди), лимиты — видео **2 ГиБ** / аудио **1 ГиБ**, результат пишется на диск через staging (OPFS, ADR-18). Задачи — в `TASKS.md`, решения — в `docs/decisions.md`, история версий — в `docs/releases/`.
 
 ---
 
@@ -62,6 +62,7 @@ npm run release:patch   # то же, патч-бамп
 npm run release:dry     # то же, --dry-run: план без записи и push
 node tools/firefox-check.mjs --binary firefox-esr --label esr   # прогон dist/firefox в Firefox
 node tools/chromium-final.mjs                                     # прогон dist/chrome в Brave/Chromium
+node tools/staging-check.mjs                                      # staging: зачистка временных файлов на всех исходах задачи
 ```
 
 - `npm run build` — **dev-сборка**: журнал и диагностика включены.
@@ -99,7 +100,7 @@ AGENTS.md  TASKS.md  CHANGELOG.md  package.json  build.mjs  .gitignore
 .opencode/commands/{release,release_patch}.md
 manifests/{base,chrome,firefox}.json
 src/
-  background/{app,index,index-dev,jobs,download,fetch-file,mux,mp3,keep-alive,log-store,sites}.js
+  background/{app,index,index-dev,jobs,queue,staging,download,fetch-file,mux,mp3,keep-alive,log-store,sites}.js
   content/{index,sites}.js           entry + реестр контентных адаптеров
   offscreen/{offscreen.html,offscreen.js}
   popup/{popup.html,popup.css,popup.js,popup-dev.js,donate.js,diagnostics.js}
@@ -116,8 +117,9 @@ icons/{16,32,48,128}.png             генерируются из assets/logo/b
 assets/logo/b5.png                   источник иконок (512×512 RGBA)
 assets/qr/{solana,bitcoin,ethereum}.svg   QR доната, локальные SVG
 tools/                               preview, measure-dom, firefox-check, firefox-matrix,
-                                     chromium-final, popup-preview-check, make-icons,
-                                     make-qr, verify-release, changelog, package, release
+                                     chromium-final, popup-preview-check, staging-check,
+                                     opfs-spike, make-icons, make-qr, verify-release,
+                                     changelog, package, release
 test/                                node --test юнит-тесты
 docs/                                документация (English); индекс — docs/README.md;
                                      releases/ — архив версий
@@ -171,11 +173,12 @@ docs/                                документация (English); инд�
 | `idle` | по умолчанию | иконка + размер (если влезает) + шеврон |
 | `open` | клик / Enter / Space | шеврон повёрнут, список открыт, активный пункт подсвечен |
 | `busy` | выбран пункт | вместо размера «42 %», тонкий прогресс-бар, `aria-busy="true"`; клик отменяет загрузку |
+| `queued` | выбран пункт при занятом слоте | «В очереди», без прогресс-бара; клик/Enter/Space отменяет задачу из очереди; переход в `busy` — по первому прогрессу после взятия слота |
 | `done` | загрузка завершена | «Готово ✓» на 4 с (в компактном режиме — только `✓`), затем `idle` с запомненным качеством |
 | `error` | сбой | «Ошибка» красным, tooltip с причиной, клик открывает список для повтора |
 | `unavailable` | видео нельзя скачать | контрол неактивен, tooltip с причиной (`LOGIN_REQUIRED`, `UNPLAYABLE`…) |
 
-Правила: выбор пункта **сразу** запускает скачивание (отдельной кнопки «Скачать» нет); пока идёт загрузка этого контрола, список не открывается; второй контрол работает (максимум 2 параллельные задачи); состояние задачи живёт в фоне (`storage.session`), UI лишь отображает его.
+Правила: выбор пункта **сразу** запускает скачивание (отдельной кнопки «Скачать» нет); пока идёт загрузка контрола, его список не открывается. Слот один (`MAX_RUNNING_JOBS = 1`): пока активна задача, выбор во втором контроле ставит её в FIFO-очередь (`queued`, `MAX_QUEUED_JOBS = 8`, сверх предела — `TOO_MANY_JOBS`); очередь стартует автоматически после терминала активной задачи, отмена ожидающей активную не трогает. Состояния задач (включая очередь) живут в фоне (`storage.session`), UI лишь отображает их.
 
 Портал списка обязателен: `ytd-menu-renderer` имеет `overflow: hidden auto`, поэтому список рендерится в `document.body` (`#broloader-portal`, `position: fixed`, `z-index` максимальный, непрозрачный фон), координаты — от `trigger.getBoundingClientRect()`, пересчёт на `scroll` (capture) и `resize`, закрытие по клику вне и `Esc`.
 
@@ -184,6 +187,7 @@ docs/                                документация (English); инд�
 - Видео: только доступные высоты ≤ 1080, по убыванию: `1080p · 118 МБ`, `720p · 52 МБ`, `480p · 33 МБ`, `360p · 20 МБ`, `240p · 10 МБ`.
 - Аудио: по убыванию качества, как видео: `MP3 320 · 8,9 МБ`, `MP3 192 · 5,4 МБ`, `MP3 128 · 3,6 МБ`. По умолчанию — `mp3_192`.
 - Активный пункт помечен `✓`, `aria-selected="true"`; недоступный формат не показывается (список строится из ответа, а не из констант).
+- Сверхлимитные пункты видны, но помечены и по клику получают понятную ошибку: видео > 2 ГиБ / аудио > 1 ГиБ — подпись «больше 2 ГБ»/«больше 1 ГБ» (`itemTooBigVideo`/`itemTooBigAudio`), MP3 длиннее 2 ч — «длиннее 2 ч» (`itemTooLong`); ошибка `TOO_BIG` говорит лимит своего типа (`errorKeyFor(code, kind)`).
 
 Клавиатура: `Enter`/`Space` — открыть, `ArrowUp`/`ArrowDown`/`Home`/`End` — навигация (через `aria-activedescendant`), `Enter`/`Space` — выбрать и запустить, `Esc`/клик вне — закрыть с возвратом фокуса, `Tab` — закрыть. `Space` гасится в capture-фазе. Фокус-ринг видимый, `aria-label` содержит назначение и размер.
 
@@ -198,7 +202,7 @@ docs/                                документация (English); инд�
 - `#screen-main`: шапка (логотип + имя), описание проекта, список поддерживаемых сайтов из `SITES` (название + локализованный статус), секция запасного скачивания (только на поддерживаемой странице), секция permissions, кнопка «Поддержать проект», версия, дисклеймер, пустой `#diagnostics-slot`.
 - `#donate-screen` (`popup/donate.js`): кошельки из `WALLETS` — название, усечённый адрес (полный в `title` и буфер обмена), «Копировать» (`navigator.clipboard.writeText`, статус `role="status"` ≈2,5 с), «Показать QR» (локальный `qr/*.svg`, максимум один открыт), «Назад»/`Esc` — возврат на старт с фокусом на кнопку доната.
 
-Правила: сайт и медиа-идентификатор определяются через реестр (`getSiteForUrl` + `parsePage`); в сообщения фона добавляется `siteId`; на чужой странице секция скачивания скрыта, остальное работает. Диагностика (`popup/diagnostics.js`: пинг, probe, отчёт, копирование, очистка, подробный журнал) монтируется **только dev-entry** — в release `#diagnostics-slot` пуст. Все тексты — через `data-i18n`; ни `innerHTML`, ни `alert`/`confirm`/`prompt`.
+Правила: сайт и медиа-идентификатор определяются через реестр (`getSiteForUrl` + `parsePage`); в сообщения фона добавляется `siteId`; на чужой странице секция скачивания скрыта, остальное работает. Задача, запущенная при занятом слоте, получает `state: 'queued'` — статус «В очереди» и заблокированный селект; `GET_JOBS` восстанавливает и активную, и ожидающую задачу. Диагностика (`popup/diagnostics.js`: пинг, probe, отчёт, копирование, очистка, подробный журнал) монтируется **только dev-entry** — в release `#diagnostics-slot` пуст. Все тексты — через `data-i18n`; ни `innerHTML`, ни `alert`/`confirm`/`prompt`.
 
 Детали — `docs/ui/popup.md`.
 
@@ -238,6 +242,7 @@ ytd-watch-metadata
 - Цепочка клиентов `VISIONOS → IOS → ANDROID`; первый успешный ответ кэшировать в `storage.session` по `videoId`. `VISIONOS` требует `visitorData` и заголовки `X-YouTube-Client-Name/Version`, `X-Goog-Visitor-Id`, `X-Goog-Api-Format-Version`; `visitorData`/`INNERTUBE_API_KEY` — из `ytcfg` на `https://www.youtube.com/`. Cookies не используются.
 - Обязательные поля: `context.client`, `videoId`, `contentCheckOk: true`, `racyCheckOk: true`.
 - URL не модифицировать. При 403/410 — один повторный резолв, затем ошибка.
+- Взятие ждущей задачи со слотом — повторный force-резолв плеера (свежие ссылки, кэш пропускается); ошибка одной задачи очереди не блокирует остальные.
 - Медиа-запросы (Range, чанки по 1 МиБ) — из контекста расширения (host_permissions снимает CORS). Content script медиа не качает.
 - Сетевой сбой чанка — повтор с backoff; при провале видео-потока пробуется следующий меньший формат (`job.fallback`).
 - Если выигравший клиент не отдал muxed, itag 18 добирается у следующего (`innertube.muxed_topup`; у ANDROID — без Range).
@@ -248,8 +253,9 @@ ytd-watch-metadata
 
 Детали — `docs/media/mp4-mux.md`, `docs/media/mp3.md`; эталонные размеры — `docs/sites/youtube.md` (§7).
 
-- **Видео** (только MP4, ≤ 1080p): `avc1` (приоритет) иначе `av01` + аудио `mp4a` (itag 140). Склейка `mp4box.js` в offscreen, **без перекодирования**, faststart. Быстрый путь/fallback — muxed itag 18. Лимит файла 600 МБ; весь файл в `ArrayBuffer` не держать — чанки 1 МиБ + `Blob`-части.
-- **Аудио** (MP3 128/192/320, по умолчанию 192): источник itag 140, резерв 251. `decodeAudioData` → `lamejs` → Blob, приведение к 44,1 кГц/стерео. Никакого ffmpeg.wasm. Лимит 2 ч.
+- **Видео** (только MP4, ≤ 1080p): `avc1` (приоритет) иначе `av01` + аудио `mp4a` (itag 140). Склейка `mp4box.js` в offscreen, **без перекодирования**, faststart. Быстрый путь/fallback — muxed itag 18. Лимит **2 ГиБ** (`MAX_VIDEO_BYTES`). Результат пишется на диск через staging (`src/background/staging.js`, OPFS, ADR-18): чанки 1 МиБ уходят в staged-файл сразу, весь файл в `ArrayBuffer`/`Blob` не поднимается.
+- **Аудио** (MP3 128/192/320, по умолчанию 192): источник itag 140, резерв 251. `decodeAudioData` → `lamejs` → staged-файл на диск (ADR-18), приведение к 44,1 кГц/стерео. Никакого ffmpeg.wasm. Лимиты: **1 ГиБ** (`MAX_AUDIO_BYTES`) и 2 ч (`MAX_MP3_DURATION_SEC` — в памяти живёт декодированный источник).
+- **Очередь**: слот один (`MAX_RUNNING_JOBS = 1`), остальные задачи — состояние `queued` в той же карте задач и в том же snapshot `storage.session`; FIFO-логика — `src/background/queue.js` (чистая), механика pump — `background/jobs.js`. Хвост ограничен `MAX_QUEUED_JOBS = 8` (дальше `TOO_MANY_JOBS`).
 - **Размеры**: один хелпер `shared/bytes.js` — база 1024, один десятичный знак, `Intl.NumberFormat('ru-RU')`, подпись «МБ». Тот же формат в списке, в контроле и в логах.
 
 ---
@@ -262,6 +268,8 @@ ytd-watch-metadata
 - Имя файла: `{title} [{videoId}] {quality}.{ext}`, санитайз `\/:*?"<>|` и управляющих, ≤ 180 символов, `conflictAction: 'uniquify'`.
 - Все строки интерфейса — в `_locales`, в коде только ключи.
 - Состояние задач — в `storage.session`, чтобы пережить сон service worker. Предпочтения сайта — `storage.local` (`src/sites/youtube/preferences.js`).
+- Результат пишется на диск через staging (`background/staging.js`, OPFS): чанки уходят в staged-файл сразу, весь файл в память не поднимается; временные файлы удаляются на каждом исходе задачи и на старте фона (`pruneStaleStaging`).
+- FIFO-логика очереди — в `background/queue.js` (чистая функция над состоянием), механика слота и pump — в `background/jobs.js`.
 
 ### 10.1 Диагностический журнал («чёрный ящик») — только dev
 
@@ -280,8 +288,8 @@ ytd-watch-metadata
 - Пишет только фон (`background/log-store.js`). Content/offscreen/popup присылают записи сообщением `LOG_APPEND`; popup для отчёта может читать storage напрямую.
 - В журнал не попадают query-параметры медиа-URL, токены, `visitorData`, API-ключи, cookies, адреса кошельков и полные названия видео. Чистка — `diagnostics/redact.js`, тесты — `test/log.test.js`.
 - Отчёт Markdown + JSONL собирает `diagnostics/report.js`; кнопки отчёта/копирования/очистки и «Проверить страницу» — в popup только dev-сборки.
-- Сторожевые события: `ui.anchor_missing` (с `reason`) и `ui.retry_exhausted`, `job.stalled` (25 с без прогресса), `popup.probe`/`popup.probe_failed`, `save.interrupted`.
-- События именуются `<scope>.<event>`: `ui.inject`, `ui.state`, `formats.options`, `player.resolved`, `innertube.client_fail`, `job.error`, `mux.*`, `mp3.*`, `save.*`.
+- Сторожевые события: `ui.anchor_missing` (с `reason`) и `ui.retry_exhausted`, `job.stalled` (25 с без прогресса), `job.zombie` (восстановленная running-задача без контроллера — 60 с молчания, терминальный `INTERRUPTED`, очередь дренируется), `popup.probe`/`popup.probe_failed`, `save.interrupted`.
+- События именуются `<scope>.<event>`: `ui.inject`, `ui.state`, `formats.options`, `player.resolved`, `innertube.client_fail`, `job.error`, `job.queued`, `mux.*`, `mp3.*`, `staging.*`, `save.*`.
 
 ---
 
@@ -319,13 +327,15 @@ const a = document.getElementById('broloader-actions');
 2. Открытие списка: не обрезан, не выходит за вьюпорт, закрывается по `Esc` и клику вне; высота пилюль = высоте кнопок действий (±1 px).
 3. Аудио-список: `320 → 192 → 128`, по умолчанию `mp3_192`; клавиатура (`ArrowUp/Down`, `Home`, `End`) работает.
 4. Выбор пункта → загрузка стартует сразу; прогресс; отмена; повтор.
-5. MP4 1080p и MP3 192: `ffprobe` + сверка размера с подписью ±3 %.
-6. Светлая/тёмная тема, масштаб 100 % и 125 %.
-7. Видео без звука, live, приватное — понятные состояния, без падений.
-8. Перезагрузка страницы во время кодирования MP3.
-9. Popup: описание, список сайтов, донат-экран (копирование, QR, «Назад», `Esc`), запасное скачивание на watch-странице и его отсутствие на чужой; ширины 320–400 px.
-10. Firefox: те же пункты + выдача host-permission.
-11. Диагностика (dev): `ui.anchor_missing` при долгом отсутствии селектов; «Проверить страницу» показывает ответ content script; отчёт не содержит URL с query, токенов, кошельков и названий видео.
+5. Очередь: видео в слоте → выбор аудио → «В очереди» → аудио стартует после завершения видео; отмена ожидающей задачи активную не трогает; сверх `MAX_QUEUED_JOBS` — `TOO_MANY_JOBS`.
+6. MP4 1080p и MP3 192: `ffprobe` + сверка размера с подписью ±3 %.
+7. Светлая/тёмная тема, масштаб 100 % и 125 %.
+8. Видео без звука, live, приватное — понятные состояния, без падений.
+9. Перезагрузка страницы во время кодирования MP3.
+10. Popup: описание, список сайтов, донат-экран (копирование, QR, «Назад», `Esc`), запасное скачивание на watch-странице и его отсутствие на чужой; ширины 320–400 px.
+11. Firefox: те же пункты + выдача host-permission.
+12. Диагностика (dev): `ui.anchor_missing` при долгом отсутствии селектов; «Проверить страницу» показывает ответ content script; отчёт не содержит URL с query, токенов, кошельков и названий видео.
+13. Staging: временные файлы OPFS удалены после done/error/cancel и на старте фона (`node tools/staging-check.mjs`); память offscreen/background не растёт с размером файла.
 
 ### 11.4 Ворота сборки
 
@@ -365,6 +375,9 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 | Строка действий перенеслась | `flex-wrap` + нехватка места | режимы по замеру, запас 12 px |
 | Пилюли ниже кнопок | высота захардкожена | `syncPillHeight` по замеру, `--broloader-pill-height` |
 | Контрол «завис» на 42 % | service worker уснул | состояние в `storage.session`, работа в offscreen |
+| Очередь не дренируется, контрол вечно «В очереди» | зомби-задача держит единственный слот — её пайплайн умер вместе с прежней страницей | сторож: 60 с молчания → терминальный `INTERRUPTED` + `job.zombie`, очередь дренируется; отмена зомби освобождает слот |
+| Сироты в staging-каталоге OPFS | удаление временного файла упало (отмена, сон SW, ошибка диска) | `pruneStaleStaging` при старте фона; `staging.drop_failed` в журнале |
+| Скачанный файл без расширения / UUID вместо имени | OPFS не хранит MIME, Chromium теряет `filename` | `staging.finish({ mimeType })` оборачивает файл; слушатель `onDeterminingFilename` — `docs/troubleshooting.md` §2 |
 | Расхождение A/V после склейки | разные `timescale`/`edit list` | mp4box faststart + `ffprobe`, при сбое — 360p fallback |
 | `browser is not defined` | namespace | `shared/platform.js` |
 | Firefox не видит фон | указан только `service_worker` | дублировать `scripts` |

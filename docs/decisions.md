@@ -1,6 +1,6 @@
 # Decisions (ADRs)
 
-> **Status:** current (phase 9, T9.2, 2026-12-16). ADR-1…ADR-9 are carried
+> **Status:** current (phase 13, T13.1, 2026-12-18). ADR-1…ADR-9 are carried
 > over from the original plan (its architecture section, removed; updated where
 > later work superseded details);
 > ADR-10…ADR-17 record the decisions made in the multi-site refactor, in the
@@ -70,8 +70,9 @@ Code: [`src/sites/youtube/innertube.js`](../src/sites/youtube/innertube.js),
 
 H.264 + AAC streams concatenate into a valid MP4 without transcoding —
 1080p at a sane package size. mp4box.js (~1 MB local vendor) writes a
-faststart `moov`; Range chunks of 1 MiB keep memory under control; 600 MiB
-file limit with a fallback to muxed itag 18 (360p) when the split path fails.
+faststart `moov`; Range chunks of 1 MiB keep memory under control and go
+straight to the staged file (ADR-18); 2 GiB video file limit with a fallback to
+muxed itag 18 (360p) when the split path fails.
 ffmpeg.wasm was rejected (+31 MiB, CSP, memory).
 
 Code: [`src/background/mux.js`](../src/background/mux.js),
@@ -80,8 +81,9 @@ Code: [`src/background/mux.js`](../src/background/mux.js),
 ### ADR-6. MP3 via lamejs in offscreen, not ffmpeg.wasm
 
 YouTube has no MP3 (AAC itag 140, Opus 251), so MP3 is transcoded on the
-client: `decodeAudioData` (the browser decodes AAC/Opus) → lamejs → Blob,
-resampled to 44.1 kHz stereo. ~150 KiB instead of +31 MiB, no wasm/CSP.
+client: `decodeAudioData` (the browser decodes AAC/Opus) → lamejs → the staged
+file (ADR-18), resampled to 44.1 kHz stereo. ~150 KiB instead of +31 MiB, no
+wasm/CSP.
 The work runs offscreen (Chrome) / background page (Firefox) — never on the
 main thread. Limits: 2 h (decodeAudioData memory), `TOO_LONG` check before
 fetching.

@@ -1,6 +1,6 @@
 # YouTube Content Controls
 
-> **Status:** current (phase 6, T6.3, 2026-12-15). Code: `src/sites/youtube/content/`
+> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `src/sites/youtube/content/`
 > (`injector.js`, `controls.js`, `portal.js`, `style.css`). The condensed Russian
 > version is `AGENTS.md` §6–§7; the code is the source of truth.
 
@@ -119,8 +119,10 @@ Items (both lists, highest quality first):
   the UI never sorts).
 
 The selected item is marked `✓` with `aria-selected="true"`. Over-limit items
-(`tooBig` > 600 МБ, `tooLong` > 2 h for MP3) are shown but annotated
- («сверхлимит») and get a clear error from the background on click. The default
+are shown, not hidden, and annotated with their own limit — «больше 2 ГБ»
+(`itemTooBigVideo`) or «больше 1 ГБ» (`itemTooBigAudio`) for `tooBig`, «длиннее
+2 ч» (`itemTooLong`) for MP3 — and get a clear error from the background on
+click (`errorKeyFor(code, kind)` names the limit of that kind). The default
 selection is the last remembered choice (internal preference,
 `src/sites/youtube/preferences.js` — `lastVideo`/`lastAudio` in
 `storage.local`, not a user setting), falling back to the first non-blocked

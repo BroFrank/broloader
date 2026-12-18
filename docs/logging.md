@@ -1,6 +1,6 @@
 # Logging (dev-only journal)
 
-> **Status:** current (phase 6, T6.3, 2026-12-15). Code: `src/diagnostics/`,
+> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `src/diagnostics/`,
 > facades `src/shared/log.js` and `src/background/log-store.js`; tests
 > `test/log.test.js`, `test/log-noop.test.js`, `test/locales.test.js`. The
 > Russian summary is `AGENTS.md` §10.1; the code is the source of truth.
@@ -18,7 +18,7 @@ strings:
 - entries are split: `background/index-dev.js` and `popup/popup-dev.js` mount
   the journal and the diagnostics slot; the release entries (`index.js`,
   `popup.js`) do not;
-- `_locales` ru/en lose the 26 diagnostics-only keys (98 → 72) — both the
+- `_locales` ru/en lose the 26 diagnostics-only keys (104 → 78) — both the
   copied tables and the tables inlined into bundles (`releaseLocalesPlugin`).
   The filter is `filterDiagnosticKeys` in `build.mjs`; the no-op modules and
   the filter are covered by `test/log-noop.test.js` and
@@ -83,7 +83,8 @@ Events are named `<scope>.<event>`; the main scopes:
 | `job` | `run`, `queued`, `queued_start`, `queued_cancel`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `zombie`, `error` |
 | `net` / `fetch` | `chunk_retry`, `start`, `done` |
 | `mux` / `mp3` | `start`, `stream_done`, `done`, `decoded`, `task_failed` |
-| `save` | `start`, `complete`, `interrupted`, `no_id` |
+| `staging` | `finish`, `prune`, `prune_failed`, `cancel_remove_failed`, `drop_failed` |
+| `save` | `start`, `start_failed`, `search_failed`, `complete`, `interrupted`, `no_id` |
 | `offscreen` | `task`, `task_failed`, `unhandled_*` |
 | `i18n` | `missing_key` |
 

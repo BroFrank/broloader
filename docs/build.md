@@ -1,6 +1,6 @@
 # Build
 
-> **Status:** current (phase 7, T7.2, 2026-12-15). Code: `build.mjs`,
+> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `build.mjs`,
 > `manifests/`, `tools/make-icons.mjs`, `tools/make-qr.mjs`, `tools/package.mjs`,
 > `tools/release.mjs`. The rules are `AGENTS.md` §2–§3; the code is the source
 > of truth.
@@ -65,7 +65,7 @@ In the release build three more mechanisms strip the journal (T4.2–T4.4):
    differently).
 2. **`__BROLOADER_DEV__`** — `define: true/false`, for explicit checks.
 3. **Locales plugin** — the release copy of `_locales` drops the 26
-   diagnostics-only keys (98 → 72), and the tables inlined into bundles
+   diagnostics-only keys (104 → 78), and the tables inlined into bundles
    (`shared/i18n.js` imports the JSON directly) are filtered by the same
    `filterDiagnosticKeys` — otherwise the strings would survive through the
    inlined JSON. Ru/en parity holds before and after the filter.
@@ -84,7 +84,7 @@ above).
 ## 5. Package budget
 
 The budget is **< 2 MiB per browser** (checked by `verify:release` as
-`du -sb`-style file sum). Current: ≈ 1.79 MiB release, ≈ 1.90 MiB dev. The
+`du -sb`-style file sum). Current: ≈ 1.84 MiB release, ≈ 1.95 MiB dev. The
 heavy parts are `mp4box.js` and `lamejs` (vendored under `src/vendor/`); new
 heavy dependencies require a discussion first (`AGENTS.md` §3). Dev-only
 dependencies (`esbuild`, `sharp`, `qrcode`, `web-ext`, `mp4box` for tests)

@@ -1,7 +1,7 @@
 # Architecture
 
-> **Status:** current (phase 6, T6.2, 2026-12-15). Describes the code as it
-> stands on branch `refactor/multi-site`. Hard invariants and rules live in
+> **Status:** current (phase 13, T13.1, 2026-12-18). Describes the code as it
+> stands on `main`. Hard invariants and rules live in
 > `../AGENTS.md` (Russian); task history in `../TASKS.md`.
 
 BroLoader is a local Manifest V3 browser extension (Brave/Chrome and Firefox)
@@ -26,7 +26,9 @@ the directory layout.
 │  app.js            shared wiring: message channel, jobs, permissions      │
 │  index.js          release entry (no journal)                             │
 │  index-dev.js      dev entry (+ log store, log messages, lifecycle logs)  │
-│  jobs.js           job queue, state in storage.session, retries, fallback │
+│  jobs.js           job states, storage.session, retries, fallback         │
+│  queue.js          pure FIFO policy: one running slot, queued tail        │
+│  staging.js        OPFS disk staging of the result file (ADR-18)          │
 │  download.js       downloads API: save, progress, cancel, erase-if-done   │
 │  mux.js / mp3.js   orchestration; the heavy work runs offscreen (§1)      │
 │  keep-alive.js     chrome.alarms, Firefox only                            │
@@ -34,8 +36,8 @@ the directory layout.
                                │ offscreen_* messages (Chrome) / direct calls
 ┌──────────────────────────────▼───────────────────────────────────────────┐
 │ offscreen document (Chrome) — offscreen/offscreen.{html,js}               │
-│  mux:  Range chunks (1 MiB) → mp4box.js → MP4 with faststart moov        │
-│  mp3:  fetch → decodeAudioData → lamejs → Blob                           │
+│  mux:  Range chunks (1 MiB) → mp4box.js → staged file, faststart moov    │
+│  mp3:  fetch → decodeAudioData → lamejs → staged file (OPFS)             │
 │ Firefox runs the same mux.js/mp3.js modules in the background page.       │
 └───────────────────────────────────────────────────────────────────────────┘
 ```
@@ -102,13 +104,14 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
 1. **Start** (`START_JOB`): the option must belong to the site and the media;
    the slot is taken when the job leaves `queued` — a queued job re-resolves
    the player with fresh links when it starts. Limits are checked before any
-   byte is fetched (`TOO_BIG` > 600 MiB, `TOO_LONG` for MP3 over 2 h — items
-   are dimmed, not hidden).
+   byte is fetched (`TOO_BIG` over 2 GiB for video / 1 GiB for audio,
+   `TOO_LONG` for MP3 over 2 h — items are annotated, not hidden).
 2. **Resolve**: `resolvePlayer` through the tab (§2); on 403/410 one fresh
    re-resolve (`retryPlan`), then the error.
 3. **Work**:
    - split video (separate video + audio streams) → `runMux`: Range chunks of
-     1 MiB, mp4box.js, faststart `moov`; muxed itag 18 → a single plain fetch;
+     1 MiB, mp4box.js, faststart `moov`, batches go straight to the staged
+     file; muxed itag 18 → a single plain fetch;
    - MP3 → `runMp3` (offscreen in Chrome, background page in Firefox):
      fetch → `decodeAudioData` → lamejs → staged file on disk (ADR-18);
      the decoded source is the only buffer that stays in memory.
@@ -150,6 +153,7 @@ queued jobs the page must not sleep exactly when the queue asks for the slot.
 | `storage.session` | `player:<videoId>` | InnerTube response cache, TTL 10 min; negative cache of a failed chain, TTL 3 min (`sites/youtube/background/api.js`). |
 | `storage.local` | `youtube:prefs` | Internal control preferences — `lastVideo`/`lastAudio` only, no UI (`sites/youtube/preferences.js`). |
 | `storage.local` | `log:head`, `log:chunk:*`, `log:errors`, `debug` | Dev-only journal ring buffer (~800 events / 256 KiB / 100 errors) — `src/diagnostics/`, absent in the release build. |
+| OPFS `staging/` | one file per job | Not `storage.*`: the result file written chunk by chunk while a job runs ([`src/background/staging.js`](../src/background/staging.js), ADR-18). Removed on every outcome (`done`/`error`/`cancelled`) and swept at background start (`pruneStaleStaging`). |
 
 `storage.sync` is not used (the user settings were removed in the refactor,
 T3.4). No cookies, no tokens, no telemetry; nothing leaves the machine.
@@ -199,7 +203,8 @@ The authoritative tree with one-line comments is in
 [`docs/README.md`](README.md). In short:
 
 ```
-src/background/   core wiring, jobs, download, mux, mp3, keep-alive; sites.js
+src/background/   core wiring, jobs, queue (FIFO policy), staging (OPFS),
+                  download, mux, mp3, keep-alive; sites.js
 src/content/      content entry; sites.js (content adapter registry)
 src/diagnostics/  dev journal: index, store, report, redact, throttle, noop*
 src/offscreen/    offscreen document (Chrome): mux and mp3 runners
@@ -210,8 +215,8 @@ src/sites/        index.js (registry) + youtube/ (all site code)
 src/vendor/       mp4box.js, lamejs — bundled locally, no remote code
 ```
 
-Build modes (dev with journal / release without) and the release gate will be
-documented in `docs/build.md` (planned, T6.3); the journal mechanism itself
+Build modes (dev with journal / release without), the manifests and the
+release gate live in [`docs/build.md`](build.md); the journal mechanism itself
 lives in [`docs/logging.md`](logging.md).
 
 ## 8. Related documents
@@ -224,5 +229,7 @@ lives in [`docs/logging.md`](logging.md).
 - [`media/mp4-mux.md`](media/mp4-mux.md) — chunked fetch and MP4 muxing.
 - [`media/mp3.md`](media/mp3.md) — the MP3 transcode pipeline.
 - [`logging.md`](logging.md) — the dev-only journal.
-- `ui/*`, `build.md`, `testing.md`, `troubleshooting.md` — planned in phase 6
-  (T6.3).
+- [`ui/content-controls.md`](ui/content-controls.md),
+  [`ui/popup.md`](ui/popup.md), [`build.md`](build.md),
+  [`testing.md`](testing.md), [`troubleshooting.md`](troubleshooting.md) —
+  the interfaces, the build, the checks and the operational pitfalls.

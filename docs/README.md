@@ -1,6 +1,6 @@
 # BroLoader Documentation
 
-> **Status:** current (phase 6, T6.5, 2026-12-15). This page is the index:
+> **Status:** current (phase 13, T13.1, 2026-12-18). This page is the index:
 > repository layout, the document list and the reading order. All documents
 > including `docs/releases/` exist.
 
@@ -28,8 +28,10 @@ build.mjs        esbuild build: dev → dist/chrome + dist/firefox
 manifests/       base.json + chrome/firefox overrides (version from package.json)
 src/
   background/    app.js — общая проводка; точки входа index.js (release) и
-                 index-dev.js (dev, + журнал); jobs, download, mux, mp3,
-                 keep-alive; sites.js — реестр фоновых адаптеров
+                 index-dev.js (dev, + журнал); jobs (состояния задач), queue
+                 (FIFO: один слот, хвост ожидающих), staging (OPFS, ADR-18),
+                 download, mux, mp3, keep-alive; sites.js — реестр фоновых
+                 адаптеров
   content/       content script entry (mounts the site content adapter);
                  sites.js — реестр контентных адаптеров
   diagnostics/   dev journal (T4.1): public API (index.js), ring-buffer store,
@@ -55,8 +57,10 @@ assets/
   qr/            donate QR codes (solana, bitcoin, ethereum) as local SVGs
 _locales/{ru,en}/messages.json
 icons/           16/32/48/128.png (generated from assets/logo/b5.png by tools/make-icons.mjs)
-tools/           preview, measure-dom, firefox-check, chromium-final, icons,
-                 verify-release (release-гас: журнал/DOM/удалённый код/размер),
+tools/           preview, measure-dom, firefox-check, firefox-matrix,
+                 chromium-final, popup-preview-check, staging-check,
+                 opfs-spike (спайк ADR-18), icons, verify-release
+                 (release-гас: журнал/DOM/удалённый код/размер),
                  changelog (версия/архив релизов — T7.1),
                  package (zip-архивы dist — T7.2), release (сценарий релиза — T7.2)
 test/            node --test unit tests (formats, sizes, filenames, …)
@@ -95,12 +99,7 @@ docs/            this documentation (English); releases/ — release archive
   `Unreleased` changelog, the `vX.Y.Z.md` format, the release lifecycle.
 - [`releases/0.x.md`](releases/0.x.md) — the condensed history of versions
   0.1.0–0.8.1 and the deviations from the original plan.
-
-## Planned documents
-
-| File | Content |
-|---|---|
-| `docs/releases/vX.Y.Z.md` | per-release notes, written by the release commands (T7.1/T7.2) |
+- [`releases/v1.0.0.md`](releases/v1.0.0.md) — the notes of the first release.
 
 ## Reading order
 

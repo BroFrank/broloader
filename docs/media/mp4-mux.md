@@ -1,6 +1,7 @@
 # MP4 — Muxing and Chunked Fetch
 
-> **Status:** current (phase 9, T9.4, 2026-12-16; formerly phase 6, T6.2). Code:
+> **Status:** current (phase 13, T13.1, 2026-12-18; formerly phase 9, T9.4).
+> Code:
 > [`src/background/mux.js`](../../src/background/mux.js) (orchestration),
 > [`src/background/fetch-file.js`](../../src/background/fetch-file.js)
 > (transport), [`src/background/staging.js`](../../src/background/staging.js)
@@ -83,7 +84,7 @@ Media bytes come from `googlevideo.com` through the extension context
 
 | Limit | Value | Enforcement |
 |---|---|---|
-| File size | 600 MiB (`MAX_FILE_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` |
+| File size | 2 GiB (`MAX_VIDEO_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` (audio: 1 GiB, `MAX_AUDIO_BYTES`) |
 | Streams | video `video/mp4` `avc1`/`av01` ≤ 1080p + audio `mp4a` itag 140 | `picker.js`; no AAC → no split option |
 | Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go to the staged file (ADR-18) |
 

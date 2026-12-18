@@ -1,8 +1,9 @@
 # Adding a Site
 
-> **Status:** contract reference for the multi-site refactor (phase 2, T2.6).
+> **Status:** contract reference for the multi-site refactor (phase 2, T2.6;
+> refreshed in phase 13, T13.1).
 > English on purpose — all `docs/` are English. Detailed YouTube facts live in
-> `docs/sites/youtube.md` (phase 6).
+> `docs/sites/youtube.md`.
 
 BroLoader is built around a **site boundary**: the core (background, content
 entry, popup) never imports a concrete site. Everything site-specific lives
@@ -63,7 +64,7 @@ YouTube's contract (T2.2):
 | `buildFormatOptions(player)` | Downloadable options: `{ video: [...], audio: [...] }` sorted high quality first |
 | `findOption(options, id)` | Option lookup by id |
 | `pickLowerVideoOption(options, current)` | Next smaller video option for network fallback |
-| `isTooBig(bytes)` | File-size limit gate (600 MB on YouTube) |
+| `isTooBig(bytes, kind)` | File-size limit gate: video 2 GiB, audio 1 GiB on YouTube |
 | `isMp3TooLong(durationSec)` | MP3 duration limit gate (2 h) |
 | `describeFormats(player)` | Human-readable format summary (logs/report) |
 | `publicOptions(options)` | Strip media URLs before options go to a content script |
