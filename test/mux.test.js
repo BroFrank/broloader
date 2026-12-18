@@ -4,7 +4,8 @@
 // runFetch/runMux/createSink: чанки и батчи пишутся в staged-файл OPFS
 // (поддельный каталог + поддельный fetch), в память весь файл не копится;
 // отмена и ошибка убирают временные файлы; финальный MP4 — faststart
-// (ftyp+moov в начале) с обеими дорожками.
+// (ftyp+moov в начале) с обеими дорожками; источник >256 выборок проходит
+// через пачки mp4box без потерь (T13.3).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createFile } from 'mp4box';
@@ -488,6 +489,51 @@ test('runMux: конец-в-конец — faststart, обе дорожки, pay
 
     assert.equal(progress.at(-1), 95, 'раннер кончается на 95 %');
     assertMonotonic(progress);
+  });
+});
+
+// T13.3: источник крупнее BATCH_SAMPLES (256) — mp4box отдаёт выборки пачками,
+// хвост меньше пачки доанализируется на flush(). Ни одна пачка не теряется
+// и не дублируется: порядок и содержимое выборок в результате совпадают.
+test('runMux: источник >256 выборок — все выборки на месте, порядок и faststart', async () => {
+  const storage = fakeStorage();
+  const videoBytes = await makeSourceMp4('video', 600, 2048); // пачки 256+256+88
+  const audioBytes = await makeSourceMp4('audio', 300, 1024); // пачки 256+44
+  const media = new Map([
+    ['https://media/v', { bytes: videoBytes }],
+    ['https://media/a', { bytes: audioBytes }],
+  ]);
+
+  await withEnv(media, async () => {
+    const result = await runMux(
+      {
+        jobId: 'job-big',
+        video: { url: 'https://media/v', contentLength: videoBytes.byteLength },
+        audio: { url: 'https://media/a', contentLength: audioBytes.byteLength },
+      },
+      { getRoot: getRootOf(storage) },
+    );
+
+    const finalBytes = concat(storage.entries.get('job-big.bin').chunks);
+    const boxes = topLevelBoxes(finalBytes);
+    assert.equal(boxes[0].type, 'ftyp');
+    assert.equal(boxes[1].type, 'moov');
+    // По moof на пачку sink'а: 3 видеопачки + 2 аудио — как и без батчинга.
+    assert.equal(boxes.filter((box) => box.type === 'moof').length, 5);
+
+    const video = await parseMp4(finalBytes, 'video');
+    const audio = await parseMp4(finalBytes, 'audio');
+    assert.equal(video.samples.length, 600);
+    assert.equal(audio.samples.length, 300);
+    // makeSourceMp4 заполняет выборку значением (i+1) % 256.
+    const videoFirst = (i) => new Uint8Array(video.samples[i].data)[0];
+    assert.equal(videoFirst(0), 1);
+    assert.equal(videoFirst(255), 0, 'граница первой пачки');
+    assert.equal(videoFirst(256), 1, 'начало второй пачки');
+    assert.equal(videoFirst(599), 88, 'хвост 88 выборок');
+    const audioFirst = (i) => new Uint8Array(audio.samples[i].data)[0];
+    assert.equal(audioFirst(0), 1);
+    assert.equal(audioFirst(299), 44);
   });
 });
 

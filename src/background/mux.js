@@ -239,14 +239,19 @@ async function ingestStream({
     trackId = track.id;
     const outputTrackId = createTrack(out, input, track);
     sink = createSink(out, outputTrackId, writer);
-    input.setExtractionOptions(track.id, null, { nbSamples: Number.MAX_SAFE_INTEGER });
+    // Батчи по BATCH_SAMPLES, а не Number.MAX_SAFE_INTEGER: с максимумом
+    // mp4box копит sample.data всего трека и отдаёт единственный onSamples
+    // в конце — линейный рост памяти ~1× файла (T13.3). С батчем пачка
+    // освобождается releaseUsedSamples'ом сразу после onSamples.
+    input.setExtractionOptions(track.id, null, { nbSamples: BATCH_SAMPLES });
     input.start();
   };
 
   input.onSamples = (id, user, samples) => {
     if (!sink || samples.length === 0) return;
     sink.add(samples);
-    // Данные уже скопированы в выходной файл — входные можно освободить.
+    // Данные скопированы в sink — выборки пачки освобождаются сразу,
+    // сверх текущей пачки в mp4box ничего не копится.
     input.releaseUsedSamples(id, samples[samples.length - 1].number + 1);
   };
 
@@ -277,7 +282,8 @@ async function ingestStream({
     buffer.fileStart = offset;
     input.appendBuffer(buffer);
     offset += buffer.byteLength;
-    // Сырые буферы больше не нужны — иначе длинное 1080p держит весь файл в памяти.
+    // Сырые буферы больше не нужны: getSample помечает прочитанное, mp4box
+    // сам чистит буферы в конце каждого appendBuffer; явный вызов — страховка.
     input.stream.cleanBuffers?.();
     if (failure) throw failure;
     // Ждём запись батчей на диск: очередь не глубже одного буфера,
