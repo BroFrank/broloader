@@ -16,7 +16,7 @@
 
 | File | Content |
 |---|---|
-| [`../../CHANGELOG.md`](../../CHANGELOG.md) | only `## [Unreleased]` — the entries of the work in progress |
+| [`../../CHANGELOG.md`](../../CHANGELOG.md) | only `## [Unreleased]` — the entries of the work in progress, written in English |
 | [`0.x.md`](0.x.md) | condensed English history of the pre-1.0 line, 0.1.0–0.8.1 |
 | `vX.Y.Z.md` | the release notes of one release (SemVer, `v` prefix, as the tag) |
 
