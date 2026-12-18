@@ -320,7 +320,7 @@
     разделах; ссылки валидны.
   - Коммит: `docs: лимиты 2/1 ГБ, очередь и дисковый staging`.
 
-- [ ] **T13.2. Финальная приёмка.**
+- [x] **T13.2. Финальная приёмка.**
   - Ворота сборки: `npm run build`, `npm run build:release`, `npm run test`,
     `npm run lint:firefox`, `npm run verify:release`, `npm run test:popup`;
     `grep -rn "innerHTML\|eval(" dist` — пусто.
@@ -332,6 +332,20 @@
   - Скриншоты и артефакты — в `dist/screenshots/` (не в git); `git status` чист;
     версия в `package.json` не менялась.
   - Коммит: только при необходимости правок по итогам приёмки.
+  - **Приёмка (2026-12-18, HEAD `b3262a7`):** ворота зелёные — `verify:release` 20/20,
+    `test` 227/227, `lint:firefox` 0 ошибок, `test:popup` ok, `innerHTML`/`eval` в
+    `dist` — пусто. Brave 17/18 (`queue_two_tabs` — фляк, повтор ok), Firefox 11/18
+    (повтор 7 — 7/7 ok; фляки — окно 403 googlevideo, среда). `staging-check` 4/4 в
+    обоих браузерах. Лимиты-метки на Brave — одноразовый зонд ok. Канарейка MP4
+    1080p: h264+aac, faststart, sizeDelta 0,19 %. Память после done/error/cancel:
+    offscreen-куча после gc 2,3–2,4 МиБ (5 прогонов), staging пуст. Mid-job
+    (1080p, 118 МиБ, зонды heap7–9): payload на диске пачкой в момент завершения
+    видеопотока (OPFS-writable материализуется на `close`); offscreen-куча ≈ 1,9×
+    потока и живая под сетевой паузой (gc не освобождает); пик ~403 МиБ на
+    stream_done; после завершения — 2,4 МиБ. Открытый вопрос: память mid-job
+    (retention mdat в mp4box + буферизация writable) против обещания «never holds
+    the whole file in memory» (`docs/media/mp4-mux.md`) и лимита 2 ГиБ — отдельная
+    задача, не ворота приёмки.
 
 ---
 
