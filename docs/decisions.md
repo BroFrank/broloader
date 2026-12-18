@@ -1,11 +1,12 @@
 # Decisions (ADRs)
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). ADR-1…ADR-9 are carried
+> **Status:** current (phase 14, T14.1, 2026-12-19). ADR-1…ADR-9 are carried
 > over from the original plan (its architecture section, removed; updated where
 > later work superseded details);
 > ADR-10…ADR-17 record the decisions made in the multi-site refactor, in the
 > order they appear below; ADR-18 records the phase-9 decision on disk
-> staging. Each entry links to the code that implements it.
+> staging; ADR-19 records the phase-14 decision on the page-side media
+> pipeline and the save bridge. Each entry links to the code that implements it.
 
 Format: context → decision → consequences. "Supersedes" notes what changed a
 later decision. The hard invariants these decisions produce live in
@@ -145,6 +146,96 @@ silent fallback. No second backend: OPFS was present in both browsers.
 
 Code: [`tools/opfs-spike.mjs`](../tools/opfs-spike.mjs) (the spike, T9.2);
 implementation — T9.3–T9.6.
+
+### ADR-19 (phase 14). Fetch, mux and MP3 run in the content script; the save bridge is chunk stream → OPFS staging → `downloads.download`
+
+Context: the 2026-12-18 failure in the user's environment (log `18:10:29 UTC`,
+Brave/Chrome 159, video `askyhXVzoLc`) — `job.error: NETWORK — медиа: Failed to
+fetch` from the offscreen context, no HTTP status, `phase: request` (offset 0)
+or `phase: body` (7–59 MiB), ~90 retries, and a silent quality downgrade
+(1080p→…→240p). The plan's hypothesis: media requests from the extension
+context (`chrome-extension://…/offscreen`) do not get through to googlevideo,
+while the page origin does. T14.1 tested it before any code moved
+(`tools/page-fetch-spike.mjs`, both target browsers, watch page, VISIONOS-resolved
+URLs, `credentials: 'omit'`, URL unchanged), across three contexts: page main
+world, content script (isolated world) and offscreen/background.
+
+- **The failure is network-level, not context-level.** During a
+  `net::ERR_CONNECTION_RESET` storm against googlevideo (reproduced in Brave on
+  the user's video) all three contexts fail identically — `TypeError: Failed to
+  fetch`, no status; a network capture logged the reset per request. When the
+  network was healthy every context returned `206` — including a single 64 MiB
+  read and a full production job (123,491,320 B, `Done ✓`) in both browsers.
+  The offscreen document is not inherently broken and the page origin showed no
+  proven advantage: the move to the page proceeds on the plan's other grounds
+  (chunk resilience, no silent downgrade, the player's own origin and headers),
+  not on an origin advantage. A second failure mode also appeared: googlevideo
+  answered **403 mid-stream on one range** (repro 1: `bytes=4194304-5242879`,
+  twice; a re-resolve did not help) — "link expired".
+- **Page-origin fetch works in both browsers** (all `206` when healthy): no
+  CORS, CSP or anti-bot penalty for the content script.
+- **The save bridge**, all three candidates measured in both browsers:
+  - page `blob:` → `downloads.download` from the background: Brave ✓; Firefox ✗
+    — `Access denied for URL blob:https://www.youtube.com/…` (the downloads API
+    cannot read a page-origin blob). Out.
+  - `<a download>` on the page: same-origin blob ✓ with the correct name;
+    a cross-origin URL navigates the tab (the attribute is ignored); no
+    progress, no cancel. Out.
+  - chunk stream → OPFS staging (extension origin) → `downloads.download`: ✓
+    both — the existing ADR-18 mechanism, only fed from the page. Chosen.
+- **Firefox OPFS quota is disk-derived.** The "~1.56 GiB" measured in T9.2
+  (1,673,911,910 B on both origins; writes stop at ~1.67 GB with
+  `QuotaExceededError`) is an artifact of the test profile sitting on tmpfs.
+  With the profile on a real disk: quota 10,737,418,240 B (10 GiB) on both
+  origins, and 2.6 GiB written cleanly to each (no error). `persist()` hangs in
+  Firefox (>2 min, no result; `persisted()` stays false) — moot on disk. Brave's
+  estimate (2 GiB) under-reports: 2.5 GiB (2,684,354,560 B) was written without
+  an error and usage exceeded the estimate. The phase-15 caps (video 2.5 GiB,
+  audio 1.5 GiB) fit on real disks in both browsers.
+
+Decision:
+
+1. Media transport, the mux and the MP3 pipeline run in the content script
+   (page origin); the offscreen document makes no media requests. InnerTube
+   resolution stays in the background (single source of truth, `AGENTS.md` §5.9);
+   the content script receives resolved URLs from it.
+2. Saving: the content script streams finished chunks (mux batches / MP3 frames)
+   by message to the background; the staged OPFS file and its `blob:` URL are
+   made as in ADR-18 — in the context that has both OPFS writes and
+   `URL.createObjectURL` (offscreen on Chromium, background page on Firefox) —
+   and `downloads.download` (ADR-9) saves it. The offscreen document survives
+   strictly as the save bridge (T14.5).
+3. FF test profiles must sit on a real disk (`BROLOADER_TMP` in
+   `tools/firefox-check.mjs`), never tmpfs; `QuotaExceededError` still surfaces
+   as a clear job error (T9.3), and Brave's `estimate()` is not trusted as a cap.
+
+Consequences:
+
+- The content→background message path is the new throughput bottleneck for
+  2.5 GiB streams — to measure in T14.2/T14.4.
+- The pipeline dies with the tab (reload / SPA / close): lifecycle, slot release
+  and the `job.zombie` guard are T14.5. Memory stays flat by the ADR-18 design
+  (chunks go to the staged file; mp4box releases each batch; the MP3 pipeline's
+  decoded source is the one in-memory buffer, bounded by the 2 h limit).
+- A plain GET without Range on the itag-140 audio URL → **403 in every Firefox
+  context** (Range GET → `206`), so the ANDROID muxed top-up path ("no Range")
+  could not be tested against a real muxed URL: VISIONOS and JAW returned
+  `muxed: []` in both browsers (`topup_empty` twice). Re-check when a muxed URL
+  is available.
+- Spike-found defects, to fix in T14.6: the offscreen `tasks`-map collision on
+  fallback (`startTask` throws «задача уже выполняется» when a fallback task
+  starts while the previous task is still in the map — surfaced as a terminal
+  `job.error` UNKNOWN); `staging.cancel_remove_failed` on every cancel/fallback
+  (a `removeEntry` race); the retry budget is too small for reset storms.
+- The Chromium UUID-filename defect (troubleshooting §2) reconfirmed on a Brave
+  production job; the extension survived via the MIME wrapper.
+
+Evidence: `dist/screenshots/page-fetch-spike-{brave,firefox-overlay}.png` and
+the spike's JSON reports (statuses, times, sizes per probe; not committed).
+
+Code: [`tools/page-fetch-spike.mjs`](../tools/page-fetch-spike.mjs),
+[`tools/firefox-check.mjs`](../tools/firefox-check.mjs) (`BROLOADER_TMP`);
+implementation — T14.2–T14.6.
 
 ## UI
 

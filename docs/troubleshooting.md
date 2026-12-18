@@ -1,8 +1,9 @@
 # Troubleshooting
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Facts from the original
+> **Status:** current (phase 14, T14.1, 2026-12-19). Facts from the original
 > plan — its risk table and known defects (both sections removed) — plus the
-> operational pitfalls of `AGENTS.md` §13. The code is the source of truth.
+> operational pitfalls of `AGENTS.md` §13 and the browser quirks found by the
+> T14.1 spike. The code is the source of truth.
 
 ## 1. Symptom → cause → what to do
 
@@ -14,10 +15,18 @@
 | `LOGIN_REQUIRED` | anti-bot on a client | the chain moves to the next client, then a clear error |
 | 403/410 on a media URL | expired `expire` signature | one re-resolve, then the error; ANDROID needs plain requests (no Range) — 403 on repeats |
 | Transient 403 on a 1 MiB chunk | googlevideo anti-bot | the job retry usually passes; not a wiring failure |
+| `TypeError: Failed to fetch`, no status, in *all* contexts at once | googlevideo connection reset — a network-level flap (`net::ERR_CONNECTION_RESET`), not a context/CORS problem | the same battery fails from main/content/offscreen together and returns `206` when healthy; per-chunk timeout and a bigger retry budget (T14.6); [`decisions.md`](decisions.md) ADR-19 |
+| 403 mid-stream on one range, a re-resolve does not help | googlevideo anti-bot on the range | one re-resolve, then a clear error; ADR-19 |
+| Plain GET without Range → `403` (every Firefox context), Range GET → `206` | googlevideo refuses no-Range on these URLs | the ANDROID muxed top-up ("no Range") is unverified against a real muxed URL — VISIONOS/JAW returned `muxed: []`; re-check when one appears |
 | Action row wrapped | `flex-wrap` + no room | modes by measurement, 12 px slack incl. `margin-right: 8px` |
 | Pill stuck at 42 % | service worker slept | state in `storage.session`, work in offscreen/background page |
 | Pill stays «В очереди», the queue never drains | a zombie job holds the only slot — its pipeline died with the previous page | the watch retires it as `INTERRUPTED` after 60 s of silence (`job.zombie`) and drains the queue; cancelling a zombie frees the slot |
 | Orphans in the OPFS staging directory | removing the staged file failed (cancel, SW sleep, disk error) | `pruneStaleStaging` at background start; `staging.drop_failed` in the journal |
+| `staging.cancel_remove_failed` on every cancel/fallback | `removeEntry` race: the staged handle has an in-flight modification (§2) | orphans are pruned at background start; serialize the removal per job (T14.6) |
+| «задача уже выполняется», terminal `job.error` UNKNOWN after a fallback | the offscreen `tasks` map still holds the previous task when the fallback starts (§2) | T14.6 removes `job.fallback`; tolerate a same-job restart meanwhile |
+| Firefox download: `Access denied for URL blob:https://www.youtube.com/…` | the downloads API cannot read a page-origin blob | save through the extension-origin OPFS blob (ADR-19), not a page blob |
+| Firefox OPFS `QuotaExceededError` at ~1,67 GB | the quota is disk-derived: the test profile sat on tmpfs (1,56 GiB); on a real disk it is 10 GiB | real disk for FF profiles (`BROLOADER_TMP`); `persist()` hangs in Firefox and changes nothing |
+| Brave `estimate()` says 2 GiB but 2,5 GiB writes fine | Chromium's quota estimate under-reports | measure the write, trust neither number; surface `QuotaExceededError` as a job error |
 | Downloaded file without an extension / a UUID name | OPFS stores no MIME, Chromium drops `filename` | `staging.finish({ mimeType })` wraps the file (§2) |
 | A/V drift after mux | different `timescale`/edit lists | mp4box faststart + `ffprobe` check, fallback 360p |
 | `browser is not defined` | namespace | `shared/platform.js` (`globalThis.browser ?? globalThis.chrome`) |
@@ -56,6 +65,32 @@
 - **Status:** the title part deferred by the user on 2026-12-12; the fix
   is a separate short session.
 
+### Offscreen `tasks`-map collision on fallback (found by spike T14.1, 2026-12-19)
+
+- **Symptom:** after a `job.fallback` (the reproduction walked 720p→480p→360p),
+  the job dies with `job.error` UNKNOWN «задача уже выполняется» (~187 MiB in,
+  after 187,517,849 B were already staged).
+- **Mechanism:** `src/offscreen/offscreen.js` `startTask` throws when
+  `tasks.has(jobId)`; the fallback task starts while the previous task's entry
+  is still in the map (its promise has not settled), so the *fallback* is what
+  gets rejected — and the rejection surfaces as a terminal job error, not as a
+  failed fallback.
+- **Status:** T14.6 removes `job.fallback`/`pickLowerVideoOption` (a chunk
+  failure no longer changes the quality), which removes this trigger; the map
+  lifecycle should still tolerate a same-job restart.
+
+### `staging.cancel_remove_failed` on every cancel/fallback (found by spike T14.1, 2026-12-19)
+
+- **Symptom:** `staging: remove: Failed to execute 'removeEntry' on
+  'FileSystemDirectoryHandle': An attempt was made to modify an object where
+  modifications are not allowed.` on each task teardown.
+- **Mechanism:** the removal races an in-flight operation on the staged handle.
+  Orphans are covered by `pruneStaleStaging` at background start, so nothing
+  leaks — but the journal fills with `cancel_remove_failed` and the cleanup is
+  not really per-outcome.
+- **Status:** serialize the removal per job (await the pipeline's last write
+  before `removeEntry`); T14.6 scope.
+
 ## 3. Risks and mitigations
 
 | # | Risk | Likelihood | Impact | Mitigation |
@@ -81,7 +116,13 @@
   chunk (`src/background/staging.js`, ADR-18), so neither the muxer nor the MP3
   encoder ever holds the whole file in memory. `finish({ mimeType })` wraps it
   so the saved file keeps its extension; leftovers are pruned at background
-  start (`pruneStaleStaging`), `staging.drop_failed` in the journal.
+  start (`pruneStaleStaging`), `staging.drop_failed` in the journal. The OPFS
+  quota is disk-derived, not a browser constant: a Firefox profile on tmpfs
+  shows ~1,56 GiB (the T9.2 number, an artifact), on a real disk 10 GiB — and
+  2,6 GiB were written there cleanly; Brave's `estimate()` (2 GiB)
+  under-reports as well (2,5 GiB wrote fine). `persist()` hangs in Firefox —
+  moot on disk. Test FF profiles on a real disk (`BROLOADER_TMP`); the
+  phase-15 caps (2,5 GiB video / 1,5 GiB audio) fit.
 - **Permissions** — the background fetches googlevideo, so a denied host
   permission means dead downloads; the controls and the popup detect it up
   front (`GET_PERMISSIONS`) and offer a request button instead of failing
@@ -93,7 +134,11 @@
   (`keep-alive.js`).
 - **Anti-bot chains** — `VISIONOS → IOS → ANDROID`; ANDROID returns 403 on
   repeated Range requests, so it is a last resort and its muxed top-up uses
-  one plain request without Range. See [`sites/youtube.md`](sites/youtube.md).
+  one plain request without Range. Caveat from the T14.1 spike: a plain GET
+  without Range on the itag-140 audio URL → `403` in every Firefox context
+  (Range GET → `206`), and no real muxed URL was available to test against
+  (VISIONOS/JAW returned `muxed: []` in both browsers). See
+  [`sites/youtube.md`](sites/youtube.md) and ADR-19.
 - **Diagnostics** — when something misbehaves in a dev build, the popup's
   diagnostics slot (probe, report, verbose flag) is the first stop; the report
   contains no URL queries, tokens or video titles. See

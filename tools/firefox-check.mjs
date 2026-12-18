@@ -40,7 +40,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(ROOT, 'dist', 'firefox');
-const TMP = existsSync('/tmp/opencode') ? '/tmp/opencode' : tmpdir();
+// Каталог временных профилей: переопределяется BROLOADER_TMP (например,
+// пробы квоты OPFS на реальном диске вместо tmpfs — T14.1).
+const TMP = process.env.BROLOADER_TMP ?? (existsSync('/tmp/opencode') ? '/tmp/opencode' : tmpdir());
 
 // Хелперы экспортируются: tools/firefox-matrix.mjs переиспользует их
 // (матрица §6 — тот же geckodriver + RDP, что и этот прогон).
@@ -468,12 +470,12 @@ export async function readLogReport({ js }) {
  * страницу расширения падает с UnsupportedOperationError. Переменная
  * читается при старте браузера, geckodriver наследует окружение.
  *
- * @param {{ binary?: string, width?: number, height?: number, headed?: boolean, jobProfile?: boolean, shotPrefix?: string|null }} [options]
+ * @param {{ binary?: string, width?: number, height?: number, headed?: boolean, jobProfile?: boolean, shotPrefix?: string|null, addonDir?: string|null }} [options]
  */
 export async function launchFirefox(options = {}) {
   const {
     binary = 'firefox', width = 1440, height = 900, headed = false,
-    jobProfile = false, shotPrefix = null,
+    jobProfile = false, shotPrefix = null, addonDir = null,
   } = options;
 
   const gdPort = await freePort();
@@ -534,7 +536,9 @@ export async function launchFirefox(options = {}) {
     const root = await rdp.request({ to: 'root', type: 'getRoot' });
     const addonsActor = root?.addonsActor ?? (await rdp.request({ to: 'root', type: 'listTabs' }))?.addonsActor;
     if (!addonsActor) throw new Error('Firefox не отдал addonsActor');
-    const installed = await rdp.request({ to: addonsActor, type: 'installTemporaryAddon', addonPath: EXT_DIR });
+    // addonDir — копия dist/firefox с правками (spike T14.1 дописывает в
+    // content.js оценщик fetch); по умолчанию — штатная сборка.
+    const installed = await rdp.request({ to: addonsActor, type: 'installTemporaryAddon', addonPath: addonDir ?? EXT_DIR });
     addonId = installed?.addon?.id ?? null;
   } finally {
     rdp?.close();
