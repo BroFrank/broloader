@@ -1,6 +1,6 @@
 # MP4 — Muxing and Chunked Fetch
 
-> **Status:** current (phase 13, T13.1, 2026-12-18; formerly phase 9, T9.4).
+> **Status:** current (phase 13, T13.3, 2026-12-18; formerly phase 9, T9.4).
 > Code:
 > [`src/background/mux.js`](../../src/background/mux.js) (orchestration),
 > [`src/background/fetch-file.js`](../../src/background/fetch-file.js)
@@ -29,7 +29,9 @@ Video and audio streams are ingested **sequentially** (one at a time — memory)
 
 1. The input side is an mp4box `createFile()` parser fed with the byte stream
    (§3). `onReady` picks the first video (or audio) track, `setExtractionOptions`
-   with `nbSamples: Infinity` turns it into sample delivery.
+   with `nbSamples: BATCH_SAMPLES` (256) turns it into sample delivery —
+   `onSamples` fires every 256 samples instead of once at track end (see
+   «Memory during a job» below).
 2. `onSamples` hands each batch to the output sink, which copies the sample
    bytes, records a sample meta (`duration`, `cts`, `dts`, `is_sync`, the
    track `timescale`, the description box) and calls
@@ -56,6 +58,37 @@ own `timescale` — no rescaling, no A/V drift by construction.
 Progress mapping: video 0–50 %, audio 50–75 %, finalize → 95 %. The runners
 stop at 95; 96–100 belongs to the `saving` stage in `jobs.js` (otherwise
 progress visibly bounced 100 → 96 at the stage seam).
+
+### Memory during a job
+
+Retention mid-job is bounded, and measured (T13.3, headless Brave, offscreen,
+1080p — a 118 МиБ stream):
+
+- **Sample delivery is batched.** `setExtractionOptions` passes
+  `nbSamples: BATCH_SAMPLES` (256). With mp4box's default
+  (`Number.MAX_SAFE_INTEGER`) the parser pushes every sample into its
+  extraction list and fires a single `onSamples` at track end — for a 1080p
+  stream that is a linear heap growth of ≈ 1× the stream (T13.2 baseline:
+  6 → 118 МиБ between 1 % and 49 % of the download). With the batch,
+  `onSamples` fires mid-stream and `releaseUsedSamples` frees each batch
+  right after the sink has copied it.
+- **Raw chunk buffers stay at one or two chunks.** `getSample` marks the
+  bytes a sample consumed and `appendBuffer` prunes fully consumed buffers
+  at the end of every call; the explicit `stream.cleanBuffers()` after each
+  append is a belt-and-braces extra.
+- **The sink holds only the current batch** (≤ 256 samples / ≤ 1 МБ, step 3);
+  the payload lands on disk batch by batch. The OPFS writable materializes
+  on `close` — at the end of each stream, not continuously.
+
+Measured with the batch: the offscreen heap stays at 8–28 МиБ across the
+whole download (≤ 0.25× the stream), the live set under a network pause is
+8.8 МиБ, the peak is 53.3 МиБ (0.45× the finished file) at `mux`
+completion — moov assembly, the payload `close`/materialization and the
+copy into the final staged file are the bounded remainder. After completion
+the heap drops to ≈ 2.4 МиБ. The same run before the fix grew linearly to
+≈ 1.9× the stream and peaked at ~403 МиБ (3.4× the file) on `stream_done`.
+The gate is peak < 2× the file, so the 2 ГиБ video limit keeps a comfortable
+margin.
 
 ## 3. Transport (`fetch-file.js`)
 
@@ -86,7 +119,7 @@ Media bytes come from `googlevideo.com` through the extension context
 |---|---|---|
 | File size | 2 GiB (`MAX_VIDEO_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` (audio: 1 GiB, `MAX_AUDIO_BYTES`) |
 | Streams | video `video/mp4` `avc1`/`av01` ≤ 1080p + audio `mp4a` itag 140 | `picker.js`; no AAC → no split option |
-| Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go to the staged file (ADR-18) |
+| Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go to the staged file (ADR-18); measured mid-job ≤ 0.25× the stream, peak 0.45× (T13.3, §2) |
 
 ## 5. Fast path and fallbacks
 
