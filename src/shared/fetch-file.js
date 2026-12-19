@@ -3,8 +3,8 @@
 // отдают 403 на повторные запросы, поэтому 1 МиБ — совместимый минимум.
 // Сетевой сбой чанка повторяется с экспоненциальным backoff: одна transient-ошибка
 // больше не рвёт трёхминутную загрузку (разбор лога 10.12, пункт 1).
-import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
-import { logWarn } from '../shared/log.js';
+import { BroLoaderError, ERROR_CODES } from './errors.js';
+import { logWarn } from './log.js';
 
 const DEFAULT_CHUNK_BYTES = 1024 * 1024;
 const MAX_CHUNKS = 4096;
@@ -210,8 +210,13 @@ export async function* fetchStream({
 
 // Буфер читателя может быть видом в общий пул — копируем, чтобы mp4box
 // и Blob не столкнулись с переиспользованными байтами следующего read().
+// Копия по индексам: view.slice() идёт через species (.constructor), а на
+// Xray-виде чужого realm (Firefox, контент-скрипт) это падает — см. base64.js.
 function toBuffer(view) {
-  return view.slice().buffer;
+  const length = view.length;
+  const copy = new Uint8Array(length);
+  for (let i = 0; i < length; i += 1) copy[i] = view[i];
+  return copy.buffer;
 }
 
 /**

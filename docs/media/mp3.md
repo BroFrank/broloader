@@ -5,10 +5,13 @@
 > [`src/background/mp3.js`](../../src/background/mp3.js) (pipeline; pure
 > helpers `floatTo16`, `resampleChannel`, `getStereoChannels`, `encodeMp3` are
 > unit-tested), transport in
-> [`src/background/fetch-file.js`](../../src/background/fetch-file.js), disk
+> [`src/shared/fetch-file.js`](../../src/shared/fetch-file.js) pulled by the
+> tab through [`src/background/media-source.js`](../../src/background/media-source.js)
+> (ADR-19, T14.2), disk
 > staging in [`src/background/staging.js`](../../src/background/staging.js)
-> (ADR-18). Runs in the offscreen document (Chrome) or the background page
-> (Firefox) — wherever Web Audio exists.
+> (ADR-18). The pipeline runs in the offscreen document (Chrome) or the
+> background page (Firefox) — wherever Web Audio exists; the media bytes
+> come from the page's content script.
 
 ## 1. Why transcode
 

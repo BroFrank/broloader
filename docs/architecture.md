@@ -71,12 +71,18 @@ No direct `runtime.sendMessage` from UI code (AGENTS.md §5.8).
 - `sendToBackground`, `sendToTab(tabId, …)` and `broadcastToTabs` (progress).
   The tab list is cached for 30 s and invalidated on tab events — a lost
   terminal broadcast used to leave a control stuck in `busy`.
+- The Chrome offscreen document supports only `runtime` (no `tabs`), so the
+  media bridge relays tab requests through the background (`MEDIA_RELAY`:
+  offscreen → background → tab, `canSendToTab` picks the transport; the
+  outer timeout carries a margin over the inner one). Firefox runs the
+  pipeline in the background page, where `sendToTab` works directly.
 - Progress: `jobs.js` broadcasts `JOB_PROGRESS` to YouTube tabs (throttled to
   250 ms); controls render it, the popup reads job state instead.
 
 Core message types live in [`src/shared/constants.js`](../src/shared/constants.js)
 (`MESSAGE`): `PING`, `GET_FORMATS`, `PLAYER_FETCH`, `GET_JOBS`, `START_JOB`,
-`JOB_PROGRESS`, `CANCEL_JOB`, the `OFFSCREEN_*` family, `CONTENT_PING`,
+`JOB_PROGRESS`, `CANCEL_JOB`, the `OFFSCREEN_*` family, the `MEDIA_*` family
+(`MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT`, `MEDIA_RELAY`), `CONTENT_PING`,
 `GET_PERMISSIONS`, `REQUEST_PERMISSIONS`. Journal messages (`log_append`, …)
 live in [`src/diagnostics/constants.js`](../src/diagnostics/constants.js) so
 they never reach the release bundle.

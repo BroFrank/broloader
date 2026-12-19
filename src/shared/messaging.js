@@ -11,6 +11,11 @@ const sendRuntimeMessage = promisify((...args) => api.runtime.sendMessage(...arg
 const tabsQuery = api?.tabs ? promisify((...args) => api.tabs.query(...args)) : null;
 const tabsSendMessage = api?.tabs ? promisify((...args) => api.tabs.sendMessage(...args)) : null;
 
+// Есть ли tabs-транспорт. В offscreen-документе Chrome поддерживается только
+// runtime, и медиа-мост ретранслирует запросы к вкладке через фон (ADR-19,
+// background/media-source.js).
+export const canSendToTab = Boolean(tabsSendMessage);
+
 // Список вкладок кэшируется: прогресс идёт часто, а tabs.query на каждый
 // процент — лишняя нагрузка. 30 секунд достаточно, чтобы пережить одну задачу.
 // Кэш сбрасывается и на события вкладок: вкладка, открытая (или ушедшая с

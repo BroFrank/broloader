@@ -4,6 +4,9 @@
 // harness'а jobs.test.js:
 //   - tabs.sendMessage отвечает на PLAYER_FETCH конвертом { ok, data } —
 //     ожидавшая задача стартует со свежим force-резолвом со страницы;
+//   - MEDIA_OPEN/MEDIA_CHUNK/MEDIA_ABORT (ADR-19) обслуживает настоящий
+//     контентный обработчик (sites/youtube/content/media-streams.js) поверх
+//     того же поддельного fetch: мост тянет чанки «из вкладки» как в проде;
 //   - runtime.sendMessage собирает JOB_PROGRESS — терминалы и ошибки видно;
 //   - fetch «вратарь»: первый запрос висит на gate, пока тест его не
 //     отпустит, — так активная задача гарантированно занята в момент
@@ -13,6 +16,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_QUEUED_JOBS, MESSAGE, PLAYER_CACHE_PREFIX } from '../src/shared/constants.js';
+import { toErrorPayload } from '../src/shared/errors.js';
 import * as queue from '../src/background/queue.js';
 import { normalizePlayer } from '../src/sites/youtube/background/formats.js';
 
@@ -158,6 +162,8 @@ globalThis.chrome = {
     query: (_filter, cb) => cb([]),
     // PLAYER_FETCH — force-резолв ожидающей задачи (api.js → sendToTab).
     // Конверт повторяет content-скрипт: { ok, data: { client, data } }.
+    // MEDIA_* — контентная половина транспорта (ADR-19): обработчики
+    // media-streams.js поверх поддельного fetch, конверт как у onMessage.
     sendMessage: (_tabId, message, cb) => {
       if (message?.type === MESSAGE.PLAYER_FETCH) {
         const videoId = message.payload?.videoId;
@@ -165,7 +171,33 @@ globalThis.chrome = {
         cb?.({ ok: true, data: env.tabResponseFor(videoId) });
         return;
       }
-      cb?.(undefined);
+      const type = message?.type;
+      if (
+        type !== MESSAGE.MEDIA_OPEN &&
+        type !== MESSAGE.MEDIA_CHUNK &&
+        type !== MESSAGE.MEDIA_ABORT
+      ) {
+        cb?.(undefined);
+        return;
+      }
+      const payload = message?.payload ?? {};
+      (async () => {
+        // Отложенный импорт: media-streams.js тянет platform.js, а тот читает
+        // namespace при загрузке — статический импорт обогнал бы присваивание
+        // globalThis.chrome выше. Первый вызов — уже внутри теста; дальше
+        // срабатывает кэш модулей.
+        const media = await import('../src/sites/youtube/content/media-streams.js');
+        const run =
+          type === MESSAGE.MEDIA_OPEN
+            ? media.openStream(payload)
+            : type === MESSAGE.MEDIA_CHUNK
+              ? media.nextChunk(payload)
+              : media.abortStream(payload);
+        run.then(
+          (data) => cb?.({ ok: true, data }),
+          (error) => cb?.({ ok: false, error: toErrorPayload(error) }),
+        );
+      })();
     },
     onCreated: { addListener() {} },
     onRemoved: { addListener() {} },

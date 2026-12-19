@@ -612,6 +612,7 @@ async function runJob(job, option, videoOptions = []) {
                 url: currentOption.video.url,
                 contentLength: currentOption.video.contentLength,
                 noRange: currentOption.video.noRange === true,
+                tabId: job.tabId,
               },
               runFetch,
             );
@@ -632,6 +633,7 @@ async function runJob(job, option, videoOptions = []) {
                   contentLength: currentOption.audio.contentLength,
                   noRange: currentOption.audio.noRange === true,
                 },
+                tabId: job.tabId,
               },
               runMux,
             );
@@ -650,6 +652,7 @@ async function runJob(job, option, videoOptions = []) {
               },
               bitrateKbps: currentOption.bitrateKbps,
               durationSec: currentOption.durationSec ?? null,
+              tabId: job.tabId,
             },
             runMp3,
           );

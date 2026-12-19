@@ -1,11 +1,12 @@
 // Склейка MP4 без перекодирования: mp4box.js, фрагментированный вывод
 // с moov в начале (faststart). Работает в offscreen (Chrome) и background page (Firefox).
 // Результат пишется на диск (ADR-18, T9.4): батчи и чанки идут сразу в файл
-// OPFS, весь файл в память не поднимается ни на одной стадии.
+// OPFS, весь файл в память не поднимается ни на одной стадии. Медиа-чанки
+// приходят с вкладки через media-source (ADR-19, T14.2).
 import { createFile, DataStream } from 'mp4box';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo, logWarn } from '../shared/log.js';
-import { fetchStream, fetchWhole } from './fetch-file.js';
+import { openMediaStream } from './media-source.js';
 import { openStagedFile, removeStagedFile } from './staging.js';
 
 const BATCH_SAMPLES = 256;
@@ -210,6 +211,7 @@ async function ingestStream({
   expectedBytes,
   signal,
   noRange = false,
+  tabId = null,
   out,
   kind,
   createTrack,
@@ -256,25 +258,17 @@ async function ingestStream({
   };
 
   let offset = 0;
-  const stream = noRange
-    ? fetchWhole({
-        url,
-        expectedBytes,
-        signal,
-        onProgress: ({ received, total }) => {
-          bytesReceived = received;
-          onBytes?.({ received, total });
-        },
-      })
-    : fetchStream({
-        url,
-        expectedBytes,
-        signal,
-        onProgress: ({ received, total }) => {
-          bytesReceived = received;
-          onBytes?.({ received, total });
-        },
-      });
+  const stream = openMediaStream({
+    tabId,
+    url,
+    expectedBytes,
+    signal,
+    noRange,
+    onProgress: ({ received, total }) => {
+      bytesReceived = received;
+      onBytes?.({ received, total });
+    },
+  });
 
   for await (const buffer of stream) {
     if (signal?.aborted) throw abortError();
@@ -404,6 +398,7 @@ async function copyStagedFile(staged, write, signal) {
  *   jobId?: string,
  *   video: { url: string, contentLength?: number, noRange?: boolean },
  *   audio: { url: string, contentLength?: number, noRange?: boolean },
+ *   tabId?: number | null,
  * }} payload
  * @param {{
  *   signal?: AbortSignal,
@@ -436,6 +431,7 @@ export async function runMux(payload, { signal, onProgress, getRoot } = {}) {
       expectedBytes: payload.video.contentLength,
       signal,
       noRange: payload.video.noRange === true,
+      tabId: payload.tabId ?? null,
       out,
       kind: 'video',
       createTrack: addVideoTrack,
@@ -457,6 +453,7 @@ export async function runMux(payload, { signal, onProgress, getRoot } = {}) {
       expectedBytes: payload.audio.contentLength,
       signal,
       noRange: payload.audio.noRange === true,
+      tabId: payload.tabId ?? null,
       out,
       kind: 'audio',
       createTrack: addAudioTrack,
@@ -517,7 +514,7 @@ export async function runMux(payload, { signal, onProgress, getRoot } = {}) {
  * Отмена и ошибка удаляют staged-файл.
  * noRange: поток тянется одним запросом без Range — ссылки клиента ANDROID
  * отдают 403 на повторные Range-запросы (AGENTS.md §8).
- * @param {{ jobId?: string, url: string, contentLength?: number, noRange?: boolean }} payload
+ * @param {{ jobId?: string, url: string, contentLength?: number, noRange?: boolean, tabId?: number|null }} payload
  * @param {{
  *   signal?: AbortSignal,
  *   onProgress?: (progress: number) => void,
@@ -534,22 +531,18 @@ export async function runFetch(payload, { signal, onProgress, getRoot } = {}) {
   logInfo('fetch', 'start', {
     expectedBytes: expectedBytes ?? null,
     noRange: payload.noRange === true,
+    tabId: payload.tabId ?? null,
   });
 
   try {
-    const stream = payload.noRange === true
-      ? fetchWhole({
-          url: payload.url,
-          expectedBytes,
-          signal,
-          onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
-        })
-      : fetchStream({
-          url: payload.url,
-          expectedBytes,
-          signal,
-          onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
-        });
+    const stream = openMediaStream({
+      tabId: payload.tabId ?? null,
+      url: payload.url,
+      expectedBytes,
+      signal,
+      noRange: payload.noRange === true,
+      onProgress: progressMapper(onProgress, 0, 95, expectedBytes),
+    });
 
     for await (const buffer of stream) {
       if (signal?.aborted) throw abortError();

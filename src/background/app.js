@@ -22,6 +22,7 @@ import {
   startJob,
 } from './jobs.js';
 import { onKeepAliveTick } from './keep-alive.js';
+import { relayToTab } from './media-source.js';
 
 // Обработчик сообщений, которым не нашлось места в core-списке: в dev
 // через него регистрируются сообщения журнала (LOG_APPEND/FLUSH/
@@ -66,6 +67,12 @@ onMessage(async (message, sender) => {
 
     case MESSAGE.OFFSCREEN_FAILED:
       return handleOffscreenFailed(message.payload ?? {});
+
+    case MESSAGE.MEDIA_RELAY:
+      // Offscreen-документ Chrome не имеет tabs API: его медиа-запросы к
+      // вкладке пересылает фон (ADR-19, media-source.js). Ответ — данные
+      // вкладки как есть; ошибки идут конвертом messaging.
+      return relayToTab(message.payload);
 
     case MESSAGE.GET_PERMISSIONS:
       return getHostPermissionState();

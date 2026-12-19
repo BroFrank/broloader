@@ -219,8 +219,9 @@ Formatting: base 1024, one decimal, `Intl.NumberFormat('ru-RU')`, suffix
 - Network failure of a video stream (`NETWORK`/`TIMEOUT`): the job falls back
   to the **next lower height** (`job.fallback`) instead of retrying the same
   1080p; the last attempt has no fallback — the error goes through.
-- Chunk-level network failures retry inside `fetch-file.js` (4 attempts,
-  500 → 1000 → 2000 ms backoff) before surfacing.
+- Chunk-level network failures retry inside `shared/fetch-file.js`, which the
+  tab's content script runs (ADR-19): 4 attempts, 500 → 1000 → 2000 ms
+  backoff, before surfacing.
 
 ## 9. Edge cases
 

@@ -142,7 +142,7 @@ T14.1 обязан подтвердить это в Brave и Firefox до пер
     `dist/screenshots/`); ADR-19; `npm test` зелёный.
   - Коммит: `docs(decisions): fetch и склейка медиа на странице, мост сохранения`.
 
-- [ ] **T14.2. Медиа-транспорт в content script (page context).**
+- [x] **T14.2. Медиа-транспорт в content script (page context).**
   - Перенести запросы `googlevideo` (`fetchStream`, `fetchWhole`, Range-чанки, `noRange`,
     `403/410 → FORBIDDEN`) в контентный адаптер YouTube; фон поручает загрузку вкладке
     сообщением единого канала (`shared/messaging.js`), получает прогресс/результат/ошибку,

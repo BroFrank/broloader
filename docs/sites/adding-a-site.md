@@ -1,7 +1,7 @@
 # Adding a Site
 
 > **Status:** contract reference for the multi-site refactor (phase 2, T2.6;
-> refreshed in phase 13, T13.1).
+> refreshed in phase 13, T13.1, and phase 14, T14.2 — media transport).
 > English on purpose — all `docs/` are English. Detailed YouTube facts live in
 > `docs/sites/youtube.md`.
 
@@ -85,12 +85,19 @@ What `content/index.js` runs through `getContentSite(siteId)`:
 | Function | Purpose |
 |---|---|
 | `init()` | Mount the site UI (YouTube: injector + portal; SPA subscriptions live inside) |
-| `handleMessage(message)` | Reply to messages addressed to the page (`PLAYER_FETCH`, `CONTENT_PING`); unknown type → `null` |
+| `handleMessage(message)` | Reply to messages addressed to the page (`PLAYER_FETCH`, `MEDIA_OPEN` / `MEDIA_CHUNK` / `MEDIA_ABORT`, `CONTENT_PING`); unknown type → `null` |
 | `cleanup()` | Full teardown: block, controls, portal, polling, observers |
 
 Rules:
 
 - No background module imports (`background/*`, log store).
+- **Media transport lives here too** (ADR-19, T14.2): the core bridge
+  `background/media-source.js` speaks `MEDIA_OPEN` / `MEDIA_CHUNK` /
+  `MEDIA_ABORT` to the tab, and the site's content side owns the stream
+  registry and the actual `googlevideo` fetches (YouTube:
+  `content/media-streams.js` over `shared/fetch-file.js`). A new site routes
+  its own media messages through its `handleMessage`; the core never learns
+  which site answers.
 - Injection is idempotent; the entry (`content/index.js`) decides *whether* to
   run the adapter (site matched by `location.href`), the adapter decides *how*.
 - `siteId` is carried on every message to the background; the default is

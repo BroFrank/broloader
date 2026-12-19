@@ -101,16 +101,16 @@ AGENTS.md  TASKS.md  CHANGELOG.md  package.json  build.mjs  .gitignore
 .opencode/commands/{release,release_patch}.md
 manifests/{base,chrome,firefox}.json
 src/
-  background/{app,index,index-dev,jobs,queue,staging,download,fetch-file,mux,mp3,keep-alive,log-store,sites}.js
+  background/{app,index,index-dev,jobs,queue,staging,download,media-source,mux,mp3,keep-alive,log-store,sites}.js
   content/{index,sites}.js           entry + реестр контентных адаптеров
   offscreen/{offscreen.html,offscreen.js}
   popup/{popup.html,popup.css,popup.js,popup-dev.js,donate.js,diagnostics.js}
   diagnostics/{index,store,store-noop,noop,report,storage,env,redact,throttle,constants}.js
-  shared/{platform,constants,messaging,bytes,filename,errors,i18n,log,mode,permissions,progress,wallets}.js
+  shared/{platform,constants,messaging,bytes,filename,errors,i18n,log,mode,permissions,progress,wallets,base64,fetch-file}.js
   sites/index.js                     реестр сайтов: метаданные и чистые функции
   sites/youtube/{background,content}.js        адаптеры сайта
   sites/youtube/background/{api,formats,picker}.js
-  sites/youtube/content/{injector,controls,portal,style.css}
+  sites/youtube/content/{injector,controls,portal,media-streams,style.css}
   sites/youtube/{innertube,url,constants,preferences}.js
   vendor/lamejs/
 _locales/{ru,en}/messages.json
@@ -244,7 +244,11 @@ ytd-watch-metadata
 - Обязательные поля: `context.client`, `videoId`, `contentCheckOk: true`, `racyCheckOk: true`.
 - URL не модифицировать. При 403/410 — один повторный резолв, затем ошибка.
 - Взятие ждущей задачи со слотом — повторный force-резолв плеера (свежие ссылки, кэш пропускается); ошибка одной задачи очереди не блокирует остальные.
-- Медиа-запросы (Range, чанки по 1 МиБ) — из контекста расширения (host_permissions снимает CORS). Content script медиа не качает.
+- Медиа-запросы (Range, чанки по 1 МиБ) — из контекста страницы: вкладка
+  качает googlevideo content script'ом (page origin, ADR-19), фон лишь
+  координирует сообщениями `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT`
+  (`background/media-source.js` ↔ `sites/youtube/content/media-streams.js`).
+  Хост-разрешения остаются в манифесте как страховка.
 - Сетевой сбой чанка — повтор с backoff; при провале видео-потока пробуется следующий меньший формат (`job.fallback`).
 - Если выигравший клиент не отдал muxed, itag 18 добирается у следующего (`innertube.muxed_topup`; у ANDROID — без Range).
 
@@ -379,6 +383,8 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 | Очередь не дренируется, контрол вечно «В очереди» | зомби-задача держит единственный слот — её пайплайн умер вместе с прежней страницей | сторож: 60 с молчания → терминальный `INTERRUPTED` + `job.zombie`, очередь дренируется; отмена зомби освобождает слот |
 | Сироты в staging-каталоге OPFS | удаление временного файла упало (отмена, сон SW, ошибка диска) | `pruneStaleStaging` при старте фона; `staging.drop_failed` в журнале |
 | Скачанный файл без расширения / UUID вместо имени | OPFS не хранит MIME, Chromium теряет `filename` | `staging.finish({ mimeType })` оборачивает файл; слушатель `onDeterminingFilename` — `docs/troubleshooting.md` §2 |
+| Медиа-запрос к вкладке падает NO_RECEIVER в Chrome | offscreen-документ поддерживает только `runtime`, `tabs` там нет | мост ретранслирует запрос фоном (`MEDIA_RELAY`), транспорт — по `canSendToTab` |
+| «Permission denied … "constructor"» на первом чанке в Firefox | буфер из `response.arrayBuffer()` — Xray-вид чужого realm; species-методы (`subarray`, spread) читают `.constructor` | только индексный доступ: `bufferToBase64` / `toBuffer` (`shared/base64.js`, `shared/fetch-file.js`) |
 | Расхождение A/V после склейки | разные `timescale`/`edit list` | mp4box faststart + `ffprobe`, при сбое — 360p fallback |
 | `browser is not defined` | namespace | `shared/platform.js` |
 | Firefox не видит фон | указан только `service_worker` | дублировать `scripts` |

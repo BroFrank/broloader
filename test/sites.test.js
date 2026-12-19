@@ -69,6 +69,7 @@ const CORE_FILES = [
   'src/background/index.js',
   'src/background/app.js',
   'src/background/jobs.js',
+  'src/background/media-source.js',
   'src/popup/popup.js',
 ];
 

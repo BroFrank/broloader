@@ -27,6 +27,18 @@ export const MESSAGE = Object.freeze({
   // Сообщения диагностического журнала — в diagnostics/constants.js (T4.1),
   // чтобы не попадать в release-бандл.
   CONTENT_PING: 'content_ping',
+  // Медиа-транспорт со страницы (ADR-19, T14.2): фон просит вкладку качать
+  // googlevideo чанками, контент отдаёт их по одному (pull-модель). Обработчик
+  // живёт в контентном адаптере сайта (sites/youtube/content/media-streams.js),
+  // мост — background/media-source.js.
+  MEDIA_OPEN: 'media_open',
+  MEDIA_CHUNK: 'media_chunk',
+  MEDIA_ABORT: 'media_abort',
+  // Ретрансляция медиа-запроса через фон: в offscreen-документе Chrome
+  // поддерживается только runtime (tabs там нет), поэтому запрос к вкладке
+  // едет offscreen → фон → вкладка. Payload: { tabId, type, payload,
+  // timeoutMs }; обработчик — media-source.relayToTab.
+  MEDIA_RELAY: 'media_relay',
   // Host permissions (docs/architecture.md): проверка и запрос живут в фоне —
   // контент и popup обращаются к нему единым каналом.
   GET_PERMISSIONS: 'get_permissions',

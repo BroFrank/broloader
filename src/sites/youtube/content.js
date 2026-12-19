@@ -7,6 +7,7 @@ import { MESSAGE } from '../../shared/constants.js';
 import { fetchPlayerResponse } from './innertube.js';
 import { parseVideoId } from './url.js';
 import { cleanupInjector, initInjector } from './content/injector.js';
+import { abortStream, nextChunk, openStream } from './content/media-streams.js';
 import { initPortal } from './content/portal.js';
 
 // Маркер загрузки контент-скрипта: ставит content/index.js, читает ping.
@@ -25,6 +26,8 @@ export function initContentSite() {
  * Ответ на сообщение, адресованное контент-скрипту сайта.
  * PLAYER_FETCH — InnerTube-запрос из контекста страницы (AGENTS.md §8):
  * из extension-origin YouTube отвечает 403, поэтому запрос выполнила страница.
+ * MEDIA_OPEN/MEDIA_CHUNK/MEDIA_ABORT — медиа-транспорт (ADR-19): вкладка
+ * качает googlevideo, фон тянет чанки по одному (content/media-streams.js).
  * CONTENT_PING — проверка живости content script (диагностика popup).
  * Неизвестный тип — null: ответ у вызывающей стороны не обязателен.
  * @param {{ type?: string, payload?: Record<string, any> }} message
@@ -37,6 +40,15 @@ export function handleContentMessage(message) {
     return fetchPlayerResponse(message.payload?.videoId, {
       force: message.payload?.force === true,
     });
+  }
+  if (message?.type === MESSAGE.MEDIA_OPEN) {
+    return openStream(message.payload ?? {});
+  }
+  if (message?.type === MESSAGE.MEDIA_CHUNK) {
+    return nextChunk(message.payload ?? {});
+  }
+  if (message?.type === MESSAGE.MEDIA_ABORT) {
+    return abortStream(message.payload ?? {});
   }
   if (message?.type === MESSAGE.CONTENT_PING) {
     return {

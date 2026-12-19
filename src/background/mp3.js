@@ -2,12 +2,14 @@
 // Работает в offscreen (Chrome) или background page (Firefox), где есть Web Audio.
 // Кадры уходят в файл пачками, весь MP3 в память не копится. Исключение — сам
 // источник: decodeAudioData требует весь файл целиком, поэтому он живёт в памяти
-// (ограничен лимитом 2 ч, MAX_MP3_DURATION_SEC).
+// (ограничен лимитом 2 ч, MAX_MP3_DURATION_SEC). Медиа-чанки приходят с вкладки
+// через media-source (ADR-19, T14.2).
 import { MAX_MP3_DURATION_SEC } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo } from '../shared/log.js';
 import { lamejs } from '../vendor/lamejs/lame.all.js';
-import { collectStream, fetchStream, fetchWhole } from './fetch-file.js';
+import { collectStream } from '../shared/fetch-file.js';
+import { openMediaStream } from './media-source.js';
 import { openStagedFile } from './staging.js';
 
 const SAMPLE_RATE = 44100;
@@ -174,7 +176,7 @@ export async function encodeMp3(buffer, bitrateKbps, onProgress, signal, write) 
  * (ADR-18): кадры уходят в staged-файл пачками, весь MP3 в память не копится.
  * В памяти остаётся источник — decodeAudioData требует весь файл целиком
  * (это и держит лимит 2 ч, MAX_MP3_DURATION_SEC). Отмена и ошибка удаляют файл.
- * @param {{ jobId?: string, audio: { url: string, contentLength?: number, noRange?: boolean }, bitrateKbps: number, durationSec?: number }} payload
+ * @param {{ jobId?: string, audio: { url: string, contentLength?: number, noRange?: boolean }, bitrateKbps: number, durationSec?: number, tabId?: number|null }} payload
  * @param {{
  *   signal?: AbortSignal,
  *   onProgress?: (progress: number) => void,
@@ -203,9 +205,14 @@ export async function runMp3(payload, { signal, onProgress, getRoot } = {}) {
     if (size > 0) onProgress?.(Math.min(40, (40 * received) / size));
   };
   const source = await collectStream(
-    audio.noRange === true
-      ? fetchWhole({ url: audio.url, expectedBytes: audio.contentLength, signal, onProgress: onBytes })
-      : fetchStream({ url: audio.url, expectedBytes: audio.contentLength, signal, onProgress: onBytes }),
+    openMediaStream({
+      tabId: payload.tabId ?? null,
+      url: audio.url,
+      expectedBytes: audio.contentLength,
+      noRange: audio.noRange === true,
+      signal,
+      onProgress: onBytes,
+    }),
   );
   if (signal?.aborted) throw abortError();
   if (source.byteLength === 0) throw new BroLoaderError(ERROR_CODES.NO_AUDIO, 'пустой аудио-поток');

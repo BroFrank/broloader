@@ -81,7 +81,7 @@ Events are named `<scope>.<event>`; the main scopes:
 | `innertube` | `visitor`, `visitor_failed`, `client_fail`, `muxed_topup`, `topup_fail` |
 | `player` | `cache_hit`, `cache_skip`, `resolved` |
 | `job` | `run`, `queued`, `queued_start`, `queued_cancel`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `zombie`, `error` |
-| `net` / `fetch` | `chunk_retry`, `start`, `done` |
+| `net` | `media_open`, `media_done` (background bridge, `media-source.js`); `stream_open`, `stream_done`, `chunk_retry` (transport — the ring entries are written from the tab's content context, ADR-19) |
 | `mux` / `mp3` | `start`, `stream_done`, `done`, `decoded`, `task_failed` |
 | `staging` | `finish`, `prune`, `prune_failed`, `cancel_remove_failed`, `drop_failed` |
 | `save` | `start`, `start_failed`, `search_failed`, `complete`, `interrupted`, `no_id` |

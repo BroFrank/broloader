@@ -373,6 +373,23 @@ async function makePageTab(browserCdp, port, downloadDir) {
   };
 }
 
+// Снимок кольца журнала для отчёта о провале: последние записи и сэмплы
+// ошибок (те же поля, что у ringOf в кейсе очереди).
+async function ringSnapshot(env) {
+  const ext = await env.openExtPage();
+  try {
+    const report = await readLogReport({ js: ext.js });
+    return {
+      last: (report.entries ?? []).slice(-30),
+      errors: (report.errors ?? []).slice(-6),
+    };
+  } finally {
+    // close() синхронный (ws.close()), промиса нет — иначе .catch упал бы
+    // и стёр весь снимок.
+    try { ext.close(); } catch { /* вкладка могла уже умереть */ }
+  }
+}
+
 // --- Кейсы -----------------------------------------------------------------
 
 const CASES = [
@@ -741,6 +758,9 @@ const CASES = [
       }, { interval: 400 });
       const shot = busy ? await saveShot('mp4-busy-1440') : null;
       const job = await waitJob('video', 900000);
+      const ring = job?.value?.state === 'error'
+        ? await ringSnapshot(ctx).catch((error) => ({ error: String(error) }))
+        : null;
       const files = await filesAfter(baseline, 120000);
       const file = pickFile(files, '1080p', 'mp4');
       const probe = file ? await ffprobeInfo(file.full) : null;
@@ -755,6 +775,8 @@ const CASES = [
         clicked,
         busyMeta: busy?.meta ?? null,
         states: job?.states ?? null,
+        title: job?.value?.title ?? null,
+        ring,
         maxPct: job?.maxPct ?? null,
         file: file ? { name: file.name, size: file.size, uuidName: file.uuidName } : null,
         probe,
@@ -775,6 +797,9 @@ const CASES = [
       const clicked = await clickItem('audio', 'MP3 192');
       const expected = parseLabelSize(clicked);
       const job = await waitJob('audio', 600000);
+      const ring = job?.value?.state === 'error'
+        ? await ringSnapshot(ctx).catch((error) => ({ error: String(error) }))
+        : null;
       const files = await filesAfter(baseline, 120000);
       const file = pickFile(files, 'MP3 192', 'mp3');
       const probe = file ? await ffprobeInfo(file.full) : null;
@@ -787,6 +812,8 @@ const CASES = [
           && sizeDelta !== null && sizeDelta <= 0.03,
         clicked,
         states: job?.states ?? null,
+        title: job?.value?.title ?? null,
+        ring,
         maxPct: job?.maxPct ?? null,
         file: file ? { name: file.name, size: file.size, uuidName: file.uuidName } : null,
         probe,
@@ -1117,7 +1144,7 @@ const CASES = [
     page: null,
     selfNav: true,
     async run(ctx) {
-      const { popup, facts, downloadDir, stateOf } = ctx;
+      const { popup, facts, downloadDir, stateOf, only } = ctx;
       await popup.activate();
       await popup.click('#report');
       const file = await pollUntil(20000, async () => {
@@ -1155,13 +1182,24 @@ const CASES = [
           && e.data?.to === 'cancelled').length,
         injects: count('ui', 'inject'),
         boots: count('bg', 'boot'),
+        // Доказательство ADR-19/T14.2: чанки пришли со страницы (контент
+        // вкладка: net.stream_open/stream_done; мост: net.media_open/done).
+        netStreamOpen: count('net', 'stream_open'),
+        netStreamDone: count('net', 'stream_done'),
+        netMediaOpen: count('net', 'media_open'),
+        netMediaDone: count('net', 'media_done'),
       };
       const idle = await stateOf('audio');
       return {
+        // В полном прогоне счётчики обязаны быть: их кладут кейсы anchor,
+        // probe_popup и отмены. В режиме --only эти кейсы не шли — требуем
+        // только скачанный отчёт и непустое кольцо без ошибок.
         ok: Boolean(file) && Object.values(checks).every((v) => v !== false)
-          && summary.entries > 0 && summary.anchorMissing >= 1
-          && summary.probe + summary.probeFailed >= 1
-          && summary.jobCancelled + summary.jobStateCancelled >= 1,
+          && summary.entries > 0 && summary.errors === 0
+          && (only !== null && only !== undefined
+            || (summary.anchorMissing >= 1
+              && summary.probe + summary.probeFailed >= 1
+              && summary.jobCancelled + summary.jobStateCancelled >= 1)),
         file: file ? { name: file.name, size: file.size } : null,
         checks,
         summary,
@@ -1397,6 +1435,9 @@ async function main() {
       downloadDir,
       facts,
       popup: null,
+      // Режим --only: счётчики report_ring (anchor_missing, probe, отмены)
+      // производят другие кейсы полного прогона — в --only их нет.
+      only: opts.only,
     };
 
     for (const testCase of CASES) {
@@ -1416,7 +1457,7 @@ async function main() {
       // Вкладка popup открывается один раз — перед кейсом probe_popup (ей
       // нужны активная вкладка YouTube и наполненное кольцо журнала) или
       // popup_donate.
-      if ((testCase.id === 'probe_popup' || testCase.id === 'popup_donate') && env.popup === null) {
+      if ((testCase.id === 'probe_popup' || testCase.id === 'popup_donate' || testCase.id === 'report_ring') && env.popup === null) {
         env.popup = await makePopupTab(browserCdp, port, facts.extId, pageTarget.id);
         popup = env.popup;
       }

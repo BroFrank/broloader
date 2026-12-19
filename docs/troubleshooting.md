@@ -1,9 +1,9 @@
 # Troubleshooting
 
-> **Status:** current (phase 14, T14.1, 2026-12-19). Facts from the original
+> **Status:** current (phase 14, T14.1–T14.2, 2026-12-19). Facts from the original
 > plan — its risk table and known defects (both sections removed) — plus the
 > operational pitfalls of `AGENTS.md` §13 and the browser quirks found by the
-> T14.1 spike. The code is the source of truth.
+> T14.1 spike and the T14.2 live runs. The code is the source of truth.
 
 ## 1. Symptom → cause → what to do
 
@@ -32,6 +32,8 @@
 | `browser is not defined` | namespace | `shared/platform.js` (`globalThis.browser ?? globalThis.chrome`) |
 | Firefox shows no background | only `service_worker` in the manifest | firefox override adds `background.scripts` |
 | Controls invisible on the home page | mounted into a hidden `ytd-watch-metadata` template | anchors are valid only when visible (height > 0) |
+| MP3/video job fails at once with NO_RECEIVER «tabs API недоступен» (Chrome; fixed T14.2) | the offscreen document supports only `runtime` — there is no `tabs` there, so `sendToTab` has no transport | the bridge relays tab requests through the background (`MEDIA_RELAY`, transport chosen by `canSendToTab` in `media-source.js`) |
+| First chunk dies encoding with `Permission denied to access property "constructor"` (Firefox; fixed T14.2) | the chunk buffer is an Xray-wrapped foreign-realm `ArrayBuffer`: `length` and index access are allowed, but species methods (`subarray`, spread into `String.fromCharCode`) read `.constructor` and are denied | index-based `bufferToBase64` (`shared/base64.js`) and `toBuffer` (`shared/fetch-file.js`); no `subarray`/`slice`/spread on fetch bodies |
 
 ## 2. Known defects
 
@@ -101,7 +103,7 @@
 | 4 | Service worker sleeps mid-job | high | lost progress | offscreen (Chrome) / background page (Firefox), state in `storage.session`, restore on remount |
 | 5 | Memory on long 1080p mux | medium | tab crash | 1 MiB chunks written straight to the staged file (ADR-18), 2 GiB video / 1 GiB audio cap, fallback to a smaller quality |
 | 6 | A/V drift after mux | low | bad file | faststart, `ffprobe` check, `timescale` handling, fallback |
-| 7 | CORS/403 on googlevideo | medium | no download | `host_permissions` + fetch from the extension context, retries with backoff |
+| 7 | CORS/403 on googlevideo | medium | no download | fetch from the page origin (content script, ADR-19), `host_permissions` as safety net, retries with backoff |
 | 8 | Firefox host permissions not granted | medium | empty UI | `permissions.request` on click + explanation in popup and controls |
 | 9 | LAME quality at 320k | low | «mud» | comparison with ffmpeg possible; encoder swappable |
 | 10 | Portal clipped by foreign `overflow`/`transform` | low | invisible list | portal in `body`, `position: fixed`, checked by the matrix |
@@ -123,8 +125,10 @@
   under-reports as well (2,5 GiB wrote fine). `persist()` hangs in Firefox —
   moot on disk. Test FF profiles on a real disk (`BROLOADER_TMP`); the
   phase-15 caps (2,5 GiB video / 1,5 GiB audio) fit.
-- **Permissions** — the background fetches googlevideo, so a denied host
-  permission means dead downloads; the controls and the popup detect it up
+- **Permissions** — the tab fetches googlevideo from the page origin (ADR-19,
+  T14.2), and `host_permissions` stays in the manifest as a safety net, so a
+  denied host permission still matters for the fallback paths; the controls
+  and the popup detect it up
   front (`GET_PERMISSIONS`) and offer a request button instead of failing
   mid-download. Firefox needs the `permissions.request` flow; Chromium grants
   with the unpacked load.

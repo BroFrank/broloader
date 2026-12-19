@@ -630,6 +630,15 @@ async function runJobScenario({ kind, js, stateOf, navigate, addonId, profileDir
   if (!terminal || terminal.state !== 'done') {
     section.error = section.error ?? `состояние не «done»: ${terminal?.state ?? 'нет ответа'}`;
     section.title = terminal?.title ?? '';
+    // Журнал читаем и при error: иначе коды фона не видны, а отчёт
+    // фиксирует только заголовок контрола. Сбой чтения не фатален.
+    try {
+      await addonPageUrl({ profileDir, addonId, js, navigate });
+      const { entries } = await readLogReport({ js });
+      section.ring = entries.filter((entry) => (entry.t ?? 0) >= t0 - 2000).slice(-40);
+    } catch (e) {
+      section.ringError = String(e?.message ?? e);
+    }
     return section;
   }
 

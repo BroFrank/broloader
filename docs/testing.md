@@ -10,15 +10,15 @@ test artifacts never go into git.
 
 ## 1. Unit tests — `npm test`
 
-`node --test` over `test/*.js` (28 files, 220+ tests). No DOM, no browser:
+`node --test` over `test/*.js` (31 files, 243 tests). No DOM, no browser:
 pure logic and module boundaries. Coverage highlights:
 
 | Area | Tests |
 |---|---|
 | formats, picker, sizes, filenames, bytes | `formats`, `picker`, `mp3`, `filename`, `bytes`, `progress`, `mode` |
 | site registry and boundary | `sites` (no direct `sites/youtube/*` imports from the core, adapter contracts, match patterns vs manifest), `site-youtube`, `url`, `preferences` |
-| network layer | `innertube`, `fetch-file`, `keep-alive`, `messaging`, `permissions` (+`-noapi`) |
-| jobs | `jobs` (states, retries, fallback), `jobs-queue` (FIFO policy, one running slot, tail limit) |
+| network layer | `innertube`, `fetch-file`, `media-source` (bridge: remote tab path, local fallback, cancel), `media-streams` (content registry), `base64`, `keep-alive`, `messaging`, `permissions` (+`-noapi`) |
+| jobs | `jobs` (states, retries, fallback), `jobs-queue` (FIFO policy, one running slot, tail limit — media flows through the fake tab's `MEDIA_*` handlers as in production) |
 | media | `mux` (mp4box fixtures), `staging` (OPFS write/read/cleanup on every outcome) |
 | logging and locales | `log`, `log-noop` (alias parity), `locales` (ru/en parity, release filter) |
 | i18n and wallets | `i18n`, `wallets` (canonical addresses, QR SVG validity) |

@@ -1,7 +1,7 @@
 // Ретраи Range-чанков и детали сетевой ошибки (разбор лога 10.12, пункт 1).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fetchStream, fetchWhole } from '../src/background/fetch-file.js';
+import { fetchStream, fetchWhole } from '../src/shared/fetch-file.js';
 
 const URL = 'https://r1---sn-test.googlevideo.com/videoplayback?id=137';
 

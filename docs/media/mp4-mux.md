@@ -1,14 +1,17 @@
 # MP4 — Muxing and Chunked Fetch
 
-> **Status:** current (phase 13, T13.3, 2026-12-18; formerly phase 9, T9.4).
+> **Status:** current (phase 14, T14.2, 2026-12-19; formerly phase 13, T13.3).
 > Code:
 > [`src/background/mux.js`](../../src/background/mux.js) (orchestration),
-> [`src/background/fetch-file.js`](../../src/background/fetch-file.js)
+> [`src/background/media-source.js`](../../src/background/media-source.js)
+> (transport bridge),
+> [`src/shared/fetch-file.js`](../../src/shared/fetch-file.js)
 > (transport), [`src/background/staging.js`](../../src/background/staging.js)
 > (disk staging, ADR-18),
 > [`src/sites/youtube/background/picker.js`](../../src/sites/youtube/background/picker.js)
-> (stream choice). Runs in the offscreen document (Chrome) or the background
-> page (Firefox) — never on the main thread or in the service worker.
+> (stream choice). Orchestration runs in the offscreen document (Chrome) or
+> the background page (Firefox) — never on the main thread or in the service
+> worker; the media bytes come from the tab (§3, ADR-19).
 
 ## 1. Why mp4box and not ffmpeg
 
@@ -90,17 +93,35 @@ the heap drops to ≈ 2.4 МиБ. The same run before the fix grew linearly to
 The gate is peak < 2× the file, so the 2 ГиБ video limit keeps a comfortable
 margin.
 
-## 3. Transport (`fetch-file.js`)
+## 3. Transport (`fetch-file.js`, run by the tab)
 
-Media bytes come from `googlevideo.com` through the extension context
-(`host_permissions` removes CORS; `credentials: 'omit'`):
+Since ADR-19 (T14.2) the bytes are pulled **by the page**: the tab's content
+script runs the transport in the page context (`https://www.youtube.com`
+origin — the same origin the player itself uses, `credentials: 'omit'`, the
+URL is never modified). The background only coordinates:
+[`src/background/media-source.js`](../../src/background/media-source.js)
+(the bridge) and
+[`src/sites/youtube/content/media-streams.js`](../../src/sites/youtube/content/media-streams.js)
+(the per-tab stream registry) speak `MEDIA_OPEN` / `MEDIA_CHUNK` /
+`MEDIA_ABORT` over the single channel (`shared/messaging.js`); chunks travel
+as base64 strings because JSON messaging does not carry `ArrayBuffer`. The
+model is pull — one chunk per message — so backpressure and cancel semantics
+of the original generator are preserved; without a `tabId` the bridge falls
+back to a local `fetchStream`/`fetchWhole` in its own context. The Chrome
+offscreen document has no `tabs` API (only `runtime`), so there the bridge
+relays tab requests through the background (`MEDIA_RELAY`: offscreen →
+background → tab); Firefox runs the pipeline in the background page, where
+`sendToTab` is used directly.
+
+The transport itself — [`src/shared/fetch-file.js`](../../src/shared/fetch-file.js) —
+is unchanged (`host_permissions` stays in the manifest as a safety net):
 
 - **One chunk = 1 MiB**, sequential `Range: bytes=start-end` requests,
   `Content-Range` parsed to advance. 1 MiB is the compatibility minimum:
   VISIONOS answers 206 on any range, ANDROID answers **403 on repeated
   ranges**, so no chunk is ever requested twice.
 - Hard cap `MAX_CHUNKS = 4096` per stream (≈ 4 GiB — a sanity fence, not a
-  real limit).
+  real limit; covers the 2.5 GiB phase-15 cap with headroom).
 - A failed chunk retries with exponential backoff: 4 attempts total,
   500 → 1000 → 2000 ms. One transient failure no longer breaks a
   three-minute download. The error carries `offset` / `attempt` / status
