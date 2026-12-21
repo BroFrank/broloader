@@ -1,6 +1,6 @@
 # YouTube — Site Facts
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Everything here was verified
+> **Status:** current (phase 14, T14.3, 2026-12-21). Everything here was verified
 > against the live site (reference video `dcKxYScvUsU`, November 2026) and the
 > code on `main`. The condensed Russian version lives in
 > `AGENTS.md` §7–§9; the code is the source of truth.
@@ -161,9 +161,10 @@ ANDROID formats are flagged `noRange: true` — their URLs serve exactly one
 request without Range, so a muxed top-up from ANDROID is fetched in a single
 whole-stream request.
 
-Media URLs are never modified. Range chunks are fetched from the extension
-context (`host_permissions` removes CORS); the content script never fetches
-media. See [`../media/mp4-mux.md`](../media/mp4-mux.md) for chunking and
+Media URLs are never modified. Range chunks are fetched in the content script
+at the page origin (ADR-19, T14.3; `credentials: 'omit'`, URL unchanged),
+where the page pipeline runs; `host_permissions` stays in the manifest as a
+safety net. See [`../media/mp4-mux.md`](../media/mp4-mux.md) for chunking and
 retries.
 
 ## 6. What the picker builds — `picker.js`
@@ -210,7 +211,7 @@ Formatting: base 1024, one decimal, `Intl.NumberFormat('ru-RU')`, suffix
 | Limit | Value | Where |
 |---|---|---|
 | Max file size | video 2 GiB, audio 1 GiB (`TOO_BIG`) | `MAX_VIDEO_BYTES` / `MAX_AUDIO_BYTES`, `shared/constants.js`; `isTooBig(bytes, kind)` per site; the item is flagged `tooBig` and annotated, the job refuses |
-| Max MP3 duration | 2 h (`TOO_LONG`) | `MAX_MP3_DURATION_SEC`; the decoded stream lives in memory (≈ 0.34 МБ/s stereo float32, ≈ 2.5 ГБ peak — longer crashes the offscreen document). Flagged `tooLong`; re-checked inside `runMp3` as a second gate |
+| Max MP3 duration | 2 h (`TOO_LONG`) | `MAX_MP3_DURATION_SEC`; the decoded stream lives in page memory (≈ 0.34 МБ/s stereo float32, ≈ 2.5 ГБ peak — longer exhausts the tab). Flagged `tooLong`; re-checked inside `runMp3` as a second gate |
 | Concurrent jobs | 1 (`TOO_MANY_JOBS` past `MAX_QUEUED_JOBS` queued) | `MAX_RUNNING_JOBS`, `background/queue.js` — one job at a time, the rest queue FIFO |
 | Attempts per job | 5 | `MAX_ATTEMPTS`, `background/jobs.js` |
 

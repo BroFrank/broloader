@@ -1,8 +1,9 @@
 // Мост медиа-транспорта (ADR-19, T14.2): googlevideo качает вкладка, а не фон.
 // Range-запросы со страницы youtube.com проходят без CORS-претензий и без
 // host-permission на момент запроса; фон лишь координирует: OPEN → чанки по
-// одному (pull) → ABORT. Потребители (mux, mp3) получают тот же
-// AsyncGenerator<ArrayBuffer>, что отдавал fetch-file.js, — их цикл не меняется.
+// одному (pull) → ABORT. Основной пайплайн T14.3 тянет медиа сам в content
+// script (shared/fetch-file.js); мост оставлен совместимым транспортным слоем
+// и отдаёт тот же AsyncGenerator<ArrayBuffer>.
 //
 // Проводник чанков — base64: Chrome сериализует сообщения в JSON, и ArrayBuffer
 // границу не переживает (Firefox клонирует структуру, но один код на оба

@@ -14,16 +14,28 @@ export const MESSAGE = Object.freeze({
   START_JOB: 'start_job',
   JOB_PROGRESS: 'job_progress',
   CANCEL_JOB: 'cancel_job',
-  // Обмен с offscreen-документом Chrome. В Firefox те же функции
-  // вызываются напрямую из background page.
-  OFFSCREEN_MUX: 'offscreen_mux',
-  OFFSCREEN_FETCH: 'offscreen_fetch',
-  OFFSCREEN_MP3: 'offscreen_mp3',
-  OFFSCREEN_CANCEL: 'offscreen_cancel',
+  // Тяжёлый медиа-пайплайн теперь выполняется в content script страницы
+  // (ADR-19, T14.3): фон поручает запуск вкладке и получает прогресс/итог
+  // отдельными сообщениями. PIPELINE_RUN отвечает сразу { started: true },
+  // результат приходит PIPELINE_DONE/FAILED; отмена — PIPELINE_CANCEL.
+  PIPELINE_RUN: 'pipeline_run',
+  PIPELINE_PROGRESS: 'pipeline_progress',
+  PIPELINE_DONE: 'pipeline_done',
+  PIPELINE_FAILED: 'pipeline_failed',
+  PIPELINE_CANCEL: 'pipeline_cancel',
+  // Мост записи staged-файла (ADR-19): content script шлёт готовые чанки
+  // mux/mp3, хранилище ведёт контекст с OPFS и URL.createObjectURL —
+  // offscreen в Chrome или background page в Firefox. STAGED_COPY копирует
+  // payload-файл склейки в финальный внутри этого контекста, не гоняя
+  // мегабайты обратно на страницу.
+  STAGED_OPEN: 'staged_open',
+  STAGED_WRITE: 'staged_write',
+  STAGED_FINISH: 'staged_finish',
+  STAGED_COPY: 'staged_copy',
+  STAGED_CANCEL: 'staged_cancel',
+  STAGED_RELEASE: 'staged_release',
+  // Обмен с offscreen-документом Chrome (мост сохранения): отзыв blob:-URL.
   OFFSCREEN_REVOKE: 'offscreen_revoke',
-  OFFSCREEN_PROGRESS: 'offscreen_progress',
-  OFFSCREEN_DONE: 'offscreen_done',
-  OFFSCREEN_FAILED: 'offscreen_failed',
   // Сообщения диагностического журнала — в diagnostics/constants.js (T4.1),
   // чтобы не попадать в release-бандл.
   CONTENT_PING: 'content_ping',
@@ -60,7 +72,7 @@ export const PLAYER_CACHE_TTL_MS = 10 * 60 * 1000;
 export const PLAYER_FAIL_CACHE_TTL_MS = 3 * 60 * 1000;
 // Лимиты размера по типу файла (T10.1): видео — 2 ГиБ (видеопоток + аудио
 // либо muxed), аудио (MP3) — 1 ГиБ. Результат пишется на диск (ADR-18),
-// поэтому размер больше не диктуется памятью offscreen. Лимиты проверяются
+// поэтому размер больше не диктуется памятью пайплайна. Лимиты проверяются
 // до первого байта загрузки (TOO_BIG) и помечают сверхлимитные пункты списка.
 export const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_AUDIO_BYTES = 1 * 1024 * 1024 * 1024;
@@ -70,7 +82,7 @@ export const MAX_AUDIO_BYTES = 1 * 1024 * 1024 * 1024;
 // TOO_MANY_JOBS.
 export const MAX_RUNNING_JOBS = 1;
 export const MAX_QUEUED_JOBS = 8;
-// MP3 декодируется целиком в память: Float32-стерео 44,1 кГц — ≈ 0,34 МБ в секунду.
-// Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData роняет offscreen
-// (разбор лога 10.12, пункт 6).
+// MP3 декодируется целиком в память страницы: Float32-стерео 44,1 кГц — ≈ 0,34 МБ
+// в секунду. Два часа — ≈ 2,5 ГБ на пике; дольше decodeAudioData переполняет
+// память вкладки (разбор лога 10.12, пункт 6).
 export const MAX_MP3_DURATION_SEC = 2 * 60 * 60;

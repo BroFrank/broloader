@@ -8,21 +8,23 @@
 import { MESSAGE } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo } from '../shared/log.js';
-import { onMessage } from '../shared/messaging.js';
-import { api } from '../shared/platform.js';
+import { onMessage, sendToBackground } from '../shared/messaging.js';
+import { api, isFirefox } from '../shared/platform.js';
 import { getHostPermissionState, requestHostPatterns } from '../shared/permissions.js';
 import {
   cancelJob,
+  ensureOffscreen,
   getJobs,
-  handleOffscreenDone,
-  handleOffscreenFailed,
-  handleOffscreenProgress,
+  handlePipelineDone,
+  handlePipelineFailed,
+  handlePipelineProgress,
   keepAliveTick,
   resolveFormats,
   startJob,
 } from './jobs.js';
 import { onKeepAliveTick } from './keep-alive.js';
 import { relayToTab } from './media-source.js';
+import { handleStageMessage } from './stage-host.js';
 
 // Обработчик сообщений, которым не нашлось места в core-списке: в dev
 // через него регистрируются сообщения журнала (LOG_APPEND/FLUSH/
@@ -59,19 +61,36 @@ onMessage(async (message, sender) => {
     case MESSAGE.CANCEL_JOB:
       return cancelJob(message.payload?.jobId);
 
-    case MESSAGE.OFFSCREEN_PROGRESS:
-      return handleOffscreenProgress(message.payload ?? {});
+    case MESSAGE.PIPELINE_PROGRESS:
+      return handlePipelineProgress(message.payload ?? {});
 
-    case MESSAGE.OFFSCREEN_DONE:
-      return handleOffscreenDone(message.payload ?? {});
+    case MESSAGE.PIPELINE_DONE:
+      return handlePipelineDone(message.payload ?? {});
 
-    case MESSAGE.OFFSCREEN_FAILED:
-      return handleOffscreenFailed(message.payload ?? {});
+    case MESSAGE.PIPELINE_FAILED:
+      return handlePipelineFailed(message.payload ?? {});
+
+    case MESSAGE.STAGED_OPEN:
+    case MESSAGE.STAGED_WRITE:
+    case MESSAGE.STAGED_FINISH:
+    case MESSAGE.STAGED_COPY:
+    case MESSAGE.STAGED_CANCEL:
+    case MESSAGE.STAGED_RELEASE: {
+      // Staged-мост (ADR-19): в Chrome OPFS и blob:-URL умеет только
+      // offscreen-документ (мост сохранения), в Firefox — сама фоновая
+      // страница. Content шлёт STAGED_* единым каналом в фон, а не напрямую.
+      if (isFirefox || !api?.offscreen) return handleStageMessage(message);
+      await ensureOffscreen();
+      // Копирование payload → final идёт в хосте и может занять минуты на
+      // сотнях МиБ; остальные операции короткие, но с запасом на медленный диск.
+      const timeoutMs = message.type === MESSAGE.STAGED_COPY ? 30 * 60 * 1000 : 120_000;
+      return sendToBackground(message.type, message.payload ?? {}, { timeoutMs });
+    }
 
     case MESSAGE.MEDIA_RELAY:
-      // Offscreen-документ Chrome не имеет tabs API: его медиа-запросы к
-      // вкладке пересылает фон (ADR-19, media-source.js). Ответ — данные
-      // вкладки как есть; ошибки идут конвертом messaging.
+      // Ретрансляция медиа-запроса к вкладке через фон (media-source.js):
+      // остаётся совместимым путём для offscreen-контекста Chrome. Основной
+      // пайплайн T14.3 тянет медиа напрямую из content script.
       return relayToTab(message.payload);
 
     case MESSAGE.GET_PERMISSIONS:

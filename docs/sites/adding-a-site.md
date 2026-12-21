@@ -1,7 +1,8 @@
 # Adding a Site
 
 > **Status:** contract reference for the multi-site refactor (phase 2, T2.6;
-> refreshed in phase 13, T13.1, and phase 14, T14.2 — media transport).
+> refreshed in phase 13, T13.1, and phase 14, T14.2–T14.3 — media transport
+> and page-side pipeline).
 > English on purpose — all `docs/` are English. Detailed YouTube facts live in
 > `docs/sites/youtube.md`.
 
@@ -85,19 +86,24 @@ What `content/index.js` runs through `getContentSite(siteId)`:
 | Function | Purpose |
 |---|---|
 | `init()` | Mount the site UI (YouTube: injector + portal; SPA subscriptions live inside) |
-| `handleMessage(message)` | Reply to messages addressed to the page (`PLAYER_FETCH`, `MEDIA_OPEN` / `MEDIA_CHUNK` / `MEDIA_ABORT`, `CONTENT_PING`); unknown type → `null` |
+| `handleMessage(message)` | Reply to messages addressed to the page (`PLAYER_FETCH`, `PIPELINE_RUN` / `PIPELINE_CANCEL`, compatibility `MEDIA_OPEN` / `MEDIA_CHUNK` / `MEDIA_ABORT`, `CONTENT_PING`); unknown type → `null` |
 | `cleanup()` | Full teardown: block, controls, portal, polling, observers |
 
 Rules:
 
 - No background module imports (`background/*`, log store).
-- **Media transport lives here too** (ADR-19, T14.2): the core bridge
-  `background/media-source.js` speaks `MEDIA_OPEN` / `MEDIA_CHUNK` /
-  `MEDIA_ABORT` to the tab, and the site's content side owns the stream
-  registry and the actual `googlevideo` fetches (YouTube:
-  `content/media-streams.js` over `shared/fetch-file.js`). A new site routes
-  its own media messages through its `handleMessage`; the core never learns
-  which site answers.
+- **Media pipeline and transport live here too** (ADR-19, T14.2–T14.3): the
+  background sends `PIPELINE_RUN` / `PIPELINE_CANCEL` to the tab and receives
+  `PIPELINE_PROGRESS` / `PIPELINE_DONE` / `PIPELINE_FAILED`; the site's content
+  side runs `runFetch`/`runMux`/`runMp3` in the page context and fetches
+  `googlevideo` directly (YouTube: `content/pipeline.js` over
+  `background/mux.js`/`mp3.js` and `shared/fetch-file.js`). Staged writes use
+  the core `STAGED_*` bridge (`background/stage-host.js`; host = Chrome
+  offscreen or Firefox background page). The compatibility bridge
+  `background/media-source.js` still speaks `MEDIA_OPEN` / `MEDIA_CHUNK` /
+  `MEDIA_ABORT`, and the site's `content/media-streams.js` owns that stream
+  registry. A new site routes its own media messages through its
+  `handleMessage`; the core never learns which site answers.
 - Injection is idempotent; the entry (`content/index.js`) decides *whether* to
   run the adapter (site matched by `location.href`), the adapter decides *how*.
 - `siteId` is carried on every message to the background; the default is

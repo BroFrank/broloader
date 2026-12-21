@@ -101,16 +101,16 @@ AGENTS.md  TASKS.md  CHANGELOG.md  package.json  build.mjs  .gitignore
 .opencode/commands/{release,release_patch}.md
 manifests/{base,chrome,firefox}.json
 src/
-  background/{app,index,index-dev,jobs,queue,staging,download,media-source,mux,mp3,keep-alive,log-store,sites}.js
+  background/{app,index,index-dev,jobs,queue,staging,stage-host,download,media-source,mux,mp3,keep-alive,log-store,sites}.js
   content/{index,sites}.js           entry + реестр контентных адаптеров
-  offscreen/{offscreen.html,offscreen.js}
+  offscreen/{offscreen.html,offscreen.js}   мост сохранения (OPFS + blob:-URL, Chrome)
   popup/{popup.html,popup.css,popup.js,popup-dev.js,donate.js,diagnostics.js}
   diagnostics/{index,store,store-noop,noop,report,storage,env,redact,throttle,constants}.js
   shared/{platform,constants,messaging,bytes,filename,errors,i18n,log,mode,permissions,progress,wallets,base64,fetch-file}.js
   sites/index.js                     реестр сайтов: метаданные и чистые функции
   sites/youtube/{background,content}.js        адаптеры сайта
   sites/youtube/background/{api,formats,picker}.js
-  sites/youtube/content/{injector,controls,portal,media-streams,style.css}
+  sites/youtube/content/{injector,controls,portal,media-streams,pipeline,style.css}
   sites/youtube/{innertube,url,constants,preferences}.js
   vendor/lamejs/
 _locales/{ru,en}/messages.json
@@ -137,7 +137,7 @@ docs/                                документация (English); инд�
 3. **Текст из YouTube — только `textContent`.** Название видео не интерполируется в HTML/CSS/имя файла без санитайза.
 4. **Не читать и не отправлять cookies, токены, историю.** Никакой телеметрии и внешних серверов. В манифесте нет `cookies`, нет `<all_urls>`.
 5. **Не ломать вёрстку YouTube.** Инъекция идемпотентна, строка действий не переносится, при нехватке места контрол уходит в компактный режим, затем в popup.
-6. **Не блокировать основной поток.** Кодирование MP3 и склейка MP4 — только в offscreen (Chrome) / background page (Firefox).
+6. **Не блокировать страницу и основной поток.** Склейка MP4 и кодирование MP3 выполняются в content script страницы (page origin, ADR-19) с отдачей событийного цикла между чанками/батчами (`tick`); тяжёлая синхронная работа ограничена одной пачкой (≤ 1 МиБ / 256 выборок), весь файл в память не поднимается. Offscreen (Chrome) — только мост сохранения (OPFS + `blob:`-URL), в Firefox его роль играет background page.
 7. **Не оставлять «висящих» слушателей и порталов.** Всё снимается/удаляется на `yt-navigate-start`, `yt-navigate-finish` и `pagehide`.
 8. **Один канал сообщений** через `shared/messaging.js`. Прямые `chrome.runtime.sendMessage` из UI-кода запрещены.
 9. **Один источник правды о форматах** — `src/sites/youtube/background/{formats,picker}.js` через фоновый адаптер. UI не решает, что качать, он лишь отображает пункты, полученные из фона.
@@ -244,10 +244,15 @@ ytd-watch-metadata
 - Обязательные поля: `context.client`, `videoId`, `contentCheckOk: true`, `racyCheckOk: true`.
 - URL не модифицировать. При 403/410 — один повторный резолв, затем ошибка.
 - Взятие ждущей задачи со слотом — повторный force-резолв плеера (свежие ссылки, кэш пропускается); ошибка одной задачи очереди не блокирует остальные.
-- Медиа-запросы (Range, чанки по 1 МиБ) — из контекста страницы: вкладка
-  качает googlevideo content script'ом (page origin, ADR-19), фон лишь
-  координирует сообщениями `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT`
-  (`background/media-source.js` ↔ `sites/youtube/content/media-streams.js`).
+- Медиа-запросы (Range, чанки по 1 МиБ) — из контекста страницы: content
+  script исполняет пайплайн (`PIPELINE_RUN`/`PIPELINE_CANCEL`) и тянет
+  googlevideo напрямую через `shared/fetch-file.js` (page origin, ADR-19,
+  T14.3). Фон только рассылает задачу и принимает прогресс/итог
+  (`PIPELINE_PROGRESS`/`PIPELINE_DONE`/`PIPELINE_FAILED`). Готовые пачки
+  уходят в staged-мост `STAGED_*` (`background/stage-host.js`): хост —
+  offscreen в Chrome или background page в Firefox. Совместимый транспорт
+  `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT` (`background/media-source.js` ↔
+  `sites/youtube/content/media-streams.js`) сохранён отдельным слоем.
   Хост-разрешения остаются в манифесте как страховка.
 - Сетевой сбой чанка — повтор с backoff; при провале видео-потока пробуется следующий меньший формат (`job.fallback`).
 - Если выигравший клиент не отдал muxed, itag 18 добирается у следующего (`innertube.muxed_topup`; у ANDROID — без Range).
@@ -258,8 +263,8 @@ ytd-watch-metadata
 
 Детали — `docs/media/mp4-mux.md`, `docs/media/mp3.md`; эталонные размеры — `docs/sites/youtube.md` (§7).
 
-- **Видео** (только MP4, ≤ 1080p): `avc1` (приоритет) иначе `av01` + аудио `mp4a` (itag 140). Склейка `mp4box.js` в offscreen, **без перекодирования**, faststart. Быстрый путь/fallback — muxed itag 18. Лимит **2 ГиБ** (`MAX_VIDEO_BYTES`). Результат пишется на диск через staging (`src/background/staging.js`, OPFS, ADR-18): чанки 1 МиБ уходят в staged-файл сразу, весь файл в `ArrayBuffer`/`Blob` не поднимается. mp4box отдаёт выборки пачками по `BATCH_SAMPLES` (256) и освобождает пачку после записи — mid-job память ограничена текущей пачкой (замер в `docs/media/mp4-mux.md`).
-- **Аудио** (MP3 128/192/320, по умолчанию 192): источник itag 140, резерв 251. `decodeAudioData` → `lamejs` → staged-файл на диск (ADR-18), приведение к 44,1 кГц/стерео. Никакого ffmpeg.wasm. Лимиты: **1 ГиБ** (`MAX_AUDIO_BYTES`) и 2 ч (`MAX_MP3_DURATION_SEC` — в памяти живёт декодированный источник).
+- **Видео** (только MP4, ≤ 1080p): `avc1` (приоритет) иначе `av01` + аудио `mp4a` (itag 140). Склейка `mp4box.js` выполняется в content script страницы (ADR-19, T14.3), **без перекодирования**, faststart; между чанками/батчами отдаётся событийный цикл. Быстрый путь/fallback — muxed itag 18. Лимит **2 ГиБ** (`MAX_VIDEO_BYTES`). Результат пишется на диск через staged-мост (`STAGED_*` → `background/stage-host.js`, OPFS в `src/background/staging.js`, ADR-18): чанки 1 МиБ и батчи уходят в staged-файл сразу, весь файл в `ArrayBuffer`/`Blob` не поднимается. mp4box отдаёт выборки пачками по `BATCH_SAMPLES` (256) и освобождает пачку после записи — mid-job память ограничена текущей пачкой (замер в `docs/media/mp4-mux.md`).
+- **Аудио** (MP3 128/192/320, по умолчанию 192): источник itag 140, резерв 251. `decodeAudioData` → `lamejs` выполняется в content script страницы (ADR-19, T14.3), готовые пачки кадров идут через staged-мост в staged-файл на диск (ADR-18), приведение к 44,1 кГц/стерео. Никакого ffmpeg.wasm. Лимиты: **1 ГиБ** (`MAX_AUDIO_BYTES`) и 2 ч (`MAX_MP3_DURATION_SEC` — в памяти страницы живёт декодированный источник).
 - **Очередь**: слот один (`MAX_RUNNING_JOBS = 1`), остальные задачи — состояние `queued` в той же карте задач и в том же snapshot `storage.session`; FIFO-логика — `src/background/queue.js` (чистая), механика pump — `background/jobs.js`. Хвост ограничен `MAX_QUEUED_JOBS = 8` (дальше `TOO_MANY_JOBS`).
 - **Размеры**: один хелпер `shared/bytes.js` — база 1024, один десятичный знак, `Intl.NumberFormat('ru-RU')`, подпись «МБ». Тот же формат в списке, в контроле и в логах.
 
@@ -340,7 +345,7 @@ const a = document.getElementById('broloader-actions');
 10. Popup: описание, список сайтов, донат-экран (копирование, QR, «Назад», `Esc`), запасное скачивание на watch-странице и его отсутствие на чужой; ширины 320–400 px.
 11. Firefox: те же пункты + выдача host-permission.
 12. Диагностика (dev): `ui.anchor_missing` при долгом отсутствии селектов; «Проверить страницу» показывает ответ content script; отчёт не содержит URL с query, токенов, кошельков и названий видео.
-13. Staging: временные файлы OPFS удалены после done/error/cancel и на старте фона (`node tools/staging-check.mjs`); память offscreen/background не растёт с размером файла.
+13. Staging: временные файлы OPFS удалены после done/error/cancel и на старте фона (`node tools/staging-check.mjs`); память вкладки (пайплайн) и хоста staged-файла (offscreen/background) не растёт с размером файла.
 
 ### 11.4 Ворота сборки
 
@@ -379,11 +384,12 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 | 403/410 | истёк `expire` ссылки | один повторный резолв |
 | Строка действий перенеслась | `flex-wrap` + нехватка места | режимы по замеру, запас 12 px |
 | Пилюли ниже кнопок | высота захардкожена | `syncPillHeight` по замеру, `--broloader-pill-height` |
-| Контрол «завис» на 42 % | service worker уснул | состояние в `storage.session`, работа в offscreen |
+| Контрол «завис» на 42 % | service worker уснул или пайплайн вкладки не отвечает | состояние в `storage.session`, работа в content script, staged-мост в контексте расширения; сторож 25 с без прогресса → `job.stalled` |
 | Очередь не дренируется, контрол вечно «В очереди» | зомби-задача держит единственный слот — её пайплайн умер вместе с прежней страницей | сторож: 60 с молчания → терминальный `INTERRUPTED` + `job.zombie`, очередь дренируется; отмена зомби освобождает слот |
+| Вкладка подвисает на длинном 1080p | склейка/кодирование в content script без отдачи цикла | `tick()` после чанка/батча и записи пачки; пачка ≤ 1 МиБ / 256 выборок; замер памяти — `docs/media/mp4-mux.md` |
 | Сироты в staging-каталоге OPFS | удаление временного файла упало (отмена, сон SW, ошибка диска) | `pruneStaleStaging` при старте фона; `staging.drop_failed` в журнале |
 | Скачанный файл без расширения / UUID вместо имени | OPFS не хранит MIME, Chromium теряет `filename` | `staging.finish({ mimeType })` оборачивает файл; слушатель `onDeterminingFilename` — `docs/troubleshooting.md` §2 |
-| Медиа-запрос к вкладке падает NO_RECEIVER в Chrome | offscreen-документ поддерживает только `runtime`, `tabs` там нет | мост ретранслирует запрос фоном (`MEDIA_RELAY`), транспорт — по `canSendToTab` |
+| Медиа-запрос к вкладке падает NO_RECEIVER в Chrome | offscreen-документ поддерживает только `runtime`, `tabs` там нет | основной пайплайн исполняется в content script и тянет медиа напрямую; совместимый мост ретранслирует запрос фоном (`MEDIA_RELAY`), транспорт — по `canSendToTab` |
 | «Permission denied … "constructor"» на первом чанке в Firefox | буфер из `response.arrayBuffer()` — Xray-вид чужого realm; species-методы (`subarray`, spread) читают `.constructor` | только индексный доступ: `bufferToBase64` / `toBuffer` (`shared/base64.js`, `shared/fetch-file.js`) |
 | Расхождение A/V после склейки | разные `timescale`/`edit list` | mp4box faststart + `ffprobe`, при сбое — 360p fallback |
 | `browser is not defined` | namespace | `shared/platform.js` |

@@ -1,6 +1,6 @@
 # BroLoader Documentation
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). This page is the index:
+> **Status:** current (phase 14, T14.3, 2026-12-21). This page is the index:
 > repository layout, the document list and the reading order. All documents
 > including `docs/releases/` exist.
 
@@ -30,7 +30,8 @@ src/
   background/    app.js — общая проводка; точки входа index.js (release) и
                  index-dev.js (dev, + журнал); jobs (состояния задач), queue
                  (FIFO: один слот, хвост ожидающих), staging (OPFS, ADR-18),
-                 download, mux, mp3, keep-alive; sites.js — реестр фоновых
+                 stage-host (STAGED_* мост), download, mux/mp3 (раннеры для
+                 page-пайплайна), keep-alive; sites.js — реестр фоновых
                  адаптеров
   content/       content script entry (mounts the site content adapter);
                  sites.js — реестр контентных адаптеров
@@ -38,7 +39,8 @@ src/
                  report/storage/env/redact/throttle, constants; noop.js and
                  store-noop.js — no-op версии для release-сборки (T4.2);
                  фасады-реэкспорты: shared/log.js, background/log-store.js
-  offscreen/     offscreen document (Chrome): MP3 encoding, MP4 muxing
+  offscreen/     offscreen document (Chrome): staged save bridge only
+                 (OPFS + blob:-URL; no media pipeline)
   popup/         browser action popup: fallback download, donate; release
                  entry popup.js, dev entry popup-dev.js (+ diagnostics)
   shared/        platform, messaging, bytes, filename, i18n, …
@@ -48,7 +50,7 @@ src/
       background.js  background adapter: resolvePlayer/format options/limits/filename tokens
       content.js     content adapter: init/handleMessage (PLAYER_FETCH, CONTENT_PING)/cleanup
       background/    api, formats, picker
-      content/       injector, controls, portal, style.css
+      content/       injector, controls, portal, media-streams, pipeline, style.css
       innertube.js   InnerTube client (shared between content and background)
       url.js         video id parsing
   vendor/        mp4box.js, lamejs (bundled, no remote code)

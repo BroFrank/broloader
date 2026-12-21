@@ -1,17 +1,18 @@
 # MP3 — Transcode Pipeline
 
-> **Status:** current (phase 13, T13.1, 2026-12-18; formerly phase 9, T9.5).
+> **Status:** current (phase 14, T14.3, 2026-12-21; formerly phase 9, T9.5).
 > Code:
 > [`src/background/mp3.js`](../../src/background/mp3.js) (pipeline; pure
 > helpers `floatTo16`, `resampleChannel`, `getStereoChannels`, `encodeMp3` are
-> unit-tested), transport in
-> [`src/shared/fetch-file.js`](../../src/shared/fetch-file.js) pulled by the
-> tab through [`src/background/media-source.js`](../../src/background/media-source.js)
-> (ADR-19, T14.2), disk
-> staging in [`src/background/staging.js`](../../src/background/staging.js)
-> (ADR-18). The pipeline runs in the offscreen document (Chrome) or the
-> background page (Firefox) — wherever Web Audio exists; the media bytes
-> come from the page's content script.
+> unit-tested),
+> [`src/sites/youtube/content/pipeline.js`](../../src/sites/youtube/content/pipeline.js)
+> (page-side execution), transport in
+> [`src/shared/fetch-file.js`](../../src/shared/fetch-file.js), staged bridge
+> [`src/background/stage-host.js`](../../src/background/stage-host.js) and
+> disk staging in [`src/background/staging.js`](../../src/background/staging.js)
+> (ADR-18). The pipeline runs in the content script page context (ADR-19,
+> T14.3) — never in offscreen (Chrome keeps it only as the staged save bridge)
+> or the background page; Web Audio is used there.
 
 ## 1. Why transcode
 
@@ -29,11 +30,12 @@ lamejs encode → staged file on disk. No ffmpeg anywhere.
 
 ## 2. Pipeline (`runMp3`)
 
-1. **Fetch** (progress 0–40 %): the audio source is pulled through the same
-   transport as the mux path — 1 MiB Range chunks, or one whole-stream request
-   when the format is flagged `noRange` (ANDROID top-up). Chunks are
-   concatenated into a single `ArrayBuffer` (`collectStream`) — decoding
-   needs the whole file.
+1. **Fetch** (progress 0–40 %): the audio source is pulled by the content
+   script through the same transport as the mux path — 1 MiB Range chunks, or
+   one whole-stream request when the format is flagged `noRange` (ANDROID
+   top-up). Chunks are concatenated into a single `ArrayBuffer`
+   (`collectSource`, yielding `tick()` between chunks) — decoding needs the
+   whole file.
 2. **Decode** (progress → 55 %): `decodeAudioBuffer` prefers an
    `OfflineAudioContext(2, 1, 44100)` so the browser resamples to **44,1 kHz**
    during decode; falls back to a plain `AudioContext({ sampleRate: 44100 })`
@@ -48,40 +50,44 @@ lamejs encode → staged file on disk. No ffmpeg anywhere.
    bitrateKbps)`, driven in **1152-sample blocks** (one MPEG-1 Layer III
    frame). Each block goes Float32 [-1..1] → Int16 (`floatTo16`, clipped,
    `0x8000`/`0x7fff` scale) → `encodeBuffer`. Every 200 blocks the loop yields
-   to the event loop (`setTimeout 0`) so progress updates and aborts are
-   honored — encoding a long file never locks the context. `encoder.flush()`
-   appends the tail.
+   to the event loop (`tick()`, `setTimeout 0`) so progress updates and aborts
+   are honored — encoding a long file never locks the page. Each written batch
+   yields too. `encoder.flush()` appends the tail.
 5. **Stage** (ADR-18, T9.5): frames are accumulated in a batch and handed to
    `write` as a whole (`MP3_BATCH_BYTES` = 1 MiB, same idea as the 1 MiB fetch
    chunk), so only one batch is alive at a time — the MP3 itself never sits in
-   memory. Without a writer (`encodeMp3` called straight from the tests) the
-   frames come back as an array; the writer path is checked to produce the
-   same bytes. `staged.finish({ mimeType: 'audio/mpeg' })` closes the file and
-   returns `{ blobUrl, sizeBytes, key }` — a lazy `File` handle, so the
-   download does not read the file back either. OPFS keeps no MIME, so
+   memory. In the page pipeline `write` sends `STAGED_WRITE` over the bridge
+   to the staged host (`stage-host.js`); `STAGED_FINISH` closes the file and
+   returns `{ blobUrl, sizeBytes, key }` from the extension context (offscreen
+   in Chrome, background page in Firefox) — a lazy `File` handle, so the
+   download does not read the file back either. Without a writer (`encodeMp3`
+   called straight from the tests) the frames come back as an array; the
+   writer path is checked to produce the same bytes. OPFS keeps no MIME, so
    `finish` wraps the file in a typed `File` without copying bytes: without
    it, Chromium's fallback download name loses even the extension
    (`docs/troubleshooting.md` §2). Cancel and failure remove the file
-   (`staged.cancel()`); the key travels in `OFFSCREEN_DONE` to `job.stagingKey`.
+   (`staged.cancel()` → `STAGED_CANCEL`); the key travels in `PIPELINE_DONE`
+   to `job.stagingKey`.
 
    The staged file is opened **after** decoding: while the source is being
    fetched and decoded there is nothing on disk yet, so an abort on those
    stages leaves no orphan.
 
 The one thing that still lives in memory is the **source**: `decodeAudioData`
-needs the whole `ArrayBuffer` (`collectStream`), and the decoded PCM is
+needs the whole `ArrayBuffer` (`collectSource`), and the decoded PCM is
 stereo Float32 (≈ 0.34 МБ per second). That, not the output, is what the 2 h
 limit is about (§3).
 
-Progress map: 0–40 fetch / 40–55 decode / 55–95 encode; 96–100 is the save
-stage in `jobs.js` (the runner deliberately stops at 95). `jobs.js` saves the
-`blobUrl` as `{title} [{videoId}] MP3 <bitrate>.mp3`.
+Progress map: 0–40 fetch / 40–55 decode / 55–95 encode (reported via
+`PIPELINE_PROGRESS`); 96–100 is the save stage in `jobs.js` (the runner
+deliberately stops at 95). `jobs.js` saves the `blobUrl` from
+`PIPELINE_DONE` as `{title} [{videoId}] MP3 <bitrate>.mp3`.
 
 ## 3. Limits
 
 | Limit | Value | Why / where |
 |---|---|---|
-| Duration | **2 h** (`MAX_MP3_DURATION_SEC`) | the *source* lives in memory: stereo Float32 44,1 кГц ≈ 0.34 МБ/s → ≈ 2.5 ГБ peak; longer crashes the offscreen document (log analysis 10.12). The output no longer adds to that (T9.5 — frames go to disk). Enforced twice: `startJob` refuses (`TOO_LONG`) and `runMp3` re-checks as a second gate |
+| Duration | **2 h** (`MAX_MP3_DURATION_SEC`) | the *source* lives in page memory: stereo Float32 44,1 кГц ≈ 0.34 МБ/s → ≈ 2.5 ГБ peak; longer exhausts the tab (log analysis 10.12). The output does not add to that (T9.5 — frames go to disk). Enforced twice: `startJob` refuses (`TOO_LONG`) and `runMp3` re-checks as a second gate |
 | File size | 1 GiB (`MAX_AUDIO_BYTES`) | its own audio limit (video: 2 GiB); MP3 items are flagged `tooBig` when over |
 | Concurrent jobs | 1 | `MAX_RUNNING_JOBS`, shared with video; the rest queue FIFO (`src/background/queue.js`) |
 | Memory | batch ≤ 1 МиБ кадров | the whole MP3 is never one `ArrayBuffer`/`Blob` (ADR-18) |
@@ -113,8 +119,8 @@ item; the list runs high→low). Downloaded sizes are checked against the label
 | Mono source | duplicated to stereo, tested (`test/mp3.test.js`) |
 | 48 кГц Opus source | linear resample to 44,1 кГц, tested |
 | Very short video | short buffers handled (empty channel data → `NO_AUDIO`), tested |
-| Page reload while encoding | job state lives in `storage.session`; the reload does not cancel the offscreen work |
-| Cancel | `AbortSignal` checked per block; aborts the fetch and the encode loop; the staged file is removed |
+| Page reload while encoding | the page pipeline dies with the tab; job state lives in `storage.session`, and the watchdog retires a silent running job as `INTERRUPTED` after 60 s (`job.zombie`) and drains the queue (T11.4, T14.5 lifecycle) |
+| Cancel | `PIPELINE_CANCEL` aborts the controller; `AbortSignal` checked per block/chunk; aborts the fetch and the encode loop; the staged file is removed (`STAGED_CANCEL`) |
 | Disk full / OPFS gone while staging | `STORAGE_FAILED` ("нет места на диске"), the staged file is removed (`test/mp3.test.js`) |
 
 ## Related

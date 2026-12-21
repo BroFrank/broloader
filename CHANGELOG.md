@@ -12,6 +12,19 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
 
 ### Changed
 
+- MP4 muxing, single-stream fetch and MP3 encoding now execute in the page's
+  content script (ADR-19, T14.3) instead of the offscreen/background context:
+  `PIPELINE_RUN`/`PIPELINE_CANCEL` drive `runFetch`/`runMux`/`runMp3` in the
+  page origin with direct media fetches, yielding the event loop after every
+  chunk and batch; progress/results return as `PIPELINE_PROGRESS`/`DONE`/
+  `FAILED`. The memory bounds of batches (1 MiB / 256 samples) and staging
+  are preserved.
+- Staged output crosses the `STAGED_OPEN`/`WRITE`/`FINISH`/`COPY`/`CANCEL`/
+  `RELEASE` bridge (`background/stage-host.js`). The Chrome offscreen document
+  is reduced to a staged save host (OPFS + `blob:` URL, `OFFSCREEN_REVOKE`),
+  Firefox runs the same host in its background page, and the faststart
+  payload copy happens in the host. The old offscreen media messages are
+  removed; the `MEDIA_*` transport remains as a compatibility layer.
 - Media transport runs in the page context (ADR-19, T14.2): the tab's content
   script pulls `googlevideo` chunks (1 MiB, `credentials: 'omit'`, URL
   unmodified) over the `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT` bridge, while

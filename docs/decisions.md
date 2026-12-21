@@ -1,6 +1,6 @@
 # Decisions (ADRs)
 
-> **Status:** current (phase 14, T14.1, 2026-12-19). ADR-1…ADR-9 are carried
+> **Status:** current (phase 14, T14.3, 2026-12-21). ADR-1…ADR-9 are carried
 > over from the original plan (its architecture section, removed; updated where
 > later work superseded details);
 > ADR-10…ADR-17 record the decisions made in the multi-site refactor, in the
@@ -74,22 +74,30 @@ H.264 + AAC streams concatenate into a valid MP4 without transcoding —
 faststart `moov`; Range chunks of 1 MiB keep memory under control and go
 straight to the staged file (ADR-18); 2 GiB video file limit with a fallback to
 muxed itag 18 (360p) when the split path fails.
+Since T14.3 the mux runs in the **content script page context** (ADR-19): the
+batches go through the `STAGED_*` bridge to the extension-context staged file;
+the event loop yields after each chunk and batch.
 ffmpeg.wasm was rejected (+31 MiB, CSP, memory).
 
 Code: [`src/background/mux.js`](../src/background/mux.js),
+[`src/sites/youtube/content/pipeline.js`](../src/sites/youtube/content/pipeline.js),
+[`src/background/stage-host.js`](../src/background/stage-host.js),
 [`src/vendor/`](../src/vendor).
 
-### ADR-6. MP3 via lamejs in offscreen, not ffmpeg.wasm
+### ADR-6. MP3 via lamejs in the content script, not ffmpeg.wasm
 
 YouTube has no MP3 (AAC itag 140, Opus 251), so MP3 is transcoded on the
 client: `decodeAudioData` (the browser decodes AAC/Opus) → lamejs → the staged
 file (ADR-18), resampled to 44.1 kHz stereo. ~150 KiB instead of +31 MiB, no
 wasm/CSP.
-The work runs offscreen (Chrome) / background page (Firefox) — never on the
-main thread. Limits: 2 h (decodeAudioData memory), `TOO_LONG` check before
-fetching.
+Since T14.3 the work runs in the content script page context (ADR-19), yielding
+between frame batches and every 200 blocks — not in offscreen (Chrome keeps it
+only as the staged save bridge) and not in the background page. Limits: 2 h
+(decodeAudioData memory), `TOO_LONG` check before fetching.
 
 Code: [`src/background/mp3.js`](../src/background/mp3.js),
+[`src/sites/youtube/content/pipeline.js`](../src/sites/youtube/content/pipeline.js),
+[`src/background/stage-host.js`](../src/background/stage-host.js),
 [`src/vendor/lamejs/`](../src/vendor/lamejs).
 
 ### ADR-9. `downloads` API for saving
@@ -204,7 +212,7 @@ Decision:
    made as in ADR-18 — in the context that has both OPFS writes and
    `URL.createObjectURL` (offscreen on Chromium, background page on Firefox) —
    and `downloads.download` (ADR-9) saves it. The offscreen document survives
-   strictly as the save bridge (T14.5).
+   strictly as the save bridge (T14.3 implemented it; T14.5 lifecycle).
 3. FF test profiles must sit on a real disk (`BROLOADER_TMP` in
    `tools/firefox-check.mjs`), never tmpfs; `QuotaExceededError` still surfaces
    as a clear job error (T9.3), and Brave's `estimate()` is not trusted as a cap.
@@ -223,18 +231,48 @@ Consequences:
   `muxed: []` in both browsers (`topup_empty` twice). Re-check when a muxed URL
   is available.
 - Spike-found defects, to fix in T14.6: the offscreen `tasks`-map collision on
-  fallback (`startTask` throws «задача уже выполняется» when a fallback task
-  starts while the previous task is still in the map — surfaced as a terminal
-  `job.error` UNKNOWN); `staging.cancel_remove_failed` on every cancel/fallback
-  (a `removeEntry` race); the retry budget is too small for reset storms.
+  fallback is obsolete since T14.3 (offscreen no longer runs tasks; the page
+  pipeline deletes its map entry before the terminal message);
+  `staging.cancel_remove_failed` on every cancel/fallback (a `removeEntry`
+  race); the retry budget is too small for reset storms.
 - The Chromium UUID-filename defect (troubleshooting §2) reconfirmed on a Brave
   production job; the extension survived via the MIME wrapper.
 
-Evidence: `dist/screenshots/page-fetch-spike-{brave,firefox-overlay}.png` and
-the spike's JSON reports (statuses, times, sizes per probe; not committed).
+Implementation (T14.3, 2026-12-21):
+
+- `background/jobs.js` sends `PIPELINE_RUN` to the job's tab and waits for
+  `PIPELINE_PROGRESS` / `PIPELINE_DONE` / `PIPELINE_FAILED`; cancel sends
+  `PIPELINE_CANCEL`. The content entry
+  (`sites/youtube/content.js` → `content/pipeline.js`) starts `runFetch`,
+  `runMux` or `runMp3` in the page context; all three now pull media with
+  `shared/fetch-file.js` directly (no `MEDIA_*` hop), yield via `tick()` per
+  chunk/batch, and still stop at 95 % so `saving` keeps 96–100 %. The old
+  `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT` bridge stays as a compatibility
+  transport layer.
+- Staged writes cross the message channel as `STAGED_OPEN` / `WRITE` /
+  `FINISH` / `COPY` / `CANCEL` / `RELEASE` through
+  `background/stage-host.js`: `offscreen.js` in Chrome is now only a staged
+  host plus `OFFSCREEN_REVOKE` (blob URL lives in the context that created
+  it), and Firefox calls the same host from its background page. `STAGED_COPY`
+  copies the mux payload file to the final file inside the host, so the faststart
+  copy never sends hundreds of MiB back to the page. The `offscreen` permission
+  stays for that bridge; artifact size is ~1.88 MiB.
+- Without a tab id and without the offscreen API (Node harnesses), `produce`
+  falls back to the same runners locally. The pipeline map deletes a job's
+  entry before sending the terminal message, so a retry/fallback cannot collide
+  with the finished run. Tests: `test/pipeline.test.js` (bridge, staged fetch,
+  cancel cleanup, event-loop yield), full suite 249/249; live Brave and
+  Firefox: MP4 1080p with H.264 + AAC, faststart, MP3 128/192/320, sizes
+  within ±3 % of labels.
+
+Evidence for the phase-14 decision: `dist/screenshots/page-fetch-spike-{brave,firefox-overlay}.png`
+and the spike's JSON reports (statuses, times, sizes per probe; not committed).
 
 Code: [`tools/page-fetch-spike.mjs`](../tools/page-fetch-spike.mjs),
-[`tools/firefox-check.mjs`](../tools/firefox-check.mjs) (`BROLOADER_TMP`);
+[`tools/firefox-check.mjs`](../tools/firefox-check.mjs) (`BROLOADER_TMP`),
+[`src/sites/youtube/content/pipeline.js`](../src/sites/youtube/content/pipeline.js),
+[`src/background/stage-host.js`](../src/background/stage-host.js),
+[`src/offscreen/offscreen.js`](../src/offscreen/offscreen.js);
 implementation — T14.2–T14.6.
 
 ## UI

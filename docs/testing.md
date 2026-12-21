@@ -1,6 +1,6 @@
 # Testing
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `test/`, `tools/`,
+> **Status:** current (phase 14, T14.3, 2026-12-21). Code: `test/`, `tools/`,
 > `build.mjs`. The checklists are `AGENTS.md` §11–§12 (Russian); the code and
 > the runs are the source of truth.
 
@@ -10,7 +10,7 @@ test artifacts never go into git.
 
 ## 1. Unit tests — `npm test`
 
-`node --test` over `test/*.js` (31 files, 243 tests). No DOM, no browser:
+`node --test` over `test/*.js` (33 files, 249 tests). No DOM, no browser:
 pure logic and module boundaries. Coverage highlights:
 
 | Area | Tests |
@@ -19,7 +19,7 @@ pure logic and module boundaries. Coverage highlights:
 | site registry and boundary | `sites` (no direct `sites/youtube/*` imports from the core, adapter contracts, match patterns vs manifest), `site-youtube`, `url`, `preferences` |
 | network layer | `innertube`, `fetch-file`, `media-source` (bridge: remote tab path, local fallback, cancel), `media-streams` (content registry), `base64`, `keep-alive`, `messaging`, `permissions` (+`-noapi`) |
 | jobs | `jobs` (states, retries, fallback), `jobs-queue` (FIFO policy, one running slot, tail limit — media flows through the fake tab's `MEDIA_*` handlers as in production) |
-| media | `mux` (mp4box fixtures), `staging` (OPFS write/read/cleanup on every outcome) |
+| media | `mux` (mp4box fixtures), `mp3`, `staging` (OPFS write/read/cleanup on every outcome), `pipeline` (page-side runners over `STAGED_*`, cancel cleanup, event-loop yield) |
 | logging and locales | `log`, `log-noop` (alias parity), `locales` (ru/en parity, release filter) |
 | i18n and wallets | `i18n`, `wallets` (canonical addresses, QR SVG validity) |
 | release plumbing | `package`, `release` |

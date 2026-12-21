@@ -1,5 +1,7 @@
 // Очередь задач: состояние в storage.session, прогресс в content script.
-// Сама работа идёт в offscreen (Chrome) или background page (Firefox).
+// Тяжёлый медиа-пайплайн (fetch/mux/mp3) исполняется в content script вкладки
+// (ADR-19, T14.3); offscreen в Chrome остаётся только мостом сохранения
+// (OPFS+blob:-URL), в Firefox его обязанности несёт background page.
 // Слот загрузки один (MAX_RUNNING_JOBS, T11.1): вторая задача встаёт в
 // FIFO-очередь (queue.js) и стартует после терминала первой.
 import { formatDataSize } from '../shared/bytes.js';
@@ -7,7 +9,7 @@ import { DEFAULT_SITE_ID, MAX_AUDIO_BYTES, MAX_RUNNING_JOBS, MAX_VIDEO_BYTES, ME
 import { BroLoaderError, ERROR_CODES, fromErrorPayload, toErrorPayload } from '../shared/errors.js';
 import { buildFilename } from '../shared/filename.js';
 import { logErrorFrom, logInfo, logWarn } from '../shared/log.js';
-import { broadcastToTabs, sendToBackground } from '../shared/messaging.js';
+import { broadcastToTabs, sendToTab } from '../shared/messaging.js';
 import { api, isFirefox } from '../shared/platform.js';
 import { cancelDownload, saveFile } from './download.js';
 import { clearKeepAlive, syncKeepAlive } from './keep-alive.js';
@@ -30,11 +32,11 @@ const STALL_CHECK_MS = 10000;
 // (T11.4): её конвейер умер вместе с прежней страницей (сон SW, выгрузка
 // background page, перезапуск браузера), а слот она держит — очередь за ней
 // стоит вечно. Окно щедрее STALL_MS: в Chrome offscreen мог доиграть задачу
-// и отдать результат позже (оживляет handleOffscreenDone), так что молчание
+// и отдать результат позже (оживляет handlePipelineDone), так что молчание
 // длиннее этого окна — уже приговор, и задачу снимает сторож.
 const ZOMBIE_GRACE_MS = 60000;
-// Offscreen закрывается через 10 с простоя (Chrome): между задачами очереди
-// документ держать дешевле, чем пересоздавать его на каждый produce.
+// Offscreen-мост сохранения закрывается через 10 с простоя (Chrome): между
+// задачами очереди документ держать дешевле, чем пересоздавать его на каждый produce.
 const OFFSCREEN_CLOSE_MS = 10000;
 // Терминальная задача остаётся в карте 5 с: UI ещё читает её через GET_JOBS.
 const TERMINAL_KEEP_MS = 5000;
@@ -321,7 +323,7 @@ function updateJob(job, patch, { save = true, emit = true } = {}) {
 }
 
 // Сторож зависшей задачи: 25 с без роста прогресса при активном состоянии.
-// Это ловит сон service worker, зависший Range-запрос и молчащий offscreen.
+// Это ловит сон service worker, зависший Range-запрос и молчащий пайплайн.
 // Задача без контроллера (зомби, T11.4) живёт по своему окну: её снимает
 // retireZombie, иначе слот и вся очередь за ней застревают навсегда.
 function checkStalled() {
@@ -383,7 +385,7 @@ function retireZombie(job, silentMs) {
   });
   lastBroadcast.delete(job.id);
   // Blob URL прежней страницы всё равно не живёт после её выгрузки, а
-  // опоздавший offscreen-результат уберёт себя сам (handleOffscreenDone).
+  // опоздавший результат пайплайна уберёт себя сам (handlePipelineDone).
   const key = job.stagingKey;
   job.stagingKey = null;
   job.controller = null;
@@ -434,7 +436,7 @@ export function hasPendingWork() {
   return queuedCount(jobs.values()) > 0;
 }
 
-async function ensureOffscreen() {
+export async function ensureOffscreen() {
   if (isFirefox || !api.offscreen) return;
   if (offscreenPromise) return offscreenPromise;
 
@@ -444,10 +446,13 @@ async function ensureOffscreen() {
         const exists = await api.offscreen.hasDocument();
         if (exists) return;
       }
+      // Offscreen — только хост staged-файла: OPFS и URL.createObjectURL
+      // должны жить в контексте расширения (content script видит OPFS страницы,
+      // а его blob:-URL не читается downloads в Firefox — ADR-19).
       await api.offscreen.createDocument({
         url: 'offscreen.html',
-        reasons: ['WORKERS', 'BLOBS'],
-        justification: 'Склейка MP4 и кодирование MP3 без блокировки интерфейса',
+        reasons: ['BLOBS'],
+        justification: 'Хранение staged-файла и blob-URL для сохранения без блокировки интерфейса',
       });
     } catch (error) {
       // Документ уже создан параллельной задачей.
@@ -499,15 +504,39 @@ function waitForTask(jobId, signal) {
   });
 }
 
-// Offscreen отвечает сразу, а результат приходит отдельным сообщением:
-// так service worker не держит долгий message-канал и может уснуть.
-async function startOffscreen(type, payload, job) {
+// Пайплайн вкладки отвечает сразу ({ started: true }), а прогресс и итог
+// приходят отдельными сообщениями PIPELINE_*: так фон не держит долгий
+// message-канал, а service worker может уснуть. Ожидание регистрируется
+// ДО отправки PIPELINE_RUN: быстрый PIPELINE_FAILED с пустым payload не должен
+// обогнать подписку и потеряться.
+async function startPipelineTask(job, kind, payload) {
+  const signal = job.controller?.signal;
+  if (signal?.aborted) throw abortError();
   await ensureOffscreen();
-  const ack = await sendToBackground(type, payload, { timeoutMs: 8000 });
-  if (!ack?.started) {
-    throw new BroLoaderError(ERROR_CODES.MUX_FAILED, 'offscreen не запустил задачу');
+  if (signal?.aborted) throw abortError();
+  const waiter = waitForTask(job.id, signal);
+  // Страховка от unhandled rejection: при сбое sendToTab промис ожидания
+  // отклоняется до того, как до него дойдёт await.
+  waiter.catch(() => {});
+  try {
+    const ack = await sendToTab(
+      job.tabId,
+      MESSAGE.PIPELINE_RUN,
+      { jobId: job.id, kind, payload },
+      { timeoutMs: 8000 },
+    );
+    if (!ack?.started) {
+      throw new BroLoaderError(ERROR_CODES.MUX_FAILED, 'вкладка не запустила пайплайн');
+    }
+    return await waiter;
+  } catch (error) {
+    const pending = pendingTasks.get(job.id);
+    if (pending) {
+      pendingTasks.delete(job.id);
+      pending.reject(error);
+    }
+    throw error;
   }
-  return waitForTask(job.id, job.controller?.signal);
 }
 
 function directOptions(job) {
@@ -522,11 +551,16 @@ function directOptions(job) {
   };
 }
 
-async function produce(job, type, payload, direct) {
-  if (isFirefox || !api.offscreen) {
+async function produce(job, kind, payload, direct) {
+  // Без вкладки и в Node-харнессах (нет offscreen API) раннеры идут локально:
+  // это тестовый/аварийный путь, в реальных Chrome/Firefox работает пайплайн
+  // content script. В Firefox background page сам умеет OPFS и blob:-URL, но
+  // при живой вкладке всё равно выбирается пайплайн.
+  const canUseTab = Number.isInteger(job.tabId) && (isFirefox || Boolean(api?.offscreen));
+  if (!canUseTab) {
     return direct(payload, directOptions(job));
   }
-  return startOffscreen(type, payload, job);
+  return startPipelineTask(job, kind, payload);
 }
 
 function jobFilename(job) {
@@ -549,20 +583,26 @@ async function dropStaged(key) {
   }
 }
 
-function revokeBlob(job) {
-  if (!job.blobUrl) return;
-  if (isFirefox || !api.offscreen) {
+function revokeUrl(url) {
+  if (!url) return;
+  if (isFirefox || !api?.offscreen) {
     try {
-      URL.revokeObjectURL(job.blobUrl);
+      URL.revokeObjectURL(url);
     } catch {
       // уже отозван
     }
   } else {
+    // В Chrome blob:-URL создан в offscreen-документе: отзывать его нужно там.
     sendMessageSafe({
       type: MESSAGE.OFFSCREEN_REVOKE,
-      payload: { url: job.blobUrl },
+      payload: { url },
     });
   }
+}
+
+function revokeBlob(job) {
+  if (!job.blobUrl) return;
+  revokeUrl(job.blobUrl);
   job.blobUrl = null;
 }
 
@@ -606,13 +646,11 @@ async function runJob(job, option, videoOptions = []) {
             job.stage = 'fetch';
             output = await produce(
               job,
-              MESSAGE.OFFSCREEN_FETCH,
+              'fetch',
               {
-                jobId: job.id,
                 url: currentOption.video.url,
                 contentLength: currentOption.video.contentLength,
                 noRange: currentOption.video.noRange === true,
-                tabId: job.tabId,
               },
               runFetch,
             );
@@ -620,9 +658,8 @@ async function runJob(job, option, videoOptions = []) {
             job.stage = 'mux';
             output = await produce(
               job,
-              MESSAGE.OFFSCREEN_MUX,
+              'mux',
               {
-                jobId: job.id,
                 video: {
                   url: currentOption.video.url,
                   contentLength: currentOption.video.contentLength,
@@ -633,7 +670,6 @@ async function runJob(job, option, videoOptions = []) {
                   contentLength: currentOption.audio.contentLength,
                   noRange: currentOption.audio.noRange === true,
                 },
-                tabId: job.tabId,
               },
               runMux,
             );
@@ -642,9 +678,8 @@ async function runJob(job, option, videoOptions = []) {
           job.stage = 'mp3';
           output = await produce(
             job,
-            MESSAGE.OFFSCREEN_MP3,
+            'mp3',
             {
-              jobId: job.id,
               audio: {
                 url: currentOption.audio.url,
                 contentLength: currentOption.audio.contentLength,
@@ -652,7 +687,6 @@ async function runJob(job, option, videoOptions = []) {
               },
               bitrateKbps: currentOption.bitrateKbps,
               durationSec: currentOption.durationSec ?? null,
-              tabId: job.tabId,
             },
             runMp3,
           );
@@ -1081,8 +1115,10 @@ export async function cancelJob(jobId) {
   // (T9.6). Тот же файл finally задачи попробует удалить снова — идемпотентно.
   await dropStaged(job.stagingKey);
   if (job.downloadId) await cancelDownload(job.downloadId);
-  if (!isFirefox && api.offscreen) {
-    sendMessageSafe({ type: MESSAGE.OFFSCREEN_CANCEL, payload: { jobId } });
+  if (Number.isInteger(job.tabId)) {
+    // Пайплайн живёт в content script вкладки: без адресной отмены он
+    // продолжил бы качать/кодировать впустую, а его STAGED_* заняли бы мост.
+    void sendToTab(job.tabId, MESSAGE.PIPELINE_CANCEL, { jobId }, { timeoutMs: 3000 }).catch(() => {});
   }
   updateJob(job, { state: 'cancelled', progress: 0, error: null });
   jobs.delete(jobId);
@@ -1093,7 +1129,7 @@ export async function cancelJob(jobId) {
   return { cancelled: true };
 }
 
-export async function handleOffscreenProgress(payload) {
+export async function handlePipelineProgress(payload) {
   await loadJobs();
   const job = jobs.get(payload?.jobId);
   if (!job) return { ignored: true };
@@ -1109,7 +1145,7 @@ export async function handleOffscreenProgress(payload) {
   return { updated: true };
 }
 
-export async function handleOffscreenDone(payload) {
+export async function handlePipelineDone(payload) {
   const pending = pendingTasks.get(payload?.jobId);
   if (pending) {
     pendingTasks.delete(payload.jobId);
@@ -1129,9 +1165,7 @@ export async function handleOffscreenDone(payload) {
   // файл некому достаться — отозываем и удаляем (queued в offscreen не работал,
   // так что это устаревшее сообщение прежнего экземпляра).
   if (!job || !payload?.blobUrl || !LIVE_STATES.has(job.state)) {
-    if (payload?.blobUrl) {
-      sendMessageSafe({ type: MESSAGE.OFFSCREEN_REVOKE, payload: { url: payload.blobUrl } });
-    }
+    revokeUrl(payload?.blobUrl);
     // Файл некому принять (задачи нет в памяти — SW спал или её отменили):
     // удаляем по ключу из payload, иначе он переживёт всех (T9.6).
     await dropStaged(payload?.key);
@@ -1141,7 +1175,7 @@ export async function handleOffscreenDone(payload) {
   job.stagingKey = payload.key ?? null;
   const controller = new AbortController();
   job.controller = controller;
-  logInfo('job', 'offscreen_resume', {
+  logInfo('job', 'pipeline_resume', {
     jobId: job.id,
     kind: job.kind,
     stage: job.stage ?? null,
@@ -1191,7 +1225,7 @@ export async function handleOffscreenDone(payload) {
   return { resumed: true };
 }
 
-export async function handleOffscreenFailed(payload) {
+export async function handlePipelineFailed(payload) {
   const error = fromErrorPayload(payload?.error);
   const pending = pendingTasks.get(payload?.jobId);
   if (pending) {
@@ -1211,7 +1245,7 @@ export async function handleOffscreenFailed(payload) {
       optionId: job.optionId,
       stage: job.stage ?? null,
       progress: Math.round(job.progress ?? 0),
-      via: 'offscreen',
+      via: 'pipeline',
     });
     updateJob(job, { state: 'error', error: toErrorPayload(error) });
     // Терминал в памяти этого экземпляра (runJob его не доигрывает):
@@ -1220,6 +1254,12 @@ export async function handleOffscreenFailed(payload) {
   }
   return { ignored: !job || !RUNNING_STATES.has(job.state) };
 }
+
+// Совместимость со старыми именами обработчиков (юнит-тесты T9.6/T11.4
+// и внешние вызывающие): семантика та же — прогресс/итог/провал пайплайна.
+export const handleOffscreenProgress = handlePipelineProgress;
+export const handleOffscreenDone = handlePipelineDone;
+export const handleOffscreenFailed = handlePipelineFailed;
 
 /** Сколько задач выполняется сейчас (без очереди) — для записи bg.suspend. */
 export function activeJobCount() {

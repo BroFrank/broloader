@@ -8,6 +8,7 @@ import { fetchPlayerResponse } from './innertube.js';
 import { parseVideoId } from './url.js';
 import { cleanupInjector, initInjector } from './content/injector.js';
 import { abortStream, nextChunk, openStream } from './content/media-streams.js';
+import { cancelPipeline, startPipeline } from './content/pipeline.js';
 import { initPortal } from './content/portal.js';
 
 // Маркер загрузки контент-скрипта: ставит content/index.js, читает ping.
@@ -28,6 +29,8 @@ export function initContentSite() {
  * из extension-origin YouTube отвечает 403, поэтому запрос выполнила страница.
  * MEDIA_OPEN/MEDIA_CHUNK/MEDIA_ABORT — медиа-транспорт (ADR-19): вкладка
  * качает googlevideo, фон тянет чанки по одному (content/media-streams.js).
+ * PIPELINE_RUN/PIPELINE_CANCEL — склейка MP4, одиночный fetch и MP3
+ * выполняются здесь же, на странице (ADR-19, T14.3, content/pipeline.js).
  * CONTENT_PING — проверка живости content script (диагностика popup).
  * Неизвестный тип — null: ответ у вызывающей стороны не обязателен.
  * @param {{ type?: string, payload?: Record<string, any> }} message
@@ -49,6 +52,12 @@ export function handleContentMessage(message) {
   }
   if (message?.type === MESSAGE.MEDIA_ABORT) {
     return abortStream(message.payload ?? {});
+  }
+  if (message?.type === MESSAGE.PIPELINE_RUN) {
+    return startPipeline(message.payload ?? {});
+  }
+  if (message?.type === MESSAGE.PIPELINE_CANCEL) {
+    return cancelPipeline(message.payload ?? {});
   }
   if (message?.type === MESSAGE.CONTENT_PING) {
     return {

@@ -1,17 +1,21 @@
 # MP4 — Muxing and Chunked Fetch
 
-> **Status:** current (phase 14, T14.2, 2026-12-19; formerly phase 13, T13.3).
+> **Status:** current (phase 14, T14.3, 2026-12-21; formerly phase 13, T13.3).
 > Code:
-> [`src/background/mux.js`](../../src/background/mux.js) (orchestration),
-> [`src/background/media-source.js`](../../src/background/media-source.js)
-> (transport bridge),
+> [`src/background/mux.js`](../../src/background/mux.js) (runners),
+> [`src/sites/youtube/content/pipeline.js`](../../src/sites/youtube/content/pipeline.js)
+> (page-side execution),
+> [`src/background/stage-host.js`](../../src/background/stage-host.js)
+> (staged bridge host),
 > [`src/shared/fetch-file.js`](../../src/shared/fetch-file.js)
 > (transport), [`src/background/staging.js`](../../src/background/staging.js)
 > (disk staging, ADR-18),
 > [`src/sites/youtube/background/picker.js`](../../src/sites/youtube/background/picker.js)
-> (stream choice). Orchestration runs in the offscreen document (Chrome) or
-> the background page (Firefox) — never on the main thread or in the service
-> worker; the media bytes come from the tab (§3, ADR-19).
+> (stream choice). Since T14.3 the runners execute in the content script
+> (page origin, ADR-19), yielding the event loop between chunks/batches;
+> staged files and `blob:` URLs live in the extension context (`offscreen` in
+> Chrome, background page in Firefox), reached through the `STAGED_*` bridge
+> (§3). The service worker only coordinates the job.
 
 ## 1. Why mp4box and not ffmpeg
 
@@ -51,8 +55,12 @@ Video and audio streams are ingested **sequentially** (one at a time — memory)
 4. After both streams, the header (`ftyp` + `moov`) is serialized and written
    **first**, then the payload is streamed into the final file through its
    `blob:` URL (`copyStagedFile`: fetch → body reader → `write` per chunk,
-   size verified). This is the faststart layout — `moov` precedes `mdat`,
-   players can start before the end; the payload file is removed once copied.
+   size verified, yielding every 16 reader chunks). This is the faststart
+   layout — `moov` precedes `mdat`, players can start before the end; the
+   payload file is removed once copied. In the page pipeline the final file
+   lives in the extension-context staged host, so `STAGED_COPY` runs
+   `copyStagedFile` there (`stage-host.js`) and the large payload never
+   crosses back to the page.
 
 Track descriptions are taken from the input stsd entry (`avcC`, `hvcC`,
 `vpcC`, `av1C`…), so codec config is preserved verbatim. Each track keeps its
@@ -64,8 +72,9 @@ progress visibly bounced 100 → 96 at the stage seam).
 
 ### Memory during a job
 
-Retention mid-job is bounded, and measured (T13.3, headless Brave, offscreen,
-1080p — a 118 МиБ stream):
+Retention mid-job is bounded, and was measured in T13.3 (headless Brave,
+offscreen, 1080p — a 118 МиБ stream; T14.3 keeps the same batching and disk
+staging, now in the content script with event-loop yields):
 
 - **Sample delivery is batched.** `setExtractionOptions` passes
   `nbSamples: BATCH_SAMPLES` (256). With mp4box's default
@@ -93,25 +102,25 @@ the heap drops to ≈ 2.4 МиБ. The same run before the fix grew linearly to
 The gate is peak < 2× the file, so the 2 ГиБ video limit keeps a comfortable
 margin.
 
-## 3. Transport (`fetch-file.js`, run by the tab)
+## 3. Transport (`fetch-file.js`, executed in the content script)
 
-Since ADR-19 (T14.2) the bytes are pulled **by the page**: the tab's content
-script runs the transport in the page context (`https://www.youtube.com`
-origin — the same origin the player itself uses, `credentials: 'omit'`, the
-URL is never modified). The background only coordinates:
-[`src/background/media-source.js`](../../src/background/media-source.js)
-(the bridge) and
+Since T14.3 the content script itself runs the pipeline
+(`sites/youtube/content/pipeline.js`) and pulls media directly with
+`shared/fetch-file.js` in the page context (`https://www.youtube.com` origin —
+the same origin the player itself uses, `credentials: 'omit'`, URL never
+modified). Chunks travel to the staged host as `STAGED_*` messages over the
+single channel (`shared/messaging.js`, base64 because JSON messaging does not
+carry `ArrayBuffer`); `STAGED_COPY` does the payload-to-final copy in the
+host. The background dispatches `PIPELINE_RUN`/`PIPELINE_CANCEL` and receives
+`PIPELINE_PROGRESS`/`PIPELINE_DONE`/`PIPELINE_FAILED`.
+
+Compatibility layer retained from T14.2:
+[`src/background/media-source.js`](../../src/background/media-source.js) and
 [`src/sites/youtube/content/media-streams.js`](../../src/sites/youtube/content/media-streams.js)
-(the per-tab stream registry) speak `MEDIA_OPEN` / `MEDIA_CHUNK` /
-`MEDIA_ABORT` over the single channel (`shared/messaging.js`); chunks travel
-as base64 strings because JSON messaging does not carry `ArrayBuffer`. The
-model is pull — one chunk per message — so backpressure and cancel semantics
-of the original generator are preserved; without a `tabId` the bridge falls
-back to a local `fetchStream`/`fetchWhole` in its own context. The Chrome
-offscreen document has no `tabs` API (only `runtime`), so there the bridge
-relays tab requests through the background (`MEDIA_RELAY`: offscreen →
-background → tab); Firefox runs the pipeline in the background page, where
-`sendToTab` is used directly.
+still speak `MEDIA_OPEN` / `MEDIA_CHUNK` / `MEDIA_ABORT` (pull, base64); the
+Chrome offscreen document has no `tabs` API, so `MEDIA_RELAY` relays from
+offscreen through the background. The main T14.3 pipeline does not use that
+hop.
 
 The transport itself — [`src/shared/fetch-file.js`](../../src/shared/fetch-file.js) —
 is unchanged (`host_permissions` stays in the manifest as a safety net):
@@ -140,7 +149,7 @@ is unchanged (`host_permissions` stays in the manifest as a safety net):
 |---|---|---|
 | File size | 2 GiB (`MAX_VIDEO_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` (audio: 1 GiB, `MAX_AUDIO_BYTES`) |
 | Streams | video `video/mp4` `avc1`/`av01` ≤ 1080p + audio `mp4a` itag 140 | `picker.js`; no AAC → no split option |
-| Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go to the staged file (ADR-18); measured mid-job ≤ 0.25× the stream, peak 0.45× (T13.3, §2) |
+| Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go through `STAGED_*` to the staged file (ADR-18); event loop yields after each chunk/batch; measured mid-job ≤ 0.25× the stream, peak 0.45× (T13.3, §2; same bounds in the page pipeline) |
 
 ## 5. Fast path and fallbacks
 
@@ -157,17 +166,21 @@ is unchanged (`host_permissions` stays in the manifest as a safety net):
   (`pickLowerVideoOption`, `job.fallback`) instead of retrying the same
   height — a broken 1080p stream should not make the user wait on it.
   At most `MAX_ATTEMPTS = 5` attempts overall; the last attempt rethrows.
-- **Cancel**: `AbortSignal` unwinds the fetch loop; in the save window a
-  complete download is erased (`eraseIfComplete`, fixed in 0.8.1). Cancel and
-  failure also remove the staged files, so nothing is left on disk.
+- **Cancel**: `AbortSignal` unwinds the fetch loop; the background sends
+  `PIPELINE_CANCEL` to the tab (and drops the job's staged key), the page
+  aborts the fetch and sends `STAGED_CANCEL` for open handles. In the save
+  window a complete download is erased (`eraseIfComplete`, fixed in 0.8.1).
+  Cancel and failure also remove the staged files, so nothing is left on disk.
 
 ## 6. Output and save
 
-The runner returns `{ blobUrl, sizeBytes, key }` (the `key` is the staged
-file name, kept in `job.stagingKey` for the cleanup in T9.6); `jobs.js` hands
-the blob URL to the `downloads` API (`conflictAction: 'uniquify'`) with the filename
-`{title} [{videoId}] {quality}.mp4` (sanitized, ≤ 180 chars,
-`shared/filename.js`), then revokes the object URL. The staged file is
+The runner returns `{ blobUrl, sizeBytes, key }` (in the page pipeline the
+host's `STAGED_FINISH` result travels in `PIPELINE_DONE`; the `key` is the
+staged file name, kept in `job.stagingKey` for cleanup in T9.6); `jobs.js`
+hands the blob URL to the `downloads` API (`conflictAction: 'uniquify'`) with
+the filename `{title} [{videoId}] {quality}.mp4` (sanitized, ≤ 180 chars,
+`shared/filename.js`), then revokes the object URL (in Chrome the revoke is
+sent to the offscreen host via `OFFSCREEN_REVOKE`). The staged file is
 finished with `mimeType: 'video/mp4'`: OPFS keeps no MIME, and the type is
 what Chromium uses for the fallback download name's extension
 (`../troubleshooting.md` §2).

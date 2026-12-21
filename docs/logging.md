@@ -1,6 +1,6 @@
 # Logging (dev-only journal)
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `src/diagnostics/`,
+> **Status:** current (phase 14, T14.3, 2026-12-21). Code: `src/diagnostics/`,
 > facades `src/shared/log.js` and `src/background/log-store.js`; tests
 > `test/log.test.js`, `test/log-noop.test.js`, `test/locales.test.js`. The
 > Russian summary is `AGENTS.md` §10.1; the code is the source of truth.
@@ -81,11 +81,11 @@ Events are named `<scope>.<event>`; the main scopes:
 | `innertube` | `visitor`, `visitor_failed`, `client_fail`, `muxed_topup`, `topup_fail` |
 | `player` | `cache_hit`, `cache_skip`, `resolved` |
 | `job` | `run`, `queued`, `queued_start`, `queued_cancel`, `state`, `resumed`, `retry`, `retry_plan`, `stalled`, `zombie`, `error` |
-| `net` | `media_open`, `media_done` (background bridge, `media-source.js`); `stream_open`, `stream_done`, `chunk_retry` (transport — the ring entries are written from the tab's content context, ADR-19) |
-| `mux` / `mp3` | `start`, `stream_done`, `done`, `decoded`, `task_failed` |
-| `staging` | `finish`, `prune`, `prune_failed`, `cancel_remove_failed`, `drop_failed` |
+| `net` | `media_open`, `media_done` (compatibility bridge, `media-source.js`); `stream_open`, `stream_done`, `chunk_retry` (transport — the ring entries are written from the tab's content context, ADR-19) |
+| `mux` / `mp3` / `fetch` / `pipeline` | `start`, `stream_done`, `decoded`, `done`, `cancel`, `notify_failed`, `staged_cancel_failed`, `payload_remove_failed` (runners + page pipeline, T14.3) |
+| `staging` | `finish`, `prune`, `prune_failed`, `bridge_open`, `bridge_cancel`, `cancel_remove_failed`, `drop_failed` |
 | `save` | `start`, `start_failed`, `search_failed`, `complete`, `interrupted`, `no_id` |
-| `offscreen` | `task`, `task_failed`, `unhandled_*` |
+| `offscreen` | `unhandled_*` (save bridge only since T14.3) |
 | `i18n` | `missing_key` |
 
 Sentinel events (things that should not happen but are watched):

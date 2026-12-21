@@ -174,6 +174,142 @@ export async function openStagedFile(jobId, { getRoot } = {}) {
   };
 }
 
+// Даём событийному циклу страницы передышку при потоковом копировании
+// payload'а склейки (сотни МиБ): fetch/диск асинхронны, но цикл без
+// явного yield всё равно может подвесить UI на ровном месте.
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * Копия payload-файла в финальный: blob:-URL → body reader → write чанками.
+ * Потоковый fetch blob:-URL из OPFS проверен в обоих браузерах (T9.2), поэтому
+ * весь файл в память не поднимается. Отмена и сбой — ошибкой раннера;
+ * после успешной копии исходник удаляется и его blob:-URL отзывается.
+ * @param {ReturnType<Awaited<ReturnType<typeof openStagedFile>>> | any} sourceHandle
+ * @param {{ write: (chunk: Uint8Array) => Promise<void> }} targetHandle
+ * @param {AbortSignal} [signal]
+ * @param {{ getRoot?: () => Promise<FileSystemDirectoryHandle> }} [options]
+ */
+export async function copyStagedFile(sourceHandle, targetHandle, signal, { getRoot } = {}) {
+  const source = await sourceHandle.finish();
+  try {
+    let response;
+    try {
+      response = await fetch(source.blobUrl, { signal });
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') {
+        throw new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
+      }
+      throw new BroLoaderError(ERROR_CODES.MUX_FAILED, `копия: ${error?.message ?? error}`, {
+        phase: 'copy',
+        key: source.key,
+      });
+    }
+    if (!response.ok) {
+      throw new BroLoaderError(ERROR_CODES.MUX_FAILED, `копия: HTTP ${response.status}`, {
+        phase: 'copy',
+        status: response.status,
+      });
+    }
+    const reader = response.body?.getReader?.();
+    if (!reader) {
+      throw new BroLoaderError(ERROR_CODES.MUX_FAILED, 'копия: нет потока тела', { phase: 'copy' });
+    }
+
+    let copied = 0;
+    let turns = 0;
+    try {
+      for (;;) {
+        if (signal?.aborted) {
+          await reader.cancel().catch(() => {});
+          throw new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
+        }
+        const part = await reader.read();
+        if (part.done) break;
+        const view = part.value;
+        if (!view?.byteLength) continue;
+        await targetHandle.write(view);
+        copied += view.byteLength;
+        turns += 1;
+        // Отдаём цикл странице не реже, чем раз в несколько чанков читателя.
+        if (turns % 16 === 0) await tick();
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+
+    if (copied !== source.sizeBytes) {
+      throw new BroLoaderError(
+        ERROR_CODES.MUX_FAILED,
+        `копия: размер не совпал: ${copied} != ${source.sizeBytes}`,
+        { phase: 'copy', copied, expected: source.sizeBytes },
+      );
+    }
+    try {
+      URL.revokeObjectURL(source.blobUrl);
+    } catch {
+      // уже отозван
+    }
+    await removeStagedFile(source.key, { getRoot }).catch((error) => {
+      logWarn('mux', 'payload_remove_failed', {
+        key: source.key,
+        message: String(error?.message ?? error),
+      });
+    });
+    return source;
+  } catch (error) {
+    // Копия не удалась: blob:-URL payload'а больше не нужен (файл убирает
+    // catch раннера через cancel), иначе URL держал бы файл до конца жизни документа.
+    try {
+      URL.revokeObjectURL(source.blobUrl);
+    } catch {
+      // уже отозван
+    }
+    throw error;
+  }
+}
+
+/**
+ * Локальный адаптер staging для раннеров (Node-тесты, прямой путь без
+ * content script): open(name) → handle с тем же контрактом, что у моста
+ * STAGED_* из content script (write/finish/cancel/copyTo/release).
+ * @param {{ getRoot?: () => Promise<FileSystemDirectoryHandle> }} [options]
+ */
+export function createLocalStaged({ getRoot } = {}) {
+  return {
+    async open(name) {
+      const file = await openStagedFile(name, { getRoot });
+      let result = null;
+      const handle = {
+        key: file.key,
+        write: (chunk) => file.write(chunk),
+        async finish(options) {
+          if (!result) result = await file.finish(options);
+          return result;
+        },
+        async cancel() {
+          const removed = await file.cancel();
+          if (result?.blobUrl) {
+            try {
+              URL.revokeObjectURL(result.blobUrl);
+            } catch {
+              // уже отозван
+            }
+            result = null;
+          }
+          return removed;
+        },
+        copyTo(target, { signal } = {}) {
+          return copyStagedFile(handle, target, signal, { getRoot });
+        },
+        // Симметрия с мостом content script: локальному handle'у держать
+        // нечего — файл живёт в этом же процессе до finish/cancel.
+        release() {},
+      };
+      return handle;
+    },
+  };
+}
+
 /**
  * Ключи файлов идущей задачи. Ключ становится известен только после
  * finish(), а prune при старте фона (T9.6) обязан сохранить файлы живых

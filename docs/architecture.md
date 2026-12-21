@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Describes the code as it
+> **Status:** current (phase 14, T14.3, 2026-12-21). Describes the code as it
 > stands on `main`. Hard invariants and rules live in
 > `../AGENTS.md` (Russian); task history in `../TASKS.md`.
 
@@ -18,6 +18,8 @@ the directory layout.
 │   injector.js         anchor, measured modes, SPA events, observers       │
 │   controls.js         two comboboxes, states, progress rendering          │
 │   portal.js           the open list, portaled into document.body          │
+│   media-streams.js    compatibility MEDIA_* stream registry               │
+│   pipeline.js         page-side runFetch/runMux/runMp3 + STAGED_* bridge  │
 │   innertube.js        InnerTube chain — runs in the PAGE context (§3)     │
 └──────────────────────────────┬───────────────────────────────────────────┘
                                │ runtime / tabs messaging (§2)
@@ -29,16 +31,17 @@ the directory layout.
 │  jobs.js           job states, storage.session, retries, fallback         │
 │  queue.js          pure FIFO policy: one running slot, queued tail        │
 │  staging.js        OPFS disk staging of the result file (ADR-18)          │
+│  stage-host.js     STAGED_* host: writes/copies/cleans staged files       │
 │  download.js       downloads API: save, progress, cancel, erase-if-done   │
-│  mux.js / mp3.js   orchestration; the heavy work runs offscreen (§1)      │
+│  mux.js / mp3.js   runners, bundled into the page pipeline (§1, §3)       │
 │  keep-alive.js     chrome.alarms, Firefox only                            │
 └──────────────────────────────┬───────────────────────────────────────────┘
-                               │ offscreen_* messages (Chrome) / direct calls
+                               │ PIPELINE_*/STAGED_* messages (single channel)
 ┌──────────────────────────────▼───────────────────────────────────────────┐
 │ offscreen document (Chrome) — offscreen/offscreen.{html,js}               │
-│  mux:  Range chunks (1 MiB) → mp4box.js → staged file, faststart moov    │
-│  mp3:  fetch → decodeAudioData → lamejs → staged file (OPFS)             │
-│ Firefox runs the same mux.js/mp3.js modules in the background page.       │
+│  Save bridge only: STAGED_* host → OPFS staged file → blob: URL, revoke   │
+│  No media requests, no mux.js, no mp3.js.                                 │
+│ Firefox runs the same stage-host.js directly in the background page.      │
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,9 +49,9 @@ the directory layout.
 
 | Context | Manifest | Code | Notes |
 |---|---|---|---|
-| Content script | `content_scripts` (`document_idle`, main frame only) | [`src/content/index.js`](../src/content/index.js) | The only context on the page. Sets the `data-broloader` marker, delegates to the site content adapter. |
-| Background | Chrome: `background.service_worker`; Firefox: `background.scripts` | [`src/background/app.js`](../src/background/app.js) | One shared wiring; the two entries differ only by the dev journal. The service worker can sleep — see storage below. |
-| Offscreen | `offscreen` permission (Chrome only) | [`src/offscreen/offscreen.js`](../src/offscreen/offscreen.js) | MP4 muxing and MP3 encoding never run on the main thread or in the worker: `decodeAudioData` and mp4box are heavy. Firefox has no offscreen API, so the same modules execute in the background page. |
+| Content script | `content_scripts` (`document_idle`, main frame only) | [`src/content/index.js`](../src/content/index.js) | The only context on the page. Sets the `data-broloader` marker, delegates to the site content adapter. Since T14.3 it also runs the media pipeline (`fetch-file.js`, `runFetch`/`runMux`/`runMp3`, ADR-19) in the page origin, yielding the event loop between chunks/batches. |
+| Background | Chrome: `background.service_worker`; Firefox: `background.scripts` | [`src/background/app.js`](../src/background/app.js) | One shared wiring; the two entries differ only by the dev journal. Owns job state/queue, InnerTube resolution, staged-host routing and saving. The service worker can sleep — see storage below. |
+| Offscreen | `offscreen` permission (Chrome only) | [`src/offscreen/offscreen.js`](../src/offscreen/offscreen.js) | Save bridge only (staged host): OPFS writes and `URL.createObjectURL` live where the file is staged, since Chromium drops a page-origin blob on download. No media requests, no mux/MP3 runners. Firefox has no offscreen API and runs `stage-host.js` directly in the background page. |
 | Popup | `action.default_popup` | [`src/popup/popup.js`](../src/popup/popup.js) | Release entry; `popup-dev.js` adds the diagnostics slot. Also offers the fallback download when the controls are `hidden`. |
 
 The manifest is generated, never hand-edited: `manifests/base.json` plus the
@@ -71,21 +74,35 @@ No direct `runtime.sendMessage` from UI code (AGENTS.md §5.8).
 - `sendToBackground`, `sendToTab(tabId, …)` and `broadcastToTabs` (progress).
   The tab list is cached for 30 s and invalidated on tab events — a lost
   terminal broadcast used to leave a control stuck in `busy`.
-- The Chrome offscreen document supports only `runtime` (no `tabs`), so the
-  media bridge relays tab requests through the background (`MEDIA_RELAY`:
-  offscreen → background → tab, `canSendToTab` picks the transport; the
-  outer timeout carries a margin over the inner one). Firefox runs the
-  pipeline in the background page, where `sendToTab` works directly.
+- The page pipeline receives `PIPELINE_RUN` / `PIPELINE_CANCEL` from the
+  background and answers progress/result with `PIPELINE_PROGRESS` /
+  `PIPELINE_DONE` / `PIPELINE_FAILED`. Its staged writes travel as
+  `STAGED_OPEN`/`WRITE`/`FINISH`/`COPY`/`CANCEL`/`RELEASE` to the host
+  (`stage-host.js`): the background routes them to the Chrome offscreen
+  document (`addressed` through `sendToBackground`, which the offscreen
+  sender-filter accepts) or handles them directly in Firefox. `STAGED_COPY`
+  (faststart payload → final file) runs inside the host so large files do not
+  bounce back to the page. `OFFSCREEN_REVOKE` revokes a Chrome blob URL in the
+  offscreen document where it was created.
+- The compatibility `MEDIA_*` bridge still exists: `media-source.js` drives a
+  tab's `media-streams.js` via `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT`; the
+  Chrome offscreen document lacks `tabs`, so `MEDIA_RELAY` relays tab requests
+  through the background (`canSendToTab` picks the transport). The main T14.3
+  pipeline does not use it — it fetches media directly from the content
+  script.
 - Progress: `jobs.js` broadcasts `JOB_PROGRESS` to YouTube tabs (throttled to
   250 ms); controls render it, the popup reads job state instead.
 
 Core message types live in [`src/shared/constants.js`](../src/shared/constants.js)
 (`MESSAGE`): `PING`, `GET_FORMATS`, `PLAYER_FETCH`, `GET_JOBS`, `START_JOB`,
-`JOB_PROGRESS`, `CANCEL_JOB`, the `OFFSCREEN_*` family, the `MEDIA_*` family
-(`MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT`, `MEDIA_RELAY`), `CONTENT_PING`,
-`GET_PERMISSIONS`, `REQUEST_PERMISSIONS`. Journal messages (`log_append`, …)
-live in [`src/diagnostics/constants.js`](../src/diagnostics/constants.js) so
-they never reach the release bundle.
+`JOB_PROGRESS`, `CANCEL_JOB`, the `PIPELINE_*` family
+(`RUN`/`PROGRESS`/`DONE`/`FAILED`/`CANCEL`), the `STAGED_*` family
+(`OPEN`/`WRITE`/`FINISH`/`COPY`/`CANCEL`/`RELEASE`), `OFFSCREEN_REVOKE`, the
+compatibility `MEDIA_*` family (`MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT`,
+`MEDIA_RELAY`), `CONTENT_PING`, `GET_PERMISSIONS`, `REQUEST_PERMISSIONS`.
+Journal messages (`log_append`, …) live in
+[`src/diagnostics/constants.js`](../src/diagnostics/constants.js) so they
+never reach the release bundle.
 
 **Format resolution runs from the page, not from the worker.** A direct
 InnerTube request from the service worker gets 403 (anti-bot), so the chain is:
@@ -114,16 +131,22 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
    `TOO_LONG` for MP3 over 2 h — items are annotated, not hidden).
 2. **Resolve**: `resolvePlayer` through the tab (§2); on 403/410 one fresh
    re-resolve (`retryPlan`), then the error.
-3. **Work**:
-   - split video (separate video + audio streams) → `runMux`: Range chunks of
-     1 MiB, mp4box.js, faststart `moov`, batches go straight to the staged
-     file; muxed itag 18 → a single plain fetch;
-   - MP3 → `runMp3` (offscreen in Chrome, background page in Firefox):
-     fetch → `decodeAudioData` → lamejs → staged file on disk (ADR-18);
-     the decoded source is the only buffer that stays in memory.
+3. **Work**: the background dispatches `PIPELINE_RUN` to the tab's content
+   script (`sites/youtube/content/pipeline.js`, ADR-19/T14.3); the page origin
+   fetches googlevideo directly (`shared/fetch-file.js`, 1 MiB Range chunks)
+   and yields the event loop between chunks/batches:
+   - split video (separate video + audio streams) → `runMux`: mp4box.js,
+     faststart `moov`, batches go through `STAGED_*` straight to the staged
+     file; `STAGED_COPY` assembles the faststart file in the host; muxed itag
+     18 → a single plain fetch (`runFetch`);
+   - MP3 → `runMp3`: fetch → `decodeAudioData` → lamejs → staged file on disk
+     (ADR-18) through `STAGED_*`; the decoded source is the only buffer that
+     stays in memory in the page.
    - Progress map: mux 0–50 video / 50–75 audio / 75–95 finalize; MP3 0–40
-     fetch / 40–55 decode / 55–95 encode. Runners stop at 95; `saving`/`done`
-     covers 96–100.
+     fetch / 40–55 decode / 55–95 encode. Runners report
+     `PIPELINE_PROGRESS` and stop at 95; `saving`/`done` covers 96–100.
+   - Without a tab or offscreen API (Node harnesses) `produce` runs the same
+     runners directly in the background context.
    - Network failure of a video stream falls back to the next lower height
      (`job.fallback`, at most `MAX_ATTEMPTS = 5` attempts overall).
 4. **Save**: [`src/background/download.js`](../src/background/download.js) —
@@ -132,8 +155,10 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
    (`{title} [{videoId}] {quality}.{ext}`, sanitized, ≤ 180 chars). If a
    cancel lands while the file is being written, `eraseIfComplete` removes the
    orphan (fixed in 0.8.1).
-5. **Cancel** (click on a `busy` control / `CANCEL_JOB`): aborts the fetch and,
-   in the save window, erases a complete download.
+5. **Cancel** (click on a `busy` control / `CANCEL_JOB`): `cancelJob` drops
+   the staged file, sends `PIPELINE_CANCEL` to the tab (the page aborts the
+   fetch/encoding and its cleanup sends `STAGED_CANCEL`), and in the save
+   window erases a complete download.
 6. **Watchdogs**: 25 s without progress logs `job.stalled` (dev journal).
    A running job without a controller — a *zombie* restored from
    `storage.session` whose pipeline died with the previous page instance — is
@@ -145,11 +170,12 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
 State lives in `storage.session` (snapshot key `jobs`), so a page reload or a
 sleeping service worker does not lose the job; on boot the queue is restored
 and `busy` controls re-attach. Firefox additionally arms `chrome.alarms`
-(15 s) while there is work — a running job *or a non-empty queue* — and the
-offscreen document closes 10 s after the queue drains
-([`src/background/keep-alive.js`](../src/background/keep-alive.js)): the
-event page is unloaded on idle and would kill the pipelines, and between two
-queued jobs the page must not sleep exactly when the queue asks for the slot.
+(15 s) while there is work — a running job *or a non-empty queue* — because
+the event page is unloaded on idle and hosts the staged side; Chrome closes
+the offscreen save bridge 10 s after the queue drains
+([`src/background/keep-alive.js`](../src/background/keep-alive.js)). Between
+two queued jobs the page must not sleep exactly when the queue asks for the
+slot.
 
 ## 4. Storage
 
@@ -171,8 +197,9 @@ From [`manifests/base.json`](../manifests/base.json) and the overrides:
 - `permissions`: `storage`, `downloads`, `clipboardWrite` (donate copy in
   Firefox); Chrome adds `offscreen`, Firefox adds `alarms` (keep-alive).
 - `host_permissions`: `*://*.youtube.com/*`, `*://*.googlevideo.com/*` — media
-  fetches go from the extension context, which removes CORS. No `<all_urls>`,
-  no `cookies`.
+  fetches now run in the page origin (content script), with host permissions
+  kept as a safety net and for the compatibility bridge. No `<all_urls>`, no
+  `cookies`.
 - CSP: `script-src 'self'; object-src 'self'` — no remote code, no eval.
 - Host-permission checks and the request dialog run in the background
   (`GET_PERMISSIONS` / `REQUEST_PERMISSIONS`,
@@ -210,10 +237,11 @@ The authoritative tree with one-line comments is in
 
 ```
 src/background/   core wiring, jobs, queue (FIFO policy), staging (OPFS),
-                  download, mux, mp3, keep-alive; sites.js
+                  stage-host (STAGED_* bridge), download, mux, mp3 runners,
+                  keep-alive; sites.js
 src/content/      content entry; sites.js (content adapter registry)
 src/diagnostics/  dev journal: index, store, report, redact, throttle, noop*
-src/offscreen/    offscreen document (Chrome): mux and mp3 runners
+src/offscreen/    offscreen document (Chrome): staged host / save bridge only
 src/popup/        popup: release entry, dev entry, diagnostics, donate
 src/shared/       platform, messaging, constants, errors, bytes, filename,
                   i18n, mode, progress, permissions, wallets, log (facade)
