@@ -18,6 +18,7 @@ import { runFetch, runMux } from './mux.js';
 import { QUEUED_STATE, canEnqueue, isQueued, nextQueued, queuedCount } from './queue.js';
 import { getBackgroundSite } from './sites.js';
 import { pruneStaleStaging, removeStagedFile, stagedKeysForJob } from './staging.js';
+import { getSiteForUrl } from '../sites/index.js';
 
 // Состояния, в которых задача занимает слот загрузки (T11.1: слот один).
 // 'resolving' — от создания задачи (или взятия ждущей задачи со слотом в
@@ -29,11 +30,11 @@ const LIVE_STATES = new Set([...RUNNING_STATES, QUEUED_STATE]);
 const STALL_MS = 25000;
 const STALL_CHECK_MS = 10000;
 // Зомби — восстановленная из storage.session running-задача без контроллера
-// (T11.4): её конвейер умер вместе с прежней страницей (сон SW, выгрузка
-// background page, перезапуск браузера), а слот она держит — очередь за ней
-// стоит вечно. Окно щедрее STALL_MS: в Chrome offscreen мог доиграть задачу
-// и отдать результат позже (оживляет handlePipelineDone), так что молчание
-// длиннее этого окна — уже приговор, и задачу снимает сторож.
+// (T11.4): её конвейер мог умереть вместе с прежней страницей/фоном (сон SW,
+// выгрузка background page, перезапуск браузера), а слот она держит — очередь
+// за ней стоит вечно. Окно щедрее STALL_MS: живой пайплайн страницы может
+// доиграть задачу и отдать результат позже (оживляет handlePipelineDone),
+// так что молчание длиннее этого окна — уже приговор, и задачу снимает сторож.
 const ZOMBIE_GRACE_MS = 60000;
 // Offscreen-мост сохранения закрывается через 10 с простоя (Chrome): между
 // задачами очереди документ держать дешевле, чем пересоздавать его на каждый produce.
@@ -78,6 +79,18 @@ let closeTimer = null;
 let offscreenPromise = null;
 let stallTimer = null;
 let sequence = 0;
+let tabGuardsInstalled = false;
+
+// Состояние задачи по стадии раннера и прогресса (docs/architecture.md §3):
+// скачивание потоков — downloading, декодирование/склейка — processing.
+// mux: 0–75 — video+audio fetch, 75–95 — заголовок faststart и копия payload;
+// mp3: 0–40 — fetch, 40–95 — decodeAudioData + lamejs.
+function stateForProgress(job, progress) {
+  if (job.state === 'saving') return 'saving';
+  if (job.stage === 'mux' && progress >= 75) return 'processing';
+  if (job.stage === 'mp3' && progress >= 40) return 'processing';
+  return 'downloading';
+}
 
 function abortError() {
   return new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
@@ -178,11 +191,16 @@ function broadcast(job) {
   if (job.error) payload.error = job.error;
 
   // Прогресс приходит на каждый мегабайт: 4 обновления в секунду достаточно,
-  // а смена состояния (done/error/cancelled) уходит всегда.
+  // а смена состояния (downloading → processing, done/error/cancelled) уходит
+  // всегда, даже если предыдущий процент был меньше 250 мс назад.
   const now = Date.now();
-  const throttled = job.state === 'downloading' || job.state === 'saving';
-  if (throttled && now - (lastBroadcast.get(job.id) ?? 0) < PROGRESS_BROADCAST_MS) return;
-  lastBroadcast.set(job.id, now);
+  const last = lastBroadcast.get(job.id);
+  const throttled =
+    job.state === 'downloading' || job.state === 'processing' || job.state === 'saving';
+  if (throttled && last?.state === job.state && now - (last.at ?? 0) < PROGRESS_BROADCAST_MS) {
+    return;
+  }
+  lastBroadcast.set(job.id, { at: now, state: job.state });
 
   void broadcastToTabs({ type: MESSAGE.JOB_PROGRESS, payload });
   // Попап тоже слушает прогресс, а он не вкладка YouTube.
@@ -230,6 +248,8 @@ async function loadJobs() {
             // Задачи из старых сессий siteId не имеют: считаем youtube.
             siteId: raw.siteId ?? DEFAULT_SITE_ID,
             controller: null,
+            inFlightRun: false,
+            interruptError: null,
             // После сна service worker реальное время последнего прогресса неизвестно:
             // отсчёт сторожа начинается заново, чтобы не дать ложную тревогу.
             lastProgressAt: Date.now(),
@@ -395,6 +415,120 @@ function retireZombie(job, silentMs) {
   pumpQueue();
 }
 
+// Причина, по которой вкладка перестала вести задачу (T14.5): закрытие,
+// перезагрузка/полная навигация и SPA-переход на другое видео. Пайплайн
+// страницы умирает вместе со страницей, поэтому задача не может продолжать
+// качать/кодировать — её терминал INTERRUPTED, слот освобождается, очередь
+// стартует следующей. Сохранение (saving) не прерываем: downloads API живёт
+// в фоне и доводит запись на диск даже после ухода страницы.
+const TAB_INTERRUPT_REASON = Object.freeze({
+  removed: 'вкладка закрыта',
+  reload: 'страница перезагружена',
+  navigate: 'вкладка ушла с видео',
+});
+
+function interruptJob(job, reason, { pump = true } = {}) {
+  if (!LIVE_STATES.has(job.state) || job.state === 'saving') return false;
+  const error = toErrorPayload(new BroLoaderError(ERROR_CODES.INTERRUPTED, reason));
+  logWarn('job', 'interrupted', {
+    jobId: job.id,
+    kind: job.kind,
+    videoId: job.videoId,
+    tabId: job.tabId ?? null,
+    state: job.state,
+    stage: job.stage ?? null,
+    progress: Math.round(job.progress ?? 0),
+    reason,
+  });
+
+  // Ожидавшая задача ещё не держала слот: убираем её из очереди, как отмену.
+  if (isQueued(job)) {
+    updateJob(job, { state: 'error', progress: 0, error });
+    jobs.delete(job.id);
+    void flushSave();
+    return true;
+  }
+
+  job.interruptError = error;
+  updateJob(job, { state: 'error', error });
+  // Ждущий PIPELINE_* промис (startPipelineTask) обязан очнуться сразу:
+  // иначе runJob остался бы навсегда в await и его finally не убрал бы
+  // staged-файл, не освободил слот и не запустил очередь.
+  const pending = pendingTasks.get(job.id);
+  if (pending) {
+    pendingTasks.delete(job.id);
+    pending.reject(new BroLoaderError(ERROR_CODES.INTERRUPTED, reason));
+  }
+  job.controller?.abort();
+  if (Number.isInteger(job.tabId)) {
+    void sendToTab(job.tabId, MESSAGE.PIPELINE_CANCEL, { jobId: job.id }, { timeoutMs: 3000 }).catch(() => {});
+  }
+  // У задачи в runJob уборку (staged, blob, flushSave, таймер удаления) и
+  // pumpQueue доведёт finally; у resolving/зомби finally нет — убираем здесь.
+  if (!job.inFlightRun) {
+    job.controller = null;
+    job.downloadId = null;
+    revokeBlob(job);
+    void dropJobStaged(job);
+    void flushSave();
+    scheduleOffscreenClose();
+    setTimeout(() => jobs.delete(job.id), TERMINAL_KEEP_MS);
+  }
+  // Слот уже свободен (state !== running) — следующая задача стартует сейчас,
+  // не дожидаясь асинхронной уборки старой. При пакетном снятии вкладки
+  // (handleTabEvent) pump делает вызывающий после обхода всех задач, иначе
+  // очередь успела бы поднять задачу с той же уходящей вкладки.
+  if (pump) pumpQueue();
+  return true;
+}
+
+// Метка задачи принадлежит ли вкладке: смена URL допустима, только если это
+// тот же медиа-идентификатор сайта (например, YouTube добавил параметр к
+// watch-URL). Уход на главную/другое видео или перезагрузка — вкладка ушла.
+function changeTouchesJob(job, changeInfo) {
+  if (changeInfo?.status === 'loading') return true;
+  if (typeof changeInfo?.url !== 'string') return false;
+  const site = getSiteForUrl(changeInfo.url);
+  if (!site || site.id !== (job.siteId ?? DEFAULT_SITE_ID)) return true;
+  return site.parsePage(changeInfo.url) !== job.videoId;
+}
+
+async function handleTabEvent(tabId, reason, changeInfo = null) {
+  await loadJobs();
+  let interrupted = false;
+  for (const job of [...jobs.values()]) {
+    if (job.tabId !== tabId) continue;
+    if (!LIVE_STATES.has(job.state) || job.state === 'saving') continue;
+    if (changeInfo && !changeTouchesJob(job, changeInfo)) continue;
+    if (interruptJob(job, reason, { pump: false })) interrupted = true;
+  }
+  if (interrupted) pumpQueue();
+}
+
+// Слушатели вкладок (T14.5): onRemoved ловит закрытие, onUpdated — reload
+// (status loading) и SPA/полную навигацию (url). Это страховка от потерянного
+// pagehide, а также конец queued-задач, привязанных к ушедшей вкладке; если
+// pagehide успел отправить PIPELINE_FAILED(CANCELLED), задача уже не running
+// и повторно не трогается.
+function installTabGuards() {
+  if (tabGuardsInstalled || !api?.tabs) return;
+  tabGuardsInstalled = true;
+  api.tabs.onRemoved?.addListener?.((tabId) => {
+    void handleTabEvent(tabId, TAB_INTERRUPT_REASON.removed).catch(() => {});
+  });
+  api.tabs.onUpdated?.addListener?.((tabId, changeInfo) => {
+    if (!changeInfo) return;
+    if (changeInfo.status !== 'loading' && typeof changeInfo.url !== 'string') return;
+    const reason =
+      changeInfo.status === 'loading' ? TAB_INTERRUPT_REASON.reload : TAB_INTERRUPT_REASON.navigate;
+    if (changeInfo.status === 'loading' && typeof changeInfo.url !== 'string') {
+      void handleTabEvent(tabId, reason).catch(() => {});
+      return;
+    }
+    void handleTabEvent(tabId, reason, changeInfo).catch(() => {});
+  });
+}
+
 function scheduleStallCheck() {
   if (stallTimer) return;
   stallTimer = setTimeout(() => {
@@ -541,9 +675,10 @@ function directOptions(job) {
   return {
     signal: job.controller?.signal,
     onProgress: (progress) => {
+      const nextProgress = Math.max(job.progress ?? 0, progress);
       updateJob(job, {
-        state: job.state === 'saving' ? 'saving' : 'downloading',
-        progress: Math.max(job.progress ?? 0, progress),
+        state: stateForProgress(job, nextProgress),
+        progress: nextProgress,
       });
     },
   };
@@ -634,6 +769,7 @@ async function runJob(job, option, videoOptions = []) {
   const site = siteFor(job.siteId);
   const controller = new AbortController();
   job.controller = controller;
+  job.inFlightRun = true;
   job.stage = 'prepare';
   syncKeepAlive(hasPendingWork());
 
@@ -792,7 +928,10 @@ async function runJob(job, option, videoOptions = []) {
 
     updateJob(job, { state: 'done', progress: 100 });
   } catch (error) {
-    if (controller.signal.aborted || error?.code === ERROR_CODES.CANCELLED) {
+    if (job.interruptError) {
+      // Терминал INTERRUPTED уже выставлен обработчиком вкладки (T14.5):
+      // отмена контроллера/сетевой сбой не должны перезаписать причину.
+    } else if (controller.signal.aborted || error?.code === ERROR_CODES.CANCELLED) {
       logInfo('job', 'cancelled', { jobId: job.id, kind: job.kind, stage: job.stage });
       updateJob(job, { state: 'cancelled', progress: 0, error: null });
     } else {
@@ -808,6 +947,7 @@ async function runJob(job, option, videoOptions = []) {
       updateJob(job, { state: 'error', error: toErrorPayload(error) });
     }
   } finally {
+    job.inFlightRun = false;
     pendingTasks.delete(job.id);
     lastBroadcast.delete(job.id);
     revokeBlob(job);
@@ -850,8 +990,8 @@ async function startQueued(job) {
   const site = siteFor(job.siteId);
   try {
     const player = await site.resolvePlayer(job.videoId, { force: true, tabId: job.tabId });
-    // Отмена могла придти во время резолва: из карты задачи уже нет.
-    if (jobs.get(job.id) !== job) return;
+    // Отмена/уход вкладки могли придти во время резолва: задача уже не живая.
+    if (jobs.get(job.id) !== job || !RUNNING_STATES.has(job.state)) return;
     const options = site.buildFormatOptions(player);
     const list = job.kind === 'video' ? options.video : options.audio;
     const option = site.findOption(list, job.optionId);
@@ -881,17 +1021,18 @@ async function startQueued(job) {
     });
     await runJob(job, option, job.kind === 'video' ? options.video : []);
   } catch (error) {
-    logErrorFrom('job', 'error', error, {
-      jobId: job.id,
-      kind: job.kind,
-      videoId: job.videoId,
-      optionId: job.optionId,
-      stage: job.stage ?? null,
-      bytes: job.bytes ?? null,
-      via: 'queue',
-    });
-    // Задача могла быть отменена во время резолва: в карте её уже нет.
-    if (jobs.get(job.id) === job) {
+    // Задача могла быть отменена или прервана уходом вкладки во время
+    // резолва: её терминал уже выставлен, ошибку резолва не накатываем.
+    if (jobs.get(job.id) === job && RUNNING_STATES.has(job.state)) {
+      logErrorFrom('job', 'error', error, {
+        jobId: job.id,
+        kind: job.kind,
+        videoId: job.videoId,
+        optionId: job.optionId,
+        stage: job.stage ?? null,
+        bytes: job.bytes ?? null,
+        via: 'queue',
+      });
       updateJob(job, { state: 'error', error: toErrorPayload(error) });
     }
   } finally {
@@ -1013,6 +1154,8 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
     lastProgressAt: Date.now(),
     lastProgressValue: 0,
     stalledKey: null,
+    inFlightRun: false,
+    interruptError: null,
   };
   logInfo('job', 'start', {
     jobId: job.id,
@@ -1149,9 +1292,10 @@ export async function handlePipelineProgress(payload) {
   // терминале, оживлять её нельзя — progress вернулся бы в storage.session.
   if (!RUNNING_STATES.has(job.state)) return { ignored: true };
   if (Number.isFinite(payload.progress)) {
+    const nextProgress = Math.max(job.progress ?? 0, payload.progress);
     updateJob(job, {
-      state: job.state === 'saving' ? 'saving' : 'downloading',
-      progress: Math.max(job.progress ?? 0, payload.progress),
+      state: stateForProgress(job, nextProgress),
+      progress: nextProgress,
     });
   }
   return { updated: true };
@@ -1309,3 +1453,7 @@ export async function keepAliveTick() {
   clearKeepAlive();
   syncKeepAlive(false);
 }
+
+// Слушатели вкладок ставятся при загрузке фона (T14.5): onRemoved/onUpdated
+// будят service worker/event page и снимают задачу, чья страница ушла.
+installTabGuards();

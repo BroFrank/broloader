@@ -26,6 +26,7 @@ const env = {
   fetchCalls: 0,
   fetchImpl: null,
   downloads: null,
+  tabEvents: { removed: null, updated: null },
 };
 
 function resetDownloads({ searchState = 'complete' } = {}) {
@@ -111,8 +112,9 @@ globalThis.chrome = {
     query: (_filter, cb) => cb([]),
     sendMessage: (_tabId, _message, cb) => cb?.(undefined),
     onCreated: { addListener() {} },
-    onRemoved: { addListener() {} },
-    onUpdated: { addListener() {} },
+    // Последний слушатель — jobs.js (T14.5); свежие импорты перекрывают старые.
+    onRemoved: { addListener: (fn) => { env.tabEvents.removed = fn; } },
+    onUpdated: { addListener: (fn) => { env.tabEvents.updated = fn; } },
   },
 };
 
@@ -231,6 +233,7 @@ function resetEnv(options) {
   env.fetchCalls = 0;
   env.fetchImpl = okFetch([new Uint8Array(MiB)]);
   env.root = fakeRoot();
+  env.tabEvents = { removed: null, updated: null };
   resetDownloads(options);
 }
 
@@ -495,4 +498,98 @@ test('startJob: видео сверх 2 ГиБ отклоняется TOO_BIG, f
     },
   );
   assert.equal(env.fetchCalls, 0);
+});
+
+// T14.5: состояние processing выставляется на склейке (mux ≥ 75 %) и на
+// кодировании MP3 (mp3 ≥ 40 %), saving не перебивается прогрессом пайплайна.
+test('T14.5: прогресс склейки переводит downloading → processing', async () => {
+  resetEnv();
+  env.session.set('jobs', [jobSnapshot({
+    id: 'job-proc-mux',
+    state: 'downloading',
+    progress: 10,
+    stage: 'mux',
+    createdAt: Date.now(),
+    sequence: 1,
+  })]);
+  const jobs = await freshJobs();
+  jobs.setJobTimings({ zombieMs: 5000, checkMs: 25 });
+
+  await jobs.handlePipelineProgress({ jobId: 'job-proc-mux', progress: 60 });
+  assert.equal((await jobs.getJobs('dckxYsCVUsU'))[0]?.state, 'downloading');
+  await jobs.handlePipelineProgress({ jobId: 'job-proc-mux', progress: 75 });
+  assert.equal((await jobs.getJobs('dckxYsCVUsU'))[0]?.state, 'processing');
+  await jobs.handlePipelineProgress({ jobId: 'job-proc-mux', progress: 90 });
+  assert.equal((await jobs.getJobs('dckxYsCVUsU'))[0]?.state, 'processing');
+  await jobs.cancelJob('job-proc-mux');
+});
+
+test('T14.5: прогресс MP3 переводит downloading → processing, saving остаётся saving', async () => {
+  resetEnv();
+  env.session.set('jobs', [
+    jobSnapshot({
+      id: 'job-proc-mp3',
+      kind: 'audio',
+      optionId: 'mp3_192',
+      label: 'MP3 192',
+      state: 'downloading',
+      progress: 10,
+      stage: 'mp3',
+      createdAt: Date.now(),
+      sequence: 1,
+    }),
+    jobSnapshot({
+      id: 'job-saving',
+      state: 'saving',
+      progress: 96,
+      stage: 'saving',
+      createdAt: Date.now(),
+      sequence: 2,
+    }),
+  ]);
+  const jobs = await freshJobs();
+  jobs.setJobTimings({ zombieMs: 5000, checkMs: 25 });
+
+  await jobs.handlePipelineProgress({ jobId: 'job-proc-mp3', progress: 39 });
+  const before = await jobs.getJobs('dckxYsCVUsU');
+  assert.equal(before.find((job) => job.jobId === 'job-proc-mp3')?.state, 'downloading');
+  await jobs.handlePipelineProgress({ jobId: 'job-proc-mp3', progress: 40 });
+  const after = await jobs.getJobs('dckxYsCVUsU');
+  assert.equal(after.find((job) => job.jobId === 'job-proc-mp3')?.state, 'processing');
+  // saving — терминальная стадия сохранения: поздний прогресс её не сбрасывает.
+  await jobs.handlePipelineProgress({ jobId: 'job-saving', progress: 97 });
+  assert.equal(
+    (await jobs.getJobs('dckxYsCVUsU')).find((job) => job.jobId === 'job-saving')?.state,
+    'saving',
+  );
+  await jobs.cancelJob('job-proc-mp3');
+  await jobs.cancelJob('job-saving');
+});
+
+test('T14.5: закрытие вкладки в окне saving не прерывает сохранение', async () => {
+  resetEnv({ searchState: 'in_progress' });
+  seedPlayer('saveTab0001', MiB);
+  env.fetchImpl = okFetch([new Uint8Array(MiB)]);
+  const jobs = await freshJobs();
+
+  const start = await jobs.startJob({
+    videoId: 'saveTab0001',
+    kind: 'video',
+    id: '360p',
+    tabId: 901,
+  });
+  await waitFor(15000, () => env.downloads.downloadCalls === 1);
+  assert.equal((await jobs.getJobs('saveTab0001'))[0]?.state, 'saving');
+
+  // Сохранение идёт в фоне через downloads API — страница ему уже не нужна.
+  env.tabEvents.removed(901);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const still = await jobs.getJobs('saveTab0001');
+  assert.equal(still.length, 1);
+  assert.equal(still[0].state, 'saving');
+
+  // Доводим до терминала отменой, чтобы не держать таймеры и файл.
+  await jobs.cancelJob(start.jobId);
+  await waitFor(15000, () => env.session.get('jobs')?.length === 0);
+  assert.equal(env.root.entries.size, 0);
 });

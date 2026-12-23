@@ -257,8 +257,8 @@ export function cancelPipeline(request) {
 }
 
 /**
- * Аварийная уборка при pagehide: страница уходит, раннеры не успеют
- * отправить отмену. Сообщаем фону терминал по каждой активной задаче и
+ * Аварийная уборка при уходе страницы/SPA-переходе (T14.4/T14.5): раннеры
+ * не успеют доиграть. Сообщаем фону терминал по каждой активной задаче и
  * отменяем открытые дескрипторы staged-моста (файлы и blob:-URL уберёт фон
  * по ключам задачи и ответу STAGED_CANCEL).
  */
@@ -279,11 +279,19 @@ export function abortAllPipelines() {
 
 let pagehideInstalled = false;
 
-/** Вешает уборку на pagehide один раз за жизнь страницы (T14.4). */
+/**
+ * Вешает уборку на pagehide и SPA-переход один раз за жизнь страницы
+ * (T14.4/T14.5). При SPA-переходе страница не умирает, но контролы старого
+ * видео снимаются, а пайплайн продолжал бы качать без UI и держать слот —
+ * поэтому активные задачи отменяются так же, как при pagehide.
+ */
 export function installPipelinePagehide() {
   if (pagehideInstalled || typeof globalThis.addEventListener !== 'function') return;
   pagehideInstalled = true;
   globalThis.addEventListener('pagehide', () => {
+    abortAllPipelines();
+  });
+  globalThis.addEventListener('yt-navigate-start', () => {
     abortAllPipelines();
   });
 }

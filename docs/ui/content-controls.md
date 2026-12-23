@@ -94,9 +94,13 @@ each burst could flip the mode back and forth.
 
 Progress is smoothed (`shared/progress.js`): monotonic towards the target,
 step ≤ 12 %, no jump at the mux/encode stage boundary. An active or queued
-job is restored after reload/SPA navigation from `GET_JOBS` (state lives in
-`storage.session`, so a sleeping service worker or a page reload does not
-cancel it); a queued job restores as «В очереди».
+job is restored from `GET_JOBS` across a sleeping service worker or a control
+remount within the same live page (state lives in `storage.session`); a queued
+job restores as «В очереди». A page reload, SPA transition to another video or
+closing the tab kills the page-side pipeline: `pagehide`/`yt-navigate-start`
+cancel it (`cancelled`), the background tab guards end it as `INTERRUPTED`
+(queued jobs of that tab are dropped, `saving` survives) and pump the queue —
+so the control never stays `busy` forever (T14.5).
 
 ## 5. List — portal, order, items
 

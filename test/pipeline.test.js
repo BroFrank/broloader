@@ -366,6 +366,53 @@ test('pipeline: pagehide-уборка отменяет задачи и удал�
   assert.equal(blobs.size, 0, 'blob:-URL отозван');
 });
 
+test('pipeline: SPA-переход yt-navigate-start снимает активные пайплайны', async () => {
+  reset();
+  let fetchStarted;
+  const started = new Promise((resolve) => { fetchStarted = resolve; });
+  media.set('https://media/spa', (init) => new Promise((_resolve, reject) => {
+    fetchStarted();
+    const signal = init?.signal;
+    const abort = () => reject(domError('AbortError', 'aborted'));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+  }));
+
+  await pipeline.startPipeline({
+    jobId: 'job-pipe-spa',
+    kind: 'fetch',
+    payload: { url: 'https://media/spa', contentLength: 100, noRange: true },
+  });
+  await started;
+
+  const previous = globalThis.addEventListener;
+  const listeners = new Map();
+  globalThis.addEventListener = (type, fn) => {
+    if (!listeners.has(type)) listeners.set(type, []);
+    listeners.get(type).push(fn);
+  };
+  try {
+    pipeline.installPipelinePagehide();
+    assert.equal(listeners.get('pagehide')?.length, 1);
+    assert.equal(listeners.get('yt-navigate-start')?.length, 1);
+    listeners.get('yt-navigate-start')[0]({ type: 'yt-navigate-start' });
+  } finally {
+    if (previous === undefined) delete globalThis.addEventListener;
+    else globalThis.addEventListener = previous;
+  }
+
+  const failed = await waitFor(3000, () =>
+    state.messages.find(
+      (message) =>
+        message.type === MESSAGE.PIPELINE_FAILED && message.payload?.jobId === 'job-pipe-spa',
+    ),
+  );
+  assert.equal(failed.payload.error.code, ERROR_CODES.CANCELLED);
+  await waitFor(2000, () => pipeline.pipelineTaskCount() === 0 && stageHost.stageHandleCount() === 0);
+  assert.equal(storage.entries.has('job-pipe-spa.bin'), false, 'временный файл удалён');
+  assert.equal(blobs.size, 0, 'blob:-URL отозван');
+});
+
 test('pipeline: отдача цикла странице между чанками (не блокирует поток)', async () => {
   reset();
   const chunks = Array.from({ length: 6 }, (_, i) => new Uint8Array(64 * 1024).fill(i + 1));

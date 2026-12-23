@@ -21,8 +21,8 @@ const MARKER_ATTRIBUTE = 'data-broloader';
 export function initContentSite() {
   initInjector();
   initPortal();
-  // pagehide уносит страницу и активные пайплайны: снимаем задачи и
-  // временные staged-файлы/URL до того, как контекст страницы исчезнет.
+  // pagehide/SPA-переход уносят контролы и активные пайплайны: снимаем задачи
+  // и временные staged-файлы/URL до того, как контекст страницы исчезнет.
   installPipelinePagehide();
 }
 

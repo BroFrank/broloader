@@ -42,6 +42,7 @@ const env = {
   tabResponseFor: null,
   runtimeMessages: [],
   gate: null,
+  tabEvents: { removed: null, updated: null },
 };
 
 function resetDownloads({ searchState = 'complete' } = {}) {
@@ -200,8 +201,10 @@ globalThis.chrome = {
       })();
     },
     onCreated: { addListener() {} },
-    onRemoved: { addListener() {} },
-    onUpdated: { addListener() {} },
+    // Последний зарегистрированный слушатель — jobs.js (T14.5); предыдущие
+    // freshJobs()-экземпляры перекрываются и не мешают тесту.
+    onRemoved: { addListener: (fn) => { env.tabEvents.removed = fn; } },
+    onUpdated: { addListener: (fn) => { env.tabEvents.updated = fn; } },
   },
 };
 
@@ -354,6 +357,7 @@ function resetEnv() {
   env.fetchCalls = 0;
   env.tabCalls = [];
   env.runtimeMessages = [];
+  env.tabEvents = { removed: null, updated: null };
   env.tabResponseFor = (videoId) => ({ client: 'IOS', data: rawTabPlayer(videoId) });
   env.gate = makeGate();
   env.fetchImpl = gatedFetch();
@@ -897,4 +901,119 @@ test('queue: восстановленная после сна SW задача п
   await waitFor(10000, () => env.session.get('jobs')?.length === 0);
   assert.deepEqual(env.tabCalls, ['qT7vid00001']);
   assert.match(env.downloads.lastProps.filename, /qT7vid00001.*\.mp3$/);
+});
+
+// ---------------------------------------------------------------------------
+// T14.5: жизненный цикл задач при reload / SPA / закрытии вкладки
+// ---------------------------------------------------------------------------
+
+function progressMessagesFor(jobId, state, code = null) {
+  return env.runtimeMessages.some(
+    (message) =>
+      message?.type === MESSAGE.JOB_PROGRESS &&
+      message.payload?.jobId === jobId &&
+      message.payload?.state === state &&
+      (code === null || message.payload?.error?.code === code),
+  );
+}
+
+test('T14.5: reload вкладки активной задачи — INTERRUPTED, очередь в другой вкладке стартует', async () => {
+  resetEnv();
+  seedPlayer('qT12vid0001', MiB);
+  seedPlayer('qT12vid0002', MiB);
+  const jobs = await freshJobs();
+
+  const video = await jobs.startJob({ videoId: 'qT12vid0001', kind: 'video', id: '360p', tabId: 71 });
+  await waitFor(5000, () => env.fetchCalls === 1);
+  const audio = await jobs.startJob({ videoId: 'qT12vid0002', kind: 'audio', id: 'mp3_192', tabId: 72 });
+  assert.equal(audio.state, 'queued');
+
+  // Перезагрузка вкладки 71: стрим видео умирает вместе со страницей, даже
+  // если pagehide-сообщение не успело дойти. Слот свободен — аудио стартует.
+  env.tabEvents.updated(71, { status: 'loading' });
+  await waitFor(5000, () => progressMessagesFor(video.jobId, 'error', 'INTERRUPTED'));
+  // Ожидающая задача в другой вкладке не тронута: после отпускания gate она
+  // резолвится со страницы (force) и доигрывает MP3.
+  env.gate.release();
+  await waitFor(10000, () => env.tabCalls.includes('qT12vid0002'));
+  await waitFor(10000, () => env.downloads.downloadCalls === 1);
+  await waitFor(10000, () => env.session.get('jobs')?.length === 0);
+  assert.match(env.downloads.lastProps.filename, /qT12vid0002.*\.mp3$/);
+  assert.equal(env.root.entries.size, 0);
+});
+
+test('T14.5: SPA-переход вкладки — INTERRUPTED только при смене видео; активная вкладка цела', async () => {
+  resetEnv();
+  seedPlayer('qT13vid0001', MiB);
+  seedPlayer('qT13vid0002', MiB);
+  const jobs = await freshJobs();
+
+  const video = await jobs.startJob({ videoId: 'qT13vid0001', kind: 'video', id: '360p', tabId: 81 });
+  await waitFor(5000, () => env.fetchCalls === 1);
+  const queued = await jobs.startJob({ videoId: 'qT13vid0002', kind: 'audio', id: 'mp3_192', tabId: 82 });
+  assert.equal(queued.state, 'queued');
+
+  // Смена параметров/URL в пределах того же видео не прерывает задачу.
+  env.tabEvents.updated(81, { url: 'https://www.youtube.com/watch?v=qT13vid0001&t=5' });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(progressMessagesFor(video.jobId, 'error'), false);
+  assert.equal((await jobs.getJobs('qT13vid0001')).length, 1);
+
+  // SPA-переход на другое видео: old-job прерывается, очередь продолжает жить.
+  env.tabEvents.updated(81, { url: 'https://www.youtube.com/watch?v=otherVid123' });
+  await waitFor(5000, () => progressMessagesFor(video.jobId, 'error', 'INTERRUPTED'));
+  env.gate.release();
+  await waitFor(10000, () => env.downloads.downloadCalls === 1);
+  await waitFor(10000, () => env.session.get('jobs')?.length === 0);
+  assert.match(env.downloads.lastProps.filename, /qT13vid0002.*\.mp3$/);
+  assert.equal(progressMessagesFor(queued.jobId, 'error'), false);
+});
+
+test('T14.5: закрытие вкладки снимает и активную, и ожидающую её задачи; чужая вкладка стартует', async () => {
+  resetEnv();
+  seedPlayer('qT14vid0001', MiB);
+  seedPlayer('qT14vid0002', MiB);
+  const jobs = await freshJobs();
+
+  const video = await jobs.startJob({ videoId: 'qT14vid0001', kind: 'video', id: '360p', tabId: 91 });
+  await waitFor(5000, () => env.fetchCalls === 1);
+  const audioSameTab = await jobs.startJob({ videoId: 'qT14vid0001', kind: 'audio', id: 'mp3_192', tabId: 91 });
+  const videoOtherTab = await jobs.startJob({ videoId: 'qT14vid0002', kind: 'video', id: '360p', tabId: 92 });
+  assert.equal(audioSameTab.state, 'queued');
+  assert.equal(videoOtherTab.state, 'queued');
+
+  env.tabEvents.removed(91);
+  await waitFor(5000, () => progressMessagesFor(video.jobId, 'error', 'INTERRUPTED'));
+  await waitFor(5000, () => progressMessagesFor(audioSameTab.jobId, 'error', 'INTERRUPTED'));
+  // Задача другой вкладки не тронута и стартует после освобождения слота.
+  env.gate.release();
+  await waitFor(10000, () => env.downloads.downloadCalls === 1);
+  await waitFor(10000, () => env.session.get('jobs')?.length === 0);
+  assert.match(env.downloads.lastProps.filename, /qT14vid0002.*\.mp4$/);
+  assert.equal(progressMessagesFor(videoOtherTab.jobId, 'error'), false);
+});
+
+test('T14.5: перезагрузка вкладки ожидающей задачи снимает её, не трогая активную', async () => {
+  resetEnv();
+  seedPlayer('qT15vid0001', MiB);
+  seedPlayer('qT15vid0002', MiB);
+  const jobs = await freshJobs();
+
+  const video = await jobs.startJob({ videoId: 'qT15vid0001', kind: 'video', id: '360p', tabId: 101 });
+  await waitFor(5000, () => env.fetchCalls === 1);
+  const queued = await jobs.startJob({ videoId: 'qT15vid0002', kind: 'audio', id: 'mp3_192', tabId: 102 });
+  assert.equal(queued.state, 'queued');
+
+  env.tabEvents.updated(102, { status: 'loading' });
+  await waitFor(5000, () => progressMessagesFor(queued.jobId, 'error', 'INTERRUPTED'));
+  const list = await jobs.getJobs('qT15vid0001');
+  assert.equal(list.length, 1);
+  assert.equal(list[0].jobId, video.jobId);
+
+  // Активная задача на живой вкладке доигрывает; снятая из очереди не стартует.
+  env.gate.release();
+  await waitFor(10000, () => env.downloads.downloadCalls === 1);
+  await waitFor(10000, () => env.session.get('jobs')?.length === 0);
+  assert.match(env.downloads.lastProps.filename, /qT15vid0001.*\.mp4$/);
+  assert.equal(env.tabCalls.includes('qT15vid0002'), false);
 });

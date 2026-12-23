@@ -74,3 +74,13 @@ test('broadcastToTabs: смена статуса без url кэш не сбра
   assert.equal(state.queryCalls, 3);
   assert.deepEqual(state.sentTabs, [3]);
 });
+
+test('broadcastToTabs: закрытие вкладки сбрасывает кэш', async () => {
+  state.tabList = [{ id: 4 }];
+  state.sentTabs.length = 0;
+  state.listeners.removed(4);
+
+  await broadcastToTabs({ type: 'JOB_PROGRESS' });
+  assert.equal(state.queryCalls, 4);
+  assert.deepEqual(state.sentTabs, [4]);
+});

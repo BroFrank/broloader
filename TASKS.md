@@ -191,7 +191,7 @@ T14.1 обязан подтвердить это в Brave и Firefox до пер
     `tools/firefox-matrix.mjs` (затронутые кейсы).
   - Коммит: `fix(bg): готовый файл со страницы сохраняется на диск через downloads`.
 
-- [ ] **T14.5. Жизненный цикл задач и очередь без offscreen-медиа.**
+- [x] **T14.5. Жизненный цикл задач и очередь без offscreen-медиа.** *(2026-12-24)*
   - Адаптировать `jobs.js`: задача выполняется в content script вкладки; состояния
     `queued → resolving → downloading → processing → saving → done | error | cancelled`
     и `storage.session`-снимок сохраняются; `GET_JOBS` восстанавливает UI, FIFO-очередь

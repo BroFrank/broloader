@@ -145,6 +145,9 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
    - Progress map: mux 0–50 video / 50–75 audio / 75–95 finalize; MP3 0–40
      fetch / 40–55 decode / 55–95 encode. Runners report
      `PIPELINE_PROGRESS` and stop at 95; `saving`/`done` covers 96–100.
+     State follows the stage: `downloading` while fetching, `processing`
+     once muxing starts (mux ≥ 75 %) or MP3 encoding starts (mp3 ≥ 40 %);
+     `saving` is never lowered by late progress.
    - Without a tab or offscreen API (Node harnesses) `produce` runs the same
      runners directly in the background context.
    - Network failure of a video stream falls back to the next lower height
@@ -160,20 +163,36 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
 5. **Cancel** (click on a `busy` control / `CANCEL_JOB`): `cancelJob` drops
    the staged file, sends `PIPELINE_CANCEL` to the tab (the page aborts the
    fetch/encoding and its cleanup sends `STAGED_CANCEL`), and in the save
-   window erases a complete download. On `pagehide` the content script aborts
-   active pipelines itself, sends `PIPELINE_FAILED(CANCELLED)` and cancels open
-   staged handles (T14.4); the final reload/SPA/close lifecycle is T14.5.
-6. **Watchdogs**: 25 s without progress logs `job.stalled` (dev journal).
+   window erases a complete download. On `pagehide` or a YouTube SPA
+   transition (`yt-navigate-start`) the content script aborts active pipelines
+   itself, sends `PIPELINE_FAILED(CANCELLED)` and cancels open staged handles
+   (T14.4/T14.5), so the job ends as `cancelled` and frees the slot.
+6. **Tab lifecycle** (T14.5): tab guards (`tabs.onRemoved`, `tabs.onUpdated`)
+   are the safety net when the page-side abort message is lost. Closing a tab
+   interrupts every live non-`saving` job bound to it; reload (`status:
+   'loading'`) interrupts them as well; a URL change interrupts only when the
+   tab leaves the job's media (same watch URL with extra params stays). Queued
+   jobs of that tab are dropped too (their pipeline never started); a job in
+   `saving` is left alone because the `downloads` API lives in the background.
+   Interrupted jobs end as `INTERRUPTED` (with a clear reason in the journal),
+   their staged files and blob URLs are dropped, the slot is released and the
+   queue pumps.
+7. **Watchdogs**: 25 s without progress logs `job.stalled` (dev journal).
    A running job without a controller — a *zombie* restored from
    `storage.session` whose pipeline died with the previous page instance — is
    retired after a wider grace (60 s of silence): terminal `error` with code
    `INTERRUPTED`, `job.zombie` in the journal, and the queue pumps on. Without
-   this the zombie would hold the only slot forever. The watchdog also starts
-   on restore (`loadJobs`), otherwise after an SW restart it never ticks.
+   this the zombie would hold the only slot forever. This remains the last
+   resort when the background itself was unloaded and missed the tab events
+   (or the tab event never arrived). The watchdog also starts on restore
+   (`loadJobs`), otherwise after an SW restart it never ticks.
 
-State lives in `storage.session` (snapshot key `jobs`), so a page reload or a
-sleeping service worker does not lose the job; on boot the queue is restored
-and `busy` controls re-attach. Firefox additionally arms `chrome.alarms`
+State lives in `storage.session` (snapshot key `jobs`), so a sleeping service
+worker or a remount within the same live page does not lose the job; on boot
+the queue is restored and `busy` controls re-attach. A reload, SPA transition
+or closing of the tab kills the page pipeline, so those jobs are cancelled /
+`INTERRUPTED` as described above instead of lingering as `busy`. Firefox
+additionally arms `chrome.alarms`
 (15 s) while there is work — a running job *or a non-empty queue* — because
 the event page is unloaded on idle and hosts the staged side; Chrome closes
 the offscreen save bridge 10 s after the queue drains

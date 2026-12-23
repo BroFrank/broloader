@@ -50,7 +50,8 @@ Injection rules (AGENTS.md §7):
   `margin-right: 8px`, `flex: 0 0 auto`. Never `margin-right: auto` (a hole
   up to the like buttons on wide screens).
 - Idempotent: an existing block is never recreated; removal happens only on
-  `yt-navigate-start` / `pagehide`. Recalculation runs on `yt-navigate-finish`,
+  `yt-navigate-start` / `pagehide` (the same events abort active page
+  pipelines, T14.5). Recalculation runs on `yt-navigate-finish`,
   `yt-page-data-updated`, `yt-player-updated`, debounced `resize`,
   `MutationObserver` on `document.body` and `ResizeObserver` on the anchor and
   `#top-level-buttons-computed` (the buttons resize once icons/counters load).

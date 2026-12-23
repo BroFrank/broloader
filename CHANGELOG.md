@@ -42,7 +42,17 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
   `pagehide` aborts active pipelines and cancels their open staged handles, and
   terminal pipeline failures remove staged files and revoke `blob:` URLs before
   the queue pumps. Reloading a page during a job now ends it cleanly instead of
-  leaving a `busy` control; the final reload/SPA/close lifecycle is T14.5.
+  leaving a `busy` control.
+- Job lifecycle and queue are decoupled from offscreen media (T14.5): states
+  follow `downloading → processing` during mux/MP3, and a reload, SPA
+  transition or tab close aborts the page pipeline (`pagehide`/
+  `yt-navigate-start` send `PIPELINE_FAILED(CANCELLED)` + `STAGED_CANCEL`).
+  Background tab guards (`tabs.onRemoved`/`tabs.onUpdated`) end missed live
+  jobs for that tab as `INTERRUPTED` (dropping its queued jobs while leaving
+  `saving` downloads alone), release the slot and pump the queue; other tabs
+  are untouched and the 60 s `job.zombie` watchdog remains the fallback.
+  Offscreen stays only as the Chrome save bridge and the Firefox keep-alive
+  alarm is retained for the background orchestrator.
 - Offscreen tab requests are relayed through the background (`MEDIA_RELAY`):
   the Chrome offscreen document supports only `runtime`, so `sendToTab` there
   had no transport and every media job died with NO_RECEIVER.

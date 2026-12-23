@@ -212,7 +212,8 @@ Decision:
    made as in ADR-18 — in the context that has both OPFS writes and
    `URL.createObjectURL` (offscreen on Chromium, background page on Firefox) —
    and `downloads.download` (ADR-9) saves it. The offscreen document survives
-   strictly as the save bridge (T14.3 implemented it; T14.5 lifecycle).
+   strictly as the save bridge (T14.3 implemented it; T14.5 finalized the
+   lifecycle while keeping the `offscreen` permission).
 3. FF test profiles must sit on a real disk (`BROLOADER_TMP` in
    `tools/firefox-check.mjs`), never tmpfs; `QuotaExceededError` still surfaces
    as a clear job error (T9.3), and Brave's `estimate()` is not trusted as a cap.
@@ -223,10 +224,13 @@ Consequences:
   2.5 GiB streams — measured in T14.4: Brave ~38 MiB/s (base64 JSON), Firefox
   ~287 MiB/s (binary chunks); RSS of the browser process tree stays flat in
   Brave and rises by ~1–1.5× the file in Firefox only until GC runs.
-- The pipeline dies with the tab (reload / SPA / close): `pagehide` aborts the
-  pipeline, sends `PIPELINE_FAILED(CANCELLED)` and `STAGED_CANCEL` for open
-  handles (T14.4), so the job ends and the staged file/URL are dropped; the
-  final lifecycle, slot release and the `job.zombie` guard are T14.5. Memory
+- The pipeline dies with the tab (reload / SPA / close): `pagehide` and
+  `yt-navigate-start` abort the pipeline, send `PIPELINE_FAILED(CANCELLED)`
+  and `STAGED_CANCEL` for open handles (T14.4/T14.5), so the job ends and the
+  staged file/URL are dropped; background tab guards (`onRemoved`/`onUpdated`)
+  end missed jobs as `INTERRUPTED`, drop that tab's queued jobs, leave
+  `saving` alone, release the slot and pump the queue; the 60 s `job.zombie`
+  watchdog stays as the last resort (T14.5). Memory
   stays flat by the ADR-18 design (chunks go to the staged file; mp4box
   releases each batch; the MP3 pipeline's decoded source is the one in-memory
   buffer, bounded by the 2 h limit).
@@ -304,6 +308,35 @@ Implementation (T14.4, 2026-12-23):
 - Tests: `test/pipeline.test.js` (pagehide cleanup), `test/staging.test.js`
   (32 MiB flush cadence), `test/jobs.test.js` (terminal pipeline failure after
   SW restart drops staged files, revokes blob URL, clears `storage.session`).
+
+Implementation (T14.5, 2026-12-24):
+
+- `jobs.js` derives `downloading → processing` from stage progress (mux ≥ 75 %,
+  mp3 ≥ 40 %; `saving` is never lowered) and broadcasts state changes even
+  inside the 250 ms progress throttle. The page pipeline aborts on
+  `yt-navigate-start` as well as `pagehide` (`PIPELINE_FAILED(CANCELLED)` +
+  `STAGED_CANCEL`).
+- Tab lifecycle guards: `tabs.onRemoved` and `tabs.onUpdated` interrupt a
+  tab's live non-`saving` jobs as `INTERRUPTED` (closing, reload
+  `status: 'loading'`, or URL change to another media; same-watch URL changes
+  with extra params do not interrupt). The tab's queued jobs are dropped with a
+  terminal error; `saving` keeps running because `downloads` lives in the
+  background. Staged files/blob URLs are dropped, the slot is freed and the
+  queue pumps; other tabs' jobs are untouched. `job.zombie` remains the 60 s
+  fallback if the background missed the event. `errorInterrupted` wording is
+  now generic («загрузка прервана, попробуйте ещё раз»).
+- `keep-alive.js` stays: in Firefox the background event page still
+  orchestrates the queue and hosts the staged bridge (`chrome.alarms` every
+  15 s while there is work); in Chrome incoming task messages wake the service
+  worker and offscreen is only the save bridge closed 10 s after the queue
+  drains. The `offscreen` permission stays; manifest/build/verify-release
+  checks are unchanged.
+- Tests: `test/jobs-queue.test.js` (reload on one tab interrupts its active
+  job, queued job of another tab starts; SPA URL change vs same-watch URL;
+  tab close drops active+queued jobs of that tab while another tab's job
+  starts; reload drops a queued job without touching the active one),
+  `test/jobs.test.js` (processing transitions, `saving` survives tab close),
+  `test/messaging.test.js` (tab cache invalidation on `onRemoved`).
 
 Evidence for the phase-14 decision: `dist/screenshots/page-fetch-spike-{brave,firefox-overlay}.png`
 and the spike's JSON reports (statuses, times, sizes per probe; not committed).

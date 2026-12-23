@@ -1,15 +1,17 @@
-// Keep-alive фона во время задач (Firefox, docs/architecture.md).
-// В Firefox фон — event page: Gecko выгружает её через extensions.background.idle.timeout
-// мс простоя (по умолчанию 30 000). Таймер простоя сбрасывают только вызовы
-// parent-API (storage.*, tabs.sendMessage, …) и persistent-слушатели (onMessage,
-// onAlarm); собственные setTimeout/setInterval, fetch и открытые runtime.connect
-// порты его не сбрасвают. Во время склейки и кодирования есть тихие окна длиннее
-// таймаута (decodeAudioData, сетевой backoff) — без будильника страница выгружается
-// посреди задачи, конвейер умирает вместе с ней, и задача становится зомби
-// (сторож лишь пишет job.stalled).
-// Будильник alarms живёт таймером в родительском процессе: срабатывание сбрасывает
-// idle и будит страницу даже после выгрузки. В Chrome фон — service worker, а
-// тяжёлую работу держит offscreen, поэтому здесь он не нужен.
+// Keep-alive фона во время задач (Firefox, docs/architecture.md, ADR-19).
+// Медиа-пайплайн с T14.3 исполняется в content script страницы, но в Firefox
+// фон — event page, и он оркестрирует задачу и очередь, принимает PIPELINE_*
+// и держит staged-мост (OPFS + blob:-URL). Gecko выгружает event page через
+// extensions.background.idle.timeout мс простоя (по умолчанию 30 000).
+// Таймер простоя сбрасывают только parent-API (storage.*, tabs.sendMessage, …)
+// и persistent-слушатели (onMessage, onAlarm); собственные setTimeout/setInterval
+// и тихие окна пайплайна (сеть, decodeAudioData) его не сбрасывают. Без
+// будильника фон выгружается посреди задачи: задача остаётся без контроллера
+// (зомби), очередь за ней стоит, а мост теряет открытые дескрипторы.
+// Будильник alarms живёт таймером в родительском процессе: срабатывание
+// сбрасывает idle и будит страницу даже после выгрузки. В Chrome фон —
+// service worker: его будят входящие сообщения задачи, а offscreen остаётся
+// только мостом сохранения, поэтому будильник там не нужен.
 import { logDebug, logInfo } from '../shared/log.js';
 import { api, isFirefox } from '../shared/platform.js';
 
