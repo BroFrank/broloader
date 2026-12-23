@@ -220,11 +220,16 @@ Decision:
 Consequences:
 
 - The content→background message path is the new throughput bottleneck for
-  2.5 GiB streams — to measure in T14.2/T14.4.
-- The pipeline dies with the tab (reload / SPA / close): lifecycle, slot release
-  and the `job.zombie` guard are T14.5. Memory stays flat by the ADR-18 design
-  (chunks go to the staged file; mp4box releases each batch; the MP3 pipeline's
-  decoded source is the one in-memory buffer, bounded by the 2 h limit).
+  2.5 GiB streams — measured in T14.4: Brave ~38 MiB/s (base64 JSON), Firefox
+  ~287 MiB/s (binary chunks); RSS of the browser process tree stays flat in
+  Brave and rises by ~1–1.5× the file in Firefox only until GC runs.
+- The pipeline dies with the tab (reload / SPA / close): `pagehide` aborts the
+  pipeline, sends `PIPELINE_FAILED(CANCELLED)` and `STAGED_CANCEL` for open
+  handles (T14.4), so the job ends and the staged file/URL are dropped; the
+  final lifecycle, slot release and the `job.zombie` guard are T14.5. Memory
+  stays flat by the ADR-18 design (chunks go to the staged file; mp4box
+  releases each batch; the MP3 pipeline's decoded source is the one in-memory
+  buffer, bounded by the 2 h limit).
 - A plain GET without Range on the itag-140 audio URL → **403 in every Firefox
   context** (Range GET → `206`), so the ANDROID muxed top-up path ("no Range")
   could not be tested against a real muxed URL: VISIONOS and JAW returned
@@ -264,6 +269,41 @@ Implementation (T14.3, 2026-12-21):
   cancel cleanup, event-loop yield), full suite 249/249; live Brave and
   Firefox: MP4 1080p with H.264 + AAC, faststart, MP3 128/192/320, sizes
   within ±3 % of labels.
+
+Implementation (T14.4, 2026-12-23):
+
+- Saving: `staging.js` flushes the OPFS writable every 32 MiB (without it
+  Firefox kept the whole stream in memory: ~10 GiB RSS on 2.5 GiB); the
+  `STAGED_WRITE` chunk is base64 in Chrome (JSON message serialization) and a
+  copied binary `Uint8Array` in Firefox (structured clone). The host accepts
+  both; `stage-host.js` writes the bytes to OPFS and `downloads.download`
+  receives the `blob:` URL with `conflictAction: 'uniquify'` and the job
+  filename. `saving` stays 96–100 %.
+- Cleanup: `jobs.js` drops the job's staged file and derived keys and revokes
+  the `blob:` URL on every terminal path (`runJob` finally, cancelled,
+  `handlePipelineFailed`, ignored/resumed `handlePipelineDone`, zombie); a
+  terminal pipeline failure also frees the slot and pumps the queue.
+  `pipeline.js` tracks open staged handles; `installPipelinePagehide()` aborts
+  active pipelines, sends `PIPELINE_FAILED(CANCELLED)` and cancels open
+  handles on `pagehide`. `pruneStaleStaging` stays as the boot-time safety net.
+- Verification (`tools/staging-check.mjs`, scenario `scale`, synthetic 2.5 GiB
+  stream through the real `STAGED_*` → OPFS → `downloads.download` path):
+  - Brave: 2,684,354,560 B written and downloaded in ~67 s (~38 MiB/s),
+    file size exact, extension `.mp4` kept (the name is a UUID — the known
+    troubleshooting §2 defect), RSS tree delta ~34 MiB, staging empty, blob URL
+    revoked, no in-progress downloads.
+  - Firefox: 2,684,354,560 B written and downloaded in ~9 s (~287 MiB/s),
+    name `broloader-scale25.mp4`, size exact, RSS tree peak ~2.5–4 GiB above
+    baseline (~1–1.5× the file, Firefox IPC structured-clone buffers awaiting
+    GC; RSS returns to baseline after GC), staging empty, blob revoked, no
+    in-progress downloads.
+  - `tools/staging-check.mjs` passes all 5 scenarios (big, cancel, reload,
+    error, scale) in both browsers; reload now expects the page-side job to be
+    cancelled by `pagehide` (idle, no file), matching the T14.4 cleanup; the
+    final reload/SPA/close UX and tests are T14.5.
+- Tests: `test/pipeline.test.js` (pagehide cleanup), `test/staging.test.js`
+  (32 MiB flush cadence), `test/jobs.test.js` (terminal pipeline failure after
+  SW restart drops staged files, revokes blob URL, clears `storage.session`).
 
 Evidence for the phase-14 decision: `dist/screenshots/page-fetch-spike-{brave,firefox-overlay}.png`
 and the spike's JSON reports (statuses, times, sizes per probe; not committed).

@@ -8,7 +8,7 @@ import { fetchPlayerResponse } from './innertube.js';
 import { parseVideoId } from './url.js';
 import { cleanupInjector, initInjector } from './content/injector.js';
 import { abortStream, nextChunk, openStream } from './content/media-streams.js';
-import { cancelPipeline, startPipeline } from './content/pipeline.js';
+import { cancelPipeline, installPipelinePagehide, startPipeline } from './content/pipeline.js';
 import { initPortal } from './content/portal.js';
 
 // Маркер загрузки контент-скрипта: ставит content/index.js, читает ping.
@@ -21,6 +21,9 @@ const MARKER_ATTRIBUTE = 'data-broloader';
 export function initContentSite() {
   initInjector();
   initPortal();
+  // pagehide уносит страницу и активные пайплайны: снимаем задачи и
+  // временные staged-файлы/URL до того, как контекст страницы исчезнет.
+  installPipelinePagehide();
 }
 
 /**

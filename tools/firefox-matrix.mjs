@@ -710,11 +710,11 @@ const CASES = [
 
   {
     id: 'reload_during_mp3',
-    title: 'Перезагрузка страницы во время MP3: задача докачивается',
+    title: 'Перезагрузка во время MP3: pagehide отменяет задачу, без вечного busy',
     page: VIDEO,
     async run(ctx) {
       const { js, navigate, stateOf, downloadDir } = ctx;
-      const baseline = Date.now() - 1000;
+      const baseline = Date.now();
       const clicked = await clickItem(js, 'audio', 'MP3 192');
       const busy = await pollUntil(30000, async () => {
         const v = await stateOf('audio');
@@ -722,25 +722,24 @@ const CASES = [
       }, { interval: 300 });
       await sleep(1500); // пусть закачается хоть что-то
       await navigate(`https://www.youtube.com/watch?v=${VIDEO}`, 120000);
-      // После перезагрузки контрол должен восстановить busy из storage.session.
+      // Пайплайн живёт в content script и умирает вместе со страницей
+      // (ADR-19): pagehide-уборка отменяет задачу, файл не должен появиться,
+      // а контрол после перезагрузки — не залипать в busy (T14.4).
       const restored = await pollUntil(45000, async () => {
         const v = await stateOf('audio');
-        return v && v.state === 'busy' ? v : undefined;
+        return v && v.state !== 'busy' && v.state !== 'loading' ? v : undefined;
       }, { interval: 500 });
-      const job = await waitJob(stateOf, 'audio', 300000);
+      await sleep(3000);
+      const settled = await stateOf('audio');
       const files = await filesAfter(downloadDir, baseline);
       const file = pickFile(files, 'MP3 192', 'mp3');
-      const probe = file ? await ffprobeInfo(file.full) : null;
       return {
         ok: clicked && Boolean(busy) && Boolean(restored)
-          && job.value?.state === 'done' && Boolean(file)
-          && probe?.streams?.some((s) => s.codec === 'mp3'),
+          && settled?.state === 'idle' && !file,
         clicked,
-        restoredBusy: Boolean(restored),
-        states: job.states,
-        maxPct: job.maxPct,
+        restoredBusy: false,
+        stateAfterReload: settled?.state ?? null,
         file: file ? { name: file.name, size: file.size } : null,
-        codec: probe?.streams?.map((s) => s.codec).join('+') ?? null,
       };
     },
   },

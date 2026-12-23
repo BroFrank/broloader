@@ -14,6 +14,7 @@ import { MESSAGE } from '../../../shared/constants.js';
 import { BroLoaderError, ERROR_CODES, toErrorPayload } from '../../../shared/errors.js';
 import { logInfo, logWarn } from '../../../shared/log.js';
 import { sendToBackground } from '../../../shared/messaging.js';
+import { isFirefox } from '../../../shared/platform.js';
 import { runFetch, runMux } from '../../../background/mux.js';
 import { runMp3 } from '../../../background/mp3.js';
 
@@ -26,6 +27,9 @@ const NOTIFY_TIMEOUT_MS = 8_000;
 // jobId → AbortController активной задачи. Один слот — одна задача, но карта
 // допускает несколько ключей: отмена адресная по jobId.
 const tasks = new Map();
+// Открытые дескрипторы staged-моста: на pagehide страница умирает раньше,
+// чем раннеры успевают отменить запись, поэтому чистим их сами.
+const openStages = new Set();
 
 function abortError() {
   return new BroLoaderError(ERROR_CODES.CANCELLED, 'загрузка отменена');
@@ -64,6 +68,18 @@ function notify(type, payload) {
   });
 }
 
+// Чанк для STAGED_WRITE. Chrome сериализует сообщения в JSON — только
+// base64-строка; Firefox понимает структурное клонирование и получает
+// байты копией по индексам (без Xray-видов чужого realm): base64 в
+// Firefox давал ~5× файла пика RSS на IPC-буферах до сборки мусора (T14.4).
+function wireChunk(chunk) {
+  if (!isFirefox) return bufferToBase64(chunk);
+  const view = ArrayBuffer.isView(chunk) ? chunk : new Uint8Array(chunk);
+  const copy = new Uint8Array(view.byteLength);
+  for (let i = 0; i < view.byteLength; i += 1) copy[i] = view[i];
+  return copy;
+}
+
 /**
  * Удалённый staged-адаптер для раннеров: тот же контракт, что у
  * createLocalStaged (open → handle с write/finish/cancel/copyTo/release),
@@ -83,15 +99,17 @@ export function createRemoteStaged(signal) {
       if (!stageId) {
         throw new BroLoaderError(ERROR_CODES.STORAGE_FAILED, 'staged-мост не вернул дескриптор');
       }
+      openStages.add(stageId);
       const handle = {
         stageId,
         key: opened.key,
         async write(chunk) {
           if (signal?.aborted) throw abortError();
-          // base64 переживает JSON-границу сообщений в обоих браузерах.
+          // Chrome: base64 переживает JSON-границу сообщений; Firefox:
+          // бинарный чанк (см. wireChunk).
           await call(
             MESSAGE.STAGED_WRITE,
-            { stageId, data: bufferToBase64(chunk) },
+            { stageId, data: wireChunk(chunk) },
             { abortSignal: signal },
           );
         },
@@ -117,6 +135,8 @@ export function createRemoteStaged(signal) {
               message: String(error?.message ?? error),
             });
             return false;
+          } finally {
+            openStages.delete(stageId);
           }
         },
         async copyTo(target, { signal: copySignal } = {}) {
@@ -125,15 +145,19 @@ export function createRemoteStaged(signal) {
           if (!target?.stageId) {
             throw new BroLoaderError(ERROR_CODES.STORAGE_FAILED, 'staged-мост: нет цели копии');
           }
-          return call(
+          const result = await call(
             MESSAGE.STAGED_COPY,
             { sourceId: stageId, targetId: target.stageId },
             { timeoutMs: STAGED_COPY_TIMEOUT_MS, abortSignal: sig },
           );
+          // Успешная копия удаляет исходник в хосте — дескриптор больше не нужен.
+          openStages.delete(stageId);
+          return result;
         },
         release() {
           // Файл и blob:-URL остаются жить до сохранения/уборки фоном;
           // освобождаем только дескриптор в карте хоста (fire-and-forget).
+          openStages.delete(stageId);
           void call(MESSAGE.STAGED_RELEASE, { stageId }, { timeoutMs: 2_000 }).catch(() => {});
         },
       };
@@ -230,6 +254,38 @@ export function cancelPipeline(request) {
   controller.abort();
   logInfo('pipeline', 'cancel', { jobId });
   return { cancelled: true };
+}
+
+/**
+ * Аварийная уборка при pagehide: страница уходит, раннеры не успеют
+ * отправить отмену. Сообщаем фону терминал по каждой активной задаче и
+ * отменяем открытые дескрипторы staged-моста (файлы и blob:-URL уберёт фон
+ * по ключам задачи и ответу STAGED_CANCEL).
+ */
+export function abortAllPipelines() {
+  const active = [...tasks.entries()];
+  for (const [jobId, controller] of active) {
+    if (controller.signal.aborted) continue;
+    controller.abort();
+    void notify(MESSAGE.PIPELINE_FAILED, { jobId, error: toErrorPayload(abortError()) });
+  }
+  const stages = [...openStages];
+  openStages.clear();
+  for (const stageId of stages) {
+    void sendToBackground(MESSAGE.STAGED_CANCEL, { stageId }, { timeoutMs: 2_000 }).catch(() => {});
+  }
+  return { jobs: active.length, stages: stages.length };
+}
+
+let pagehideInstalled = false;
+
+/** Вешает уборку на pagehide один раз за жизнь страницы (T14.4). */
+export function installPipelinePagehide() {
+  if (pagehideInstalled || typeof globalThis.addEventListener !== 'function') return;
+  pagehideInstalled = true;
+  globalThis.addEventListener('pagehide', () => {
+    abortAllPipelines();
+  });
 }
 
 /** Сколько пайплайнов выполняется (для тестов и диагностики). */

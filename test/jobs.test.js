@@ -425,6 +425,40 @@ test('пробуждение после сна SW: сохранение дове
   assert.equal(env.root.entries.size, 0);
 });
 
+test('pipeline failed после сна SW: ошибка в session, staged-файлы удалены', async () => {
+  resetEnv();
+  env.root.seed('job-f.bin');
+  env.root.seed('job-f-payload.bin');
+  env.session.set('jobs', [jobSnapshot({
+    id: 'job-f',
+    state: 'downloading',
+    progress: 40,
+    stage: 'downloading',
+    stagingKey: 'job-f.bin',
+    blobUrl: 'blob:stale',
+  })]);
+
+  const revoked = [];
+  const originalRevoke = globalThis.URL.revokeObjectURL;
+  globalThis.URL.revokeObjectURL = (url) => revoked.push(url);
+  try {
+    const jobs = await freshJobs();
+    const result = await jobs.handleOffscreenFailed({
+      jobId: 'job-f',
+      error: { code: 'NETWORK', message: 'boom' },
+    });
+    assert.equal(result.ignored, false);
+    assert.equal(env.root.entries.size, 0);
+    assert.deepEqual(revoked, ['blob:stale']);
+    // Терминальная задача не живая: в storage.session остаётся пустой список,
+    // UI не видит вечный busy.
+    await waitFor(2000, () => env.session.get('jobs')?.length === 0);
+    assert.equal((await jobs.getJobs('dckxYsCVUsU')).length, 0);
+  } finally {
+    globalThis.URL.revokeObjectURL = originalRevoke;
+  }
+});
+
 // T10.1: граница лимита видео в startJob — ровно 2 ГиБ проходит проверку
 // (задача стартует и падает уже на сети), плюс один байт — отказ TOO_BIG
 // до первого байта загрузки. Свои videoId у каждого теста: memoryCache в

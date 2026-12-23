@@ -41,10 +41,16 @@ async function openHandle(payload) {
 
 async function writeHandle(payload) {
   const entry = entryOrThrow(payload?.stageId);
-  if (typeof payload?.data !== 'string') {
+  let bytes;
+  if (typeof payload?.data === 'string') {
+    bytes = new Uint8Array(base64ToBuffer(payload.data));
+  } else if (payload?.data instanceof ArrayBuffer) {
+    bytes = new Uint8Array(payload.data);
+  } else if (ArrayBuffer.isView(payload?.data)) {
+    bytes = new Uint8Array(payload.data.buffer, payload.data.byteOffset, payload.data.byteLength);
+  } else {
     throw new BroLoaderError(ERROR_CODES.STORAGE_FAILED, 'staged: нет данных для записи');
   }
-  const bytes = new Uint8Array(base64ToBuffer(payload.data));
   await entry.handle.write(bytes);
   return { written: bytes.byteLength };
 }

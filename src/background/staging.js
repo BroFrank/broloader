@@ -10,6 +10,9 @@ import { logInfo, logWarn } from '../shared/log.js';
 
 const STAGING_DIR = 'staging';
 const FILE_SUFFIX = '.bin';
+// Как часто сбрасывать запись на диск (байт): тот же шаг, что в замере
+// T14.1 (tools/page-fetch-spike.mjs) — 32 МиБ.
+const FLUSH_BYTES = 32 * 1024 * 1024;
 // Имя файла уходит в журнал и в ключ удаления; jobId вида job-1700…-3,
 // но режем на всякий случай — имя не должно нести путь.
 const NAME_MAX = 96;
@@ -93,6 +96,7 @@ export async function openStagedFile(jobId, { getRoot } = {}) {
   let size = 0;
   let closed = false;
   let result = null;
+  let unflushed = 0;
 
   return {
     key,
@@ -106,6 +110,19 @@ export async function openStagedFile(jobId, { getRoot } = {}) {
         throw stagingError('write', error, { key, offset: size });
       }
       size += bytes.byteLength;
+      unflushed += bytes.byteLength;
+      // Firefox копит запись FileSystemWritableFileStream в памяти до
+      // flush/close (замер T14.4: 2,5 ГиБ дали ~10 ГиБ RSS) — сбрасываем на
+      // диск пачками, чтобы пик памяти не рос с размером файла. В Chromium
+      // flush есть не везде, там запись и так уходит на диск.
+      if (unflushed >= FLUSH_BYTES) {
+        try {
+          await writable.flush?.();
+        } catch (error) {
+          throw stagingError('flush', error, { key, offset: size });
+        }
+        unflushed = 0;
+      }
     },
 
     /**

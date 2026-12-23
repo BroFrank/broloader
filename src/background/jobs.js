@@ -386,11 +386,9 @@ function retireZombie(job, silentMs) {
   lastBroadcast.delete(job.id);
   // Blob URL прежней страницы всё равно не живёт после её выгрузки, а
   // опоздавший результат пайплайна уберёт себя сам (handlePipelineDone).
-  const key = job.stagingKey;
-  job.stagingKey = null;
   job.controller = null;
   job.downloadId = null;
-  void dropStaged(key);
+  void dropJobStaged(job);
   void flushSave();
   scheduleOffscreenClose();
   setTimeout(() => jobs.delete(job.id), TERMINAL_KEEP_MS);
@@ -581,6 +579,21 @@ async function dropStaged(key) {
     logWarn('staging', 'drop_failed', { key, message: String(error?.message ?? error) });
     return false;
   }
+}
+
+// Убирает все staged-файлы задачи: финальный (если finish уже был) и
+// производные ключи раннеров (payload склейки, fetch/mp3). На pagehide
+// фон получает PIPELINE_FAILED раньше, чем раннер успевает отменить
+// дескрипторы, поэтому ключи задачи — единственный надёжный ориентир.
+async function dropJobStaged(job) {
+  const keys = new Set(stagedKeysForJob(job.id));
+  if (job.stagingKey) keys.add(job.stagingKey);
+  let removed = false;
+  for (const key of keys) {
+    if (await dropStaged(key)) removed = true;
+  }
+  job.stagingKey = null;
+  return removed;
 }
 
 function revokeUrl(url) {
@@ -801,8 +814,7 @@ async function runJob(job, option, videoOptions = []) {
     // Staged-файл больше не нужен на любом исходе (done/error/cancelled):
     // сохранение уже завершено или отменено (T9.6). Отменённая через
     // cancelJob ключи удалена — removeStagedFile её просто не найдёт.
-    await dropStaged(job.stagingKey);
-    job.stagingKey = null;
+    await dropJobStaged(job);
     job.controller = null;
     job.downloadId = null;
     void flushSave();
@@ -1113,7 +1125,7 @@ export async function cancelJob(jobId) {
   // Отмена в окне сохранения: staged-файл уже готов (ключ на месте), но
   // скачивание отменяется — убираем файл до/вместе с downloads.cancel
   // (T9.6). Тот же файл finally задачи попробует удалить снова — идемпотентно.
-  await dropStaged(job.stagingKey);
+  await dropJobStaged(job);
   if (job.downloadId) await cancelDownload(job.downloadId);
   if (Number.isInteger(job.tabId)) {
     // Пайплайн живёт в content script вкладки: без адресной отмены он
@@ -1167,8 +1179,12 @@ export async function handlePipelineDone(payload) {
   if (!job || !payload?.blobUrl || !LIVE_STATES.has(job.state)) {
     revokeUrl(payload?.blobUrl);
     // Файл некому принять (задачи нет в памяти — SW спал или её отменили):
-    // удаляем по ключу из payload, иначе он переживёт всех (T9.6).
+    // удаляем по ключу из payload и производным ключам задачи, иначе он
+    // переживёт всех (T9.6).
     await dropStaged(payload?.key);
+    if (payload?.jobId) {
+      for (const key of stagedKeysForJob(payload.jobId)) await dropStaged(key);
+    }
     return { ignored: true };
   }
   job.blobUrl = payload.blobUrl;
@@ -1213,8 +1229,7 @@ export async function handlePipelineDone(payload) {
     revokeBlob(job);
     // Восстановление после сна SW доведено до терминального состояния —
     // staged-файл больше не нужен (T9.6).
-    await dropStaged(job.stagingKey);
-    job.stagingKey = null;
+    await dropJobStaged(job);
     job.controller = null;
     job.downloadId = null;
     void flushSave();
@@ -1249,10 +1264,18 @@ export async function handlePipelineFailed(payload) {
     });
     updateJob(job, { state: 'error', error: toErrorPayload(error) });
     // Терминал в памяти этого экземпляра (runJob его не доигрывает):
-    // слот освободился — стартуем следующую задачу очереди (T11.1).
+    // убираем временные файлы/URL, слот освободился — стартуем следующую
+    // задачу очереди (T11.1).
+    revokeBlob(job);
+    job.controller = null;
+    job.downloadId = null;
+    await dropJobStaged(job);
+    void flushSave();
+    scheduleOffscreenClose();
     pumpQueue();
+    return { ignored: false };
   }
-  return { ignored: !job || !RUNNING_STATES.has(job.state) };
+  return { ignored: true };
 }
 
 // Совместимость со старыми именами обработчиков (юнит-тесты T9.6/T11.4

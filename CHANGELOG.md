@@ -35,6 +35,14 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
 
 ### Fixed
 
+- Finished output of the page-side pipeline is saved to disk through the staged
+  bridge (T14.4): `staging.js` flushes the OPFS writable every 32 MiB so the
+  Firefox save host does not accumulate the file in memory, Firefox sends
+  1 MiB chunks as binary typed arrays (Chrome keeps base64 over JSON messages),
+  `pagehide` aborts active pipelines and cancels their open staged handles, and
+  terminal pipeline failures remove staged files and revoke `blob:` URLs before
+  the queue pumps. Reloading a page during a job now ends it cleanly instead of
+  leaving a `busy` control; the final reload/SPA/close lifecycle is T14.5.
 - Offscreen tab requests are relayed through the background (`MEDIA_RELAY`):
   the Chrome offscreen document supports only `runtime`, so `sendToTab` there
   had no transport and every media job died with NO_RECEIVER.

@@ -869,40 +869,37 @@ const CASES = [
 
   {
     id: 'reload_mp3',
-    title: '§11.3.7 перезагрузка страницы во время MP3',
+    title: '§11.3.7 перезагрузка во время MP3: pagehide отменяет задачу, без вечного busy',
     page: VIDEO,
     async run(ctx) {
-      const { js, stateOf, waitJob, navigate, filesAfter, clickItem } = ctx;
-      const baseline = Date.now() - 1000;
+      const { js, stateOf, navigate, filesAfter, clickItem } = ctx;
+      const baseline = Date.now();
       const clicked = await clickItem('audio', 'MP3 192');
       const busy = await pollUntil(30000, async () => {
         const v = await stateOf('audio');
         return v && v.state === 'busy' ? v : undefined;
       }, { interval: 300 });
       await sleep(1500); // пусть закачается хоть что-то
-      // Перезагружаем именно ту страницу, где запущена задача: иначе после
-      // навигации контролы показывают состояние другого видео и busy не
-      // восстанавливается (§11.3.7 — перезагрузка во время кодирования MP3).
+      // Пайплайн живёт в content script и умирает вместе со страницей
+      // (ADR-19): pagehide-уборка отменяет задачу, файл не должен появиться,
+      // а контрол после перезагрузки — не залипать в busy (T14.4).
       const href = String((await js('return location.href;').catch(() => '')) ?? '');
       await navigate(href || `https://www.youtube.com/watch?v=${VIDEO}`, 120000);
       const restored = await pollUntil(45000, async () => {
         const v = await stateOf('audio');
-        return v && v.state === 'busy' ? v : undefined;
+        return v && v.state !== 'busy' && v.state !== 'loading' ? v : undefined;
       }, { interval: 500 });
-      const job = await waitJob('audio', 300000);
-      const files = await filesAfter(baseline, 120000);
+      await sleep(3000);
+      const settled = await stateOf('audio');
+      const files = await filesAfter(baseline, 3000);
       const file = pickFile(files, 'MP3 192', 'mp3');
-      const probe = file ? await ffprobeInfo(file.full) : null;
       return {
         ok: Boolean(clicked) && Boolean(busy) && Boolean(restored)
-          && job?.value?.state === 'done' && Boolean(file)
-          && probe?.streams?.some((s) => s.codec === 'mp3'),
+          && settled?.state === 'idle' && !file,
         clicked,
-        restoredBusy: Boolean(restored),
-        states: job?.states ?? null,
-        maxPct: job?.maxPct ?? null,
-        file: file ? { name: file.name, size: file.size, uuidName: file.uuidName } : null,
-        codec: probe?.streams?.map((s) => s.codec).join('+') ?? null,
+        restoredBusy: false,
+        stateAfterReload: settled?.state ?? null,
+        file: file ? { name: file.name, size: file.size } : null,
       };
     },
   },

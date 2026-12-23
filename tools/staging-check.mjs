@@ -1,12 +1,17 @@
 #!/usr/bin/env node
-// T9.6: доказательства жизненного цикла staging в целевых браузерах.
+// T9.6/T14.4: доказательства жизненного цикла staging и сохранения в целевых
+// браузерах.
 //
 // Сценарии (по одному на каждый исход задачи):
-//   big    — крупное видео: staging растёт во время fetch и пустеет после done;
+//   big    — крупное видео: staging растёт во время fetch и пустеет после done,
+//            пик памяти (RSS дерева браузера) и отсутствие утечек;
 //   cancel — отмена посреди загрузки: файл убран вместе с cancel, staging пуст;
-//   reload — перезагрузка страницы посреди загрузки: задача доигрывает, staging пуст;
+//   reload — перезагрузка страницы посреди загрузки: страница умирает,
+//            задача снимается, временные файлы убраны, файла нет;
 //   error  — сбой медиа-потока (мёртвый URL через session-кэш): терминал,
-//            staging пуст, файлов в загрузках нет, в кольце журнала job.error.
+//            staging пуст, файлов в загрузках нет, в кольце журнала job.error;
+//   scale  — 2,5 ГиБ через мост STAGED_* (1 МиБ чанками) → downloads.download:
+//            фактическая запись на диск, пик памяти, очистка staging и blob:-URL.
 //
 // Staging (OPFS-каталог 'staging') читается из контекста того же origin
 // расширения: в Chromium — параллельная вкладка popup.html (CDP), в Firefox —
@@ -19,12 +24,14 @@
 //                                [--only big,cancel] [--binary /usr/bin/brave]
 //                                [--keep-profile]
 //
+// Профили и загрузки — на реальном диске (dist/tmp или BROLOADER_TMP): на
+// tmpfs квота OPFS в Firefox обрезается по RAM и 2,5 ГиБ не проходит.
+//
 // Артефакты: скриншоты dist/screenshots/t9.6-<browser>-<ширина>-*.png, отчёт
 // JSON (по умолчанию dist/screenshots/t9.6-staging.json). Выход: 0 — все ok.
 
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -39,11 +46,14 @@ import {
   readLogReport,
   shutdownFirefox,
   sleep,
+  wd,
 } from './firefox-check.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist', 'chrome');
 const SHOTS = path.join(ROOT, 'dist', 'screenshots');
+// Реальный диск для профилей/загрузок (см. firefox-check.mjs и ADR-19).
+const TMP = process.env.BROLOADER_TMP ?? path.join(ROOT, 'dist', 'tmp');
 
 const VIDEO = 'dcKxYScvUsU';
 const DEAD_VIDEO = 'stgERR00001'; // реального видео нет: player лежат в session-кэше
@@ -320,6 +330,114 @@ function deadPlayer(videoId) {
 
 // --- Общие хелперы сценариев -------------------------------------------------
 
+// RSS дерева процессов браузера (браузер + все рендереры/offscreen): кросс-
+// браузерный замер памяти без привилегированных API (T14.4). /proc есть в
+// Linux-окружении прогонов; вне его вернёт null.
+async function processTreeRss(rootPid) {
+  if (!Number.isInteger(rootPid) || rootPid <= 0) return null;
+  let entries;
+  try {
+    entries = await readdir('/proc');
+  } catch {
+    return null;
+  }
+  const parents = new Map();
+  const rss = new Map();
+  await Promise.all(entries.filter((name) => /^\d+$/.test(name)).map(async (name) => {
+    const pid = Number(name);
+    try {
+      const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+      const close = stat.lastIndexOf(')');
+      if (close > 0) {
+        const fields = stat.slice(close + 2).split(' ');
+        parents.set(pid, Number(fields[1]));
+      }
+    } catch { /* процесс завершился */ }
+    try {
+      const status = await readFile(`/proc/${pid}/status`, 'utf8');
+      const match = /VmRSS:\s+(\d+)\s+kB/.exec(status);
+      if (match) rss.set(pid, Number(match[1]) * 1024);
+    } catch { /* процесс завершился */ }
+  }));
+  let total = 0;
+  const queue = [rootPid];
+  const seen = new Set();
+  while (queue.length > 0) {
+    const pid = queue.pop();
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    total += rss.get(pid) ?? 0;
+    for (const [child, parent] of parents) {
+      if (parent === pid) queue.push(child);
+    }
+  }
+  return total || null;
+}
+
+// Фоновый сэмплер пика RSS: базовая линия до задачи, затем раз в 500 мс.
+async function startMemorySampler(pid) {
+  const baseline = await processTreeRss(pid);
+  const state = { baseline, peak: baseline ?? 0, samples: 0 };
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    const value = await processTreeRss(pid);
+    if (value) {
+      state.peak = Math.max(state.peak, value);
+      state.samples += 1;
+    }
+    busy = false;
+  }, 500);
+  return {
+    stop() {
+      clearInterval(timer);
+      return {
+        baseline: state.baseline,
+        peak: state.peak,
+        delta: state.baseline != null ? state.peak - state.baseline : null,
+        samples: state.samples,
+      };
+    },
+  };
+}
+
+// Произвольное async-тело в контексте расширения без ожидания промиса в
+// Marionette: стартуем kick и опрашиваем результат (T14.4 — длинный scale).
+function startKick(js, body) {
+  // Marionette-песочница живёт отдельно от страницы: состояние кладём в
+  // window (у service worker окна нет — там globalThis).
+  return js(`
+    const G = typeof window !== 'undefined' ? window : globalThis;
+    G.__extKick = null;
+    (async () => {\n${body}\n})().then(
+      (v) => { G.__extKick = { done: true, value: v ?? null, error: null }; },
+      (e) => { G.__extKick = { done: true, value: null, error: String(e?.message ?? e) }; },
+    );
+    return true;
+  `);
+}
+
+function kickExt(js, body, { timeoutMs = 60000, interval = 500 } = {}) {
+  return (async () => {
+    await startKick(js, body);
+    return pollUntil(timeoutMs, async () => (await js(`
+      const G = typeof window !== 'undefined' ? window : globalThis;
+      return G.__extKick;
+    `)) ?? undefined, { interval });
+  })();
+}
+
+// Сколько загрузок downloads API ещё в процессе (утечка = не 0 после терминала).
+async function inProgressDownloads(ext) {
+  const res = await ext.eval(`
+    const api = globalThis.browser ?? globalThis.chrome;
+    const items = await api.downloads.search({ state: 'in_progress' });
+    return (items ?? []).map((item) => ({ id: item.id, bytes: item.bytesReceived ?? null }));
+  `);
+  return res?.done === true ? res.value : null;
+}
+
 async function waitIdle(stateOf, timeoutMs = 90000) {
   return pollUntil(timeoutMs, async () => {
     const [video, audio] = await Promise.all([stateOf('video'), stateOf('audio')]);
@@ -369,9 +487,10 @@ async function waitStagingEmpty(staging, timeoutMs) {
 // --- Сценарии ----------------------------------------------------------------
 
 async function scenarioBig(ctx) {
-  const { stateOf, openList, js, ext, filesAfter, shot, enterWatch, enterExt } = ctx;
+  const { stateOf, openList, js, ext, filesAfter, shot, enterWatch, enterExt, memory } = ctx;
   await enterWatch();
   await waitIdle(stateOf);
+  const mem = await memory();
   const picked = await clickItem({ openList, js }, 'video', '');
   const baseline = Date.now() - 1000;
   const busy = await pollUntil(60000, async () => {
@@ -382,15 +501,31 @@ async function scenarioBig(ctx) {
   await enterExt();
   const growth = await waitStagingGrowth(ext.staging, 60000);
   const empty = await waitStagingEmpty(ext.staging, 900000);
-  const files = await filesAfter(baseline, 120000);
+  const finalState = await stateOf('video').catch(() => null);
+  const failed = finalState?.state === 'error';
+  const files = await filesAfter(baseline, failed ? 3000 : 120000);
   const file = files.length > 0 ? files.reduce((a, b) => (a.mtimeMs > b.mtimeMs ? a : b)) : null;
   const probe = file ? await ffprobeInfo(file.full) : null;
+  const peak = mem.stop();
+  const inProgress = await inProgressDownloads(ext);
+  const memoryOk = peak.delta == null || (file && peak.delta < 2 * file.size + 512 * 1024 * 1024);
+  let ring = null;
+  if (!file || !probe) {
+    const reportRing = await readLogReport({ js: ext.js }).catch(() => null);
+    const entries = reportRing?.entries ?? [];
+    ring = entries
+      .filter((e) => ['job', 'save', 'mux', 'mp3', 'staging', 'pipeline', 'net', 'player'].includes(e.scope))
+      .slice(-30)
+      .map((e) => ({ t: e.t ?? null, scope: e.scope, event: e.event, data: e.data ?? null }));
+  }
   return {
     ok: Boolean(picked?.clicked) && Boolean(busy) && growth.seen === true
-      && Boolean(empty) && Boolean(file && file.size > 0) && Boolean(probe),
+      && Boolean(empty) && Boolean(file && file.size > 0) && Boolean(probe)
+      && Array.isArray(inProgress) && inProgress.length === 0 && memoryOk,
     label: picked?.label ?? null,
     items: picked?.items ?? [],
     busy: busy?.state ?? null,
+    finalState: finalState ? { state: finalState.state, title: finalState.title, meta: finalState.meta } : null,
     growth,
     empty: empty ? { keys: empty.keys, bytes: empty.bytes } : null,
     file: file ? { name: file.name, size: file.size } : null,
@@ -399,6 +534,9 @@ async function scenarioBig(ctx) {
       codecs: probe.streams.map((s) => s.codec).join('+'),
       durationSec: probe.durationSec,
     } : null,
+    memory: peak,
+    inProgress,
+    ring,
     shot: growthShot,
   };
 }
@@ -430,19 +568,22 @@ async function scenarioCancel(ctx) {
     cancelled = job ? await ext.send('cancel_job', { jobId: job.jobId }) : { ok: false, error: { message: 'нет активной задачи' } };
   }
   const empty = await waitStagingEmpty(ext.staging, 60000);
+  const inProgress = await inProgressDownloads(ext);
   return {
     ok: Boolean(picked?.clicked) && Boolean(busy) && growth.seen === true
-      && cancelled?.ok === true && cancelled?.data?.cancelled !== false && Boolean(empty),
+      && cancelled?.ok === true && cancelled?.data?.cancelled !== false && Boolean(empty)
+      && Array.isArray(inProgress) && inProgress.length === 0,
     label: picked?.label ?? null,
     busy: busy?.state ?? null,
     growth,
     cancelled,
     empty: empty ? { keys: empty.keys, bytes: empty.bytes } : null,
+    inProgress,
   };
 }
 
 async function scenarioReload(ctx) {
-  const { stateOf, openList, js, ext, navigate, filesAfter, enterWatch, enterExt, browser } = ctx;
+  const { stateOf, openList, js, ext, navigate, filesAfter, enterWatch, enterExt } = ctx;
   await enterWatch();
   await waitIdle(stateOf);
   const picked = await clickItem({ openList, js }, 'video', '480p');
@@ -454,30 +595,28 @@ async function scenarioReload(ctx) {
   await sleep(1500); // пусть закачается хоть что-то
   const href = String((await js('return location.href').catch(() => '')) ?? '');
   await navigate(href.includes('youtube.com/watch') ? href : `https://www.youtube.com/watch?v=${VIDEO}`);
-  //busy восстанавливается из storage.session (состояние задачи живёт в фоне).
-  const restored = await pollUntil(60000, async () => {
+  // Пайплайн живёт на странице и умирает вместе с ней (ADR-19): после
+  // перезагрузки задача снимается (pagehide → PIPELINE_FAILED), busy не
+  // восстанавливается, слот свободен, временные файлы убраны.
+  const idle = await pollUntil(60000, async () => {
     const v = await stateOf('video');
-    return v && v.state === 'busy' ? v : undefined;
+    return v && v.state === 'idle' ? v : undefined;
   }, { interval: 500 });
   await enterExt();
-  const empty = await waitStagingEmpty(ext.staging, 900000);
-  const files = await filesAfter(baseline, 120000);
-  const file = files.length > 0 ? files.reduce((a, b) => (a.mtimeMs > b.mtimeMs ? a : b)) : null;
-  const done = browser === 'chromium'
-    ? await pollUntil(600000, async () => {
-      const v = await stateOf('video');
-      return v && (v.state === 'done' || v.state === 'idle') ? v : undefined;
-    }, { interval: 500 })
-    : null;
+  const empty = await waitStagingEmpty(ext.staging, 60000);
+  await sleep(2000); // страховка от позднего файла/остатка сохранения
+  const files = await filesAfter(baseline, 3000);
+  const inProgress = await inProgressDownloads(ext);
   return {
-    ok: Boolean(picked?.clicked) && Boolean(busy) && Boolean(restored)
-      && Boolean(empty) && Boolean(file && file.size > 0),
+    ok: Boolean(picked?.clicked) && Boolean(busy) && Boolean(idle)
+      && Boolean(empty) && files.length === 0
+      && Array.isArray(inProgress) && inProgress.length === 0,
     label: picked?.label ?? null,
     busy: busy?.state ?? null,
-    restored: restored?.state ?? null,
-    doneAfterReload: done?.state ?? null,
+    idleAfterReload: idle?.state ?? null,
     empty: empty ? { keys: empty.keys, bytes: empty.bytes } : null,
-    file: file ? { name: file.name, size: file.size } : null,
+    files: files.map((f) => ({ name: f.name, size: f.size })),
+    inProgress,
   };
 }
 
@@ -516,24 +655,262 @@ async function scenarioError(ctx) {
   const jobErrors = ring.entries.filter(
     (e) => e.scope === 'job' && e.event === 'error' && (e.data?.videoId ?? '') === DEAD_VIDEO,
   );
+  const inProgress = await inProgressDownloads(ext);
   return {
     ok: seeded?.done === true && started?.ok === true
-      && Boolean(empty) && files.length === 0 && jobErrors.length >= 1,
+      && Boolean(empty) && files.length === 0 && jobErrors.length >= 1
+      && Array.isArray(inProgress) && inProgress.length === 0,
     started,
     seenActive,
     growthSeen: growth.seen,
     empty: empty ? { keys: empty.keys, bytes: empty.bytes } : null,
     files: files.map((f) => f.name),
+    inProgress,
     jobErrors: jobErrors.length,
     errorSample: jobErrors[0]?.data ?? null,
+  };
+}
+
+// T14.4: 2,5 ГиБ через реальный мост STAGED_* (1 МиБ чанками; в Chrome
+// base64-строка, в Firefox бинарный чанк) → OPFS → blob:-URL →
+// downloads.download. Проверяет фактическую запись на диск (размер файла),
+// расширение, пик RSS дерева браузера, очистку staging и отзыв blob:-URL.
+// Это тот же путь, что у page-side пайплайна, но с синтетическим потоком:
+// реальный 2,5 ГиБ ролик не скачать за прогон, а лимит startJob (2 ГиБ)
+// проверяется отдельно.
+const SCALE_TARGET = Math.round(2.5 * 1024 * 1024 * 1024);
+const SCALE_BODY = `
+  const api = globalThis.browser ?? globalThis.chrome;
+  const MiB = 1048576;
+  const TARGET = ${SCALE_TARGET};
+  const CHUNK = MiB;
+  const firefox = api.runtime.getURL('').startsWith('moz-extension://');
+  const out = { target: TARGET, written: 0, firefox };
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const progress = (patch) => {
+    G.__scaleProgress = { ...(G.__scaleProgress ?? {}), ...patch };
+  };
+  G.__scaleProgress = null;
+  progress({ phase: 'encode', written: 0 });
+  const bytes = new Uint8Array(CHUNK).fill(0x5a);
+  let data = bytes;
+  if (!firefox) {
+    let binary = '';
+    for (let i = 0; i < CHUNK; i += 0x8000) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    data = btoa(binary);
+  }
+  const opened = await api.runtime.sendMessage({ type: 'staged_open', payload: { name: 'scale25' } });
+  if (!opened?.ok) {
+    out.error = opened?.error?.message ?? 'staged_open failed';
+    return out;
+  }
+  out.stageId = opened.data.stageId;
+  out.key = opened.data.key;
+  const heapStart = performance.memory?.usedJSHeapSize ?? null;
+  let heapPeak = heapStart;
+  const t0 = performance.now();
+  progress({ phase: 'write', written: 0 });
+  for (let sent = 0; sent < TARGET; sent += CHUNK) {
+    const res = await api.runtime.sendMessage({
+      type: 'staged_write',
+      payload: { stageId: out.stageId, data },
+    });
+    if (!res?.ok) {
+      out.error = res?.error?.message ?? ('staged_write failed at ' + sent);
+      out.at = sent;
+      break;
+    }
+    out.written += CHUNK;
+    if (out.written % (128 * CHUNK) === 0) {
+      const heap = performance.memory?.usedJSHeapSize ?? null;
+      if (heap != null && heap > heapPeak) heapPeak = heap;
+      progress({ phase: 'write', written: out.written });
+    }
+  }
+  out.writeMs = Math.round(performance.now() - t0);
+  out.writeMiBPerSec = out.writeMs > 0 ? Math.round((out.written / MiB) / (out.writeMs / 1000)) : null;
+  out.heapStart = heapStart;
+  out.heapPeak = heapPeak;
+  if (out.written !== TARGET) {
+    await api.runtime.sendMessage({ type: 'staged_cancel', payload: { stageId: out.stageId } }).catch(() => null);
+    return out;
+  }
+  progress({ phase: 'finish', written: out.written });
+  const tFin = performance.now();
+  const fin = await api.runtime.sendMessage({
+    type: 'staged_finish',
+    payload: { stageId: out.stageId, mimeType: 'video/mp4' },
+  });
+  out.finishMs = Math.round(performance.now() - tFin);
+  if (!fin?.ok) {
+    out.error = fin?.error?.message ?? 'staged_finish failed';
+    return out;
+  }
+  out.sizeBytes = fin.data.sizeBytes;
+  out.blobUrl = fin.data.blobUrl;
+  progress({ phase: 'download', written: out.written });
+  const tDl = performance.now();
+  out.downloadId = await api.downloads.download({
+    url: out.blobUrl,
+    filename: 'broloader-scale25.mp4',
+    conflictAction: 'uniquify',
+    saveAs: false,
+  });
+  let download = null;
+  const dlDeadline = Date.now() + 15 * 60 * 1000;
+  while (Date.now() < dlDeadline) {
+    const items = await api.downloads.search({ id: out.downloadId });
+    const item = items?.[0];
+    if (item && (item.state === 'complete' || item.state === 'interrupted')) {
+      download = {
+        state: item.state,
+        bytes: item.bytes ?? item.bytesReceived ?? null,
+        filename: item.filename ?? null,
+        error: item.error ?? null,
+      };
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  out.downloadMs = Math.round(performance.now() - tDl);
+  out.download = download;
+  progress({ phase: 'done', written: out.written });
+  return out;
+`;
+
+async function scenarioScale(ctx) {
+  const { ext, filesAfter, enterExt, memory } = ctx;
+  await enterExt();
+  // Chrome: offscreen-хост создаёт фон по первому STAGED_* из content script;
+  // в scale сообщения шлёт service worker напрямую, поэтому документ поднимаем
+  // заранее (тот же ensureOffscreen-контракт: BLOBS, offscreen.html).
+  await ext.eval(`
+    const api = globalThis.browser ?? globalThis.chrome;
+    if (api.offscreen) {
+      const exists = await api.offscreen.hasDocument();
+      if (!exists) {
+        await api.offscreen.createDocument({
+          url: 'offscreen.html',
+          reasons: ['BLOBS'],
+          justification: 'Хранение staged-файла и blob-URL для сохранения без блокировки интерфейса',
+        });
+      }
+    }
+    return true;
+  `);
+  const stagingBefore = await ext.staging();
+  const baseline = Date.now() - 1000;
+  const mem = await memory();
+  await ext.start(SCALE_BODY);
+  let done = null;
+  let progress = null;
+  let peakStaging = { keys: [], bytes: 0 };
+  let lastStagingPoll = 0;
+  const deadline = Date.now() + 20 * 60 * 1000;
+  while (Date.now() < deadline) {
+    const kick = await ext.read(`
+      const G = typeof window !== 'undefined' ? window : globalThis;
+      return G.__extKick;
+    `).catch(() => null);
+    if (kick?.done) {
+      done = kick;
+      break;
+    }
+    const current = await ext.read(`
+      const G = typeof window !== 'undefined' ? window : globalThis;
+      return G.__scaleProgress;
+    `).catch(() => null);
+    if (current) progress = current;
+    if (Date.now() - lastStagingPoll > 5000) {
+      const snap = await ext.staging().catch(() => null);
+      if (snap && (snap.keys.length > peakStaging.keys.length || snap.bytes > peakStaging.bytes)) {
+        peakStaging = snap;
+      }
+      lastStagingPoll = Date.now();
+    }
+    await sleep(1000);
+  }
+  const peak = mem.stop();
+  const value = done?.value ?? null;
+  if (!value || done?.error || value.error) {
+    return {
+      ok: false,
+      error: done?.error ?? value?.error ?? 'scale25: таймаут',
+      value,
+      progress,
+      memory: peak,
+      stagingBefore: stagingBefore?.keys ?? null,
+    };
+  }
+  const files = await filesAfter(baseline, 120000);
+  const file = files.length > 0 ? files.reduce((a, b) => (a.mtimeMs > b.mtimeMs ? a : b)) : null;
+  const cleanup = await ext.kick(`
+    const api = globalThis.browser ?? globalThis.chrome;
+    const res = await api.runtime.sendMessage({
+      type: 'staged_cancel',
+      payload: { stageId: ${JSON.stringify(value.stageId)} },
+    });
+    let blobAlive = null;
+    try {
+      const response = await fetch(${JSON.stringify(value.blobUrl)});
+      blobAlive = response.ok || response.status === 206;
+    } catch {
+      blobAlive = false;
+    }
+    return { res, blobAlive };
+  `, { timeoutMs: 60000 });
+  await sleep(1000);
+  const stagingAfter = await ext.staging();
+  const inProgress = await inProgressDownloads(ext);
+  const cleanupValue = cleanup?.value ?? null;
+  const sizeOk = Boolean(file) && file.size === SCALE_TARGET;
+  const nameOk = Boolean(file) && /\.mp4$/i.test(file.name);
+  const cleanupOk = cleanupValue?.res?.ok === true && cleanupValue.blobAlive === false;
+  const stagingOk = stagingAfter.keys.length === 0;
+  const downloadsOk = Array.isArray(inProgress) && inProgress.length === 0;
+  // Firefox клонирует сообщения через IPC и освобождает их сборщиком мусора
+  // с задержкой: замер T14.4 на 2,5 ГиБ (бинарный чанк 1 МиБ) дал пик
+  // дерева процессов ~1,5× файла, после GC RSS возвращается к базовому.
+  // Порог как у big — не больше 2× файла + 512 МиБ: он ловит реальное
+  // удержание (без flush OPFS давал ~10 ГиБ), а не задержку GC.
+  const memoryOk = peak.delta == null || peak.delta < 2 * SCALE_TARGET + 512 * 1024 * 1024;
+  return {
+    ok: Boolean(file) && sizeOk && nameOk
+      && value.written === SCALE_TARGET
+      && value.download?.state === 'complete'
+      && value.sizeBytes === SCALE_TARGET
+      && cleanupOk && stagingOk && downloadsOk && memoryOk,
+    target: SCALE_TARGET,
+    written: value.written,
+    writeMs: value.writeMs ?? null,
+    writeMiBPerSec: value.writeMiBPerSec ?? null,
+    finishMs: value.finishMs ?? null,
+    downloadMs: value.downloadMs ?? null,
+    download: value.download ?? null,
+    file: file ? { name: file.name, size: file.size } : null,
+    sizeOk,
+    nameOk,
+    cleanup: cleanupValue,
+    cleanupOk,
+    stagingBefore: stagingBefore?.keys ?? null,
+    peakStaging: { keys: peakStaging.keys, bytes: peakStaging.bytes },
+    stagingAfter: { keys: stagingAfter.keys, bytes: stagingAfter.bytes },
+    inProgress,
+    heap: { start: value.heapStart ?? null, peak: value.heapPeak ?? null },
+    memory: peak,
+    memoryOk,
+    progress,
   };
 }
 
 const SCENARIOS = [
   { id: 'big', title: 'крупное видео: staging растёт → пуст после done', run: scenarioBig },
   { id: 'cancel', title: 'отмена посреди загрузки: staging пуст сразу', run: scenarioCancel },
-  { id: 'reload', title: 'перезагрузка посреди загрузки: staging пуст после доигрывания', run: scenarioReload },
+  { id: 'reload', title: 'перезагрузка посреди загрузки: задача снята, staging пуст, файла нет', run: scenarioReload },
   { id: 'error', title: 'сбой потока: терминал, staging пуст, job.error в кольце', run: scenarioError },
+  { id: 'scale', title: '2,5 ГиБ через staged-мост: фактическая запись на диск, память, очистка', run: scenarioScale },
 ];
 
 // --- Chromium ----------------------------------------------------------------
@@ -541,8 +918,9 @@ const SCENARIOS = [
 async function runChromium(opts, report) {
   const section = { binary: opts.binary, scenarios: [], ok: false };
   const port = await freePort();
-  const profileDir = await mkdtemp(path.join(os.tmpdir(), 'broloader-staging-c-'));
-  const downloadDir = await mkdtemp(path.join(os.tmpdir(), 'broloader-staging-dl-'));
+  await mkdir(TMP, { recursive: true });
+  const profileDir = await mkdtemp(path.join(TMP, 'broloader-staging-c-'));
+  const downloadDir = await mkdtemp(path.join(TMP, 'broloader-staging-dl-'));
   await mkdir(SHOTS, { recursive: true });
 
   const child = spawn(opts.binary, [
@@ -604,6 +982,28 @@ async function runChromium(opts, report) {
     ), { interval: 300 });
     extTab = { targetId: extTargetId, cdp: extCdp };
 
+    // Service worker расширения: STAGED_* из него идут только в offscreen
+    // (свой контекст сообщение не получает), тогда как из вкладки popup
+    // их приняли бы и фон, и offscreen — двойная запись (T14.4 scale).
+    await extJs(`
+      const api = globalThis.browser ?? globalThis.chrome;
+      await api.runtime.sendMessage({ type: 'ping', payload: {} });
+      return true;
+    `).catch(() => null);
+    const swWs = await pollUntil(15000, async () => {
+      const list = await httpJson(port, '/json/list');
+      const sw = list.find((t) => t.type === 'service_worker' && (t.url ?? '').startsWith(`chrome-extension://${extId}/`));
+      return sw?.webSocketDebuggerUrl ?? undefined;
+    }, { interval: 300 });
+    let swCdp = null;
+    let swJs = null;
+    if (swWs) {
+      swCdp = await connectWs(swWs);
+      await swCdp.send('Runtime.enable');
+      swJs = makeEval(swCdp);
+      extTab.swCdp = swCdp;
+    }
+
     const stateOf = makeStateOf(js);
     const { openList, closeList } = makeListTools({ js });
     let lastLoadTs = -1;
@@ -630,6 +1030,7 @@ async function runChromium(opts, report) {
       openList,
       closeList,
       navigate,
+      memory: () => startMemorySampler(child.pid),
       filesAfter: (baseline, timeoutMs) => filesAfter(downloadDir, baseline, timeoutMs),
       shot: async (stage) => {
         const { data } = await pageCdp.send('Page.captureScreenshot', { format: 'png' });
@@ -643,6 +1044,9 @@ async function runChromium(opts, report) {
         staging: stagingReader(extJs, 'await'),
         send: bgSend(extJs, 'await'),
         eval: extEval(extJs, 'await'),
+        kick: (body, options) => kickExt(swJs ?? extJs, body, options),
+        start: (body) => startKick(swJs ?? extJs, body),
+        read: (script) => (swJs ?? extJs)(script),
       },
       enterWatch: async () => { /* вкладка YouTube одна и уже на месте */ },
       enterExt: async () => { /* вкладка popup открыта параллельно */ },
@@ -669,6 +1073,7 @@ async function runChromium(opts, report) {
       && section.scenarios.every((s) => s.ok === true)
       && section.finalStaging.keys.length === 0;
   } finally {
+    extTab?.swCdp?.close();
     extTab?.cdp.close();
     pageCdp?.close();
     browserCdp?.close();
@@ -690,36 +1095,73 @@ async function runFirefox(opts, report) {
   const section = { scenarios: [], ok: false };
   const shotPrefix = path.join(ROOT, 'dist', 'screenshots', 't9.6-firefox-1440');
   const ff = await launchFirefox({ jobProfile: true, shotPrefix });
-  const { gdPort, sessionId, js, navigate, saveShot, profileDir, addonId } = ff;
+  const { gdPort, sessionId, saveShot, profileDir, addonId } = ff;
+  // Две вкладки: watch (YouTube, пайплайн живёт в content script и умирает
+  // вместе с ней — уводить её на popup.html нельзя) и ext (popup.html,
+  // читает OPFS-каталог staging). Marionette работает с текущей вкладкой,
+  // поэтому каждый вызов переключается на нужную (T14.4).
+  const w = (method, endpoint, body, timeoutMs = 60000) =>
+    wd(gdPort, method, `/session/${sessionId}${endpoint}`, body, timeoutMs);
+  const watchHandle = (await w('GET', '/window/handles'))[0];
+  const created = await w('POST', '/window/new', { type: 'tab' });
+  const extHandle = created?.handle ?? created?.value?.handle;
+  if (!watchHandle || !extHandle) throw new Error('Firefox не открыл вторую вкладку для popup.html');
+  let current = watchHandle;
+  const switchTo = async (handle) => {
+    if (current === handle) return;
+    await w('POST', '/window', { handle });
+    current = handle;
+  };
+  const watchJs = async (script, args = []) => {
+    await switchTo(watchHandle);
+    return w('POST', '/execute/sync', { script, args });
+  };
+  const watchNavigate = async (url, timeoutMs = 60000) => {
+    await switchTo(watchHandle);
+    return w('POST', '/url', { url }, timeoutMs);
+  };
+  const extJs = async (script, args = []) => {
+    await switchTo(extHandle);
+    return w('POST', '/execute/sync', { script, args });
+  };
+  const extNavigate = async (url, timeoutMs = 60000) => {
+    await switchTo(extHandle);
+    return w('POST', '/url', { url }, timeoutMs);
+  };
   try {
-    const stateOf = makeStateOf(js);
-    const { openList, closeList } = makeListTools({ js });
+    const stateOf = makeStateOf(watchJs);
+    const { openList, closeList } = makeListTools({ js: watchJs });
+    const extHref = await addonPageUrl({ profileDir, addonId, js: extJs, navigate: extNavigate });
     const enterExt = async () => {
-      const href = String((await js('return location.href')) ?? '');
-      if (href.startsWith('moz-extension://')) return href;
-      return addonPageUrl({ profileDir, addonId, js, navigate });
+      await switchTo(extHandle);
+      return extHref;
     };
     const enterWatch = async () => {
-      const href = String((await js('return location.href')) ?? '');
-      if (!href.includes(`v=${VIDEO}`)) await openWatchPage({ js, navigate, videoId: VIDEO });
+      await switchTo(watchHandle);
+      const href = String((await watchJs('return location.href')) ?? '');
+      if (!href.includes(`v=${VIDEO}`)) await openWatchPage({ js: watchJs, navigate: watchNavigate, videoId: VIDEO });
       await waitIdle(stateOf);
       return href;
     };
 
     const ctx = {
       browser: 'firefox',
-      js,
+      js: watchJs,
       stateOf,
       openList,
       closeList,
-      navigate: (url) => navigate(url, 120000),
+      navigate: (url) => watchNavigate(url, 120000),
+      memory: () => startMemorySampler(ff.browserPid),
       filesAfter: (baseline, timeoutMs) => filesAfter(ff.downloadDir, baseline, timeoutMs),
       shot: (stage) => saveShot(stage),
       ext: {
-        js,
-        staging: stagingReader(js, 'poll'),
-        send: bgSend(js, 'poll'),
-        eval: extEval(js, 'poll'),
+        js: extJs,
+        staging: stagingReader(extJs, 'poll'),
+        send: bgSend(extJs, 'poll'),
+        eval: extEval(extJs, 'poll'),
+        kick: (body, options) => kickExt(extJs, body, options),
+        start: (body) => startKick(extJs, body),
+        read: (script) => extJs(script),
       },
       enterWatch,
       enterExt,

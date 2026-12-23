@@ -154,11 +154,15 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
    [`src/shared/filename.js`](../src/shared/filename.js)
    (`{title} [{videoId}] {quality}.{ext}`, sanitized, ≤ 180 chars). If a
    cancel lands while the file is being written, `eraseIfComplete` removes the
-   orphan (fixed in 0.8.1).
+   orphan (fixed in 0.8.1). Staged writes flush to OPFS every 32 MiB; Firefox
+   sends 1 MiB chunks as binary arrays, Chrome as base64 (T14.4). Terminal
+   paths drop the staged file and revoke its `blob:` URL.
 5. **Cancel** (click on a `busy` control / `CANCEL_JOB`): `cancelJob` drops
    the staged file, sends `PIPELINE_CANCEL` to the tab (the page aborts the
    fetch/encoding and its cleanup sends `STAGED_CANCEL`), and in the save
-   window erases a complete download.
+   window erases a complete download. On `pagehide` the content script aborts
+   active pipelines itself, sends `PIPELINE_FAILED(CANCELLED)` and cancels open
+   staged handles (T14.4); the final reload/SPA/close lifecycle is T14.5.
 6. **Watchdogs**: 25 s without progress logs `job.stalled` (dev journal).
    A running job without a controller — a *zombie* restored from
    `storage.session` whose pipeline died with the previous page instance — is

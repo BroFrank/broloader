@@ -40,9 +40,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(ROOT, 'dist', 'firefox');
-// Каталог временных профилей: переопределяется BROLOADER_TMP (например,
-// пробы квоты OPFS на реальном диске вместо tmpfs — T14.1).
-const TMP = process.env.BROLOADER_TMP ?? (existsSync('/tmp/opencode') ? '/tmp/opencode' : tmpdir());
+// Каталог временных профилей: переопределяется BROLOADER_TMP. Профиль обязан
+// лежать на реальном диске (ADR-19, T14.1): на tmpfs квота OPFS в Firefox
+// обрезается по размеру RAM (~1,56 GiB) и не пускает 2,5 ГиБ поток.
+const TMP = process.env.BROLOADER_TMP ?? path.join(ROOT, 'dist', 'tmp');
 
 // Хелперы экспортируются: tools/firefox-matrix.mjs переиспользует их
 // (матрица §6 — тот же geckodriver + RDP, что и этот прогон).
@@ -480,6 +481,7 @@ export async function launchFirefox(options = {}) {
 
   const gdPort = await freePort();
   const rdpPort = await freePort();
+  await mkdir(TMP, { recursive: true });
   const profileDir = await mkdtemp(path.join(TMP, 'broloader-ff-'));
   const downloadDir = jobProfile ? await mkdtemp(path.join(TMP, 'broloader-dl-')) : null;
   await writeFile(path.join(profileDir, 'user.js'), [
@@ -487,6 +489,12 @@ export async function launchFirefox(options = {}) {
     'user_pref("devtools.chrome.enabled", true);',
     'user_pref("devtools.debugger.prompt-connection", false);',
     'user_pref("xpinstall.signatures.required", false);',
+    // Автоматизация читает OPFS-состояние с отдельной вкладки расширения, а
+    // рабочая вкладка (YouTube) остаётся в фоне: без этих pref'ов Firefox
+    // душит setTimeout(0) в фоне до 1000 мс и пайплайн почти встаёт (T14.4).
+    'user_pref("dom.min_background_timeout_value", 0);',
+    'user_pref("dom.min_background_timeout_value_without_budget_throttling", 0);',
+    'user_pref("dom.timeout.enable_budget_timer_throttling", false);',
     ...(downloadDir ? [
       'user_pref("browser.download.folderList", 2);',
       `user_pref("browser.download.dir", ${JSON.stringify(downloadDir)});`,
@@ -527,6 +535,8 @@ export async function launchFirefox(options = {}) {
     },
   }, 120000);
   const sessionId = session?.sessionId ?? session?.id;
+  // PID процесса браузера: по дереву /proc считаем RSS (пик памяти, T14.4).
+  const browserPid = Number(session?.capabilities?.['moz:processID']) || null;
 
   // Аддон ставим через RDP — тем же способом, что web-ext run.
   let addonId = null;
@@ -550,6 +560,7 @@ export async function launchFirefox(options = {}) {
     profileDir,
     downloadDir,
     addonId,
+    browserPid,
     gecko,
     geckoLog,
     ...makeTab({ gdPort, sessionId, shotPrefix }),

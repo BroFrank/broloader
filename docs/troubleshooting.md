@@ -1,6 +1,6 @@
 # Troubleshooting
 
-> **Status:** current (phase 14, T14.1–T14.3, 2026-12-21). Facts from the
+> **Status:** current (phase 14, T14.1–T14.4, 2026-12-23). Facts from the
 > original plan — its risk table and known defects (both sections removed) —
 > plus the operational pitfalls of `AGENTS.md` §13 and the browser quirks found
 > by the T14.1 spike and the T14.2/T14.3 live runs. The code is the source of
@@ -27,6 +27,8 @@
 | «задача уже выполняется», terminal `job.error` UNKNOWN after a fallback | the offscreen `tasks` map still holds the previous task when the fallback starts (§2) | T14.6 removes `job.fallback`; tolerate a same-job restart meanwhile |
 | Firefox download: `Access denied for URL blob:https://www.youtube.com/…` | the downloads API cannot read a page-origin blob | save through the extension-origin OPFS blob (ADR-19), not a page blob |
 | Firefox OPFS `QuotaExceededError` at ~1,67 GB | the quota is disk-derived: the test profile sat on tmpfs (1,56 GiB); on a real disk it is 10 GiB | real disk for FF profiles (`BROLOADER_TMP`); `persist()` hangs in Firefox and changes nothing |
+| Firefox RSS grows to ~1–1.5× the file while staging 2.5 GiB | `STAGED_WRITE` structured-clone IPC buffers wait for GC; without the 32 MiB flush the OPFS writable itself kept the stream (~10 GiB) | `staging.js` flushes every 32 MiB; Firefox sends binary 1 MiB chunks (Chrome base64); RSS drops back to baseline after GC — not a leak |
+| Reload during a job leaves the control `busy` or the job never ends | the page-side pipeline dies with the tab | `pagehide` aborts pipelines and cancels open staged handles (T14.4); reload now ends the job and leaves the control idle; full lifecycle is T14.5 |
 | Brave `estimate()` says 2 GiB but 2,5 GiB writes fine | Chromium's quota estimate under-reports | measure the write, trust neither number; surface `QuotaExceededError` as a job error |
 | Downloaded file without an extension / a UUID name | OPFS stores no MIME, Chromium drops `filename` | `staging.finish({ mimeType })` wraps the file (§2) |
 | A/V drift after mux | different `timescale`/edit lists | mp4box faststart + `ffprobe` check, fallback 360p |

@@ -24,6 +24,7 @@ const domError = (name, message = name) => {
 function fakeStorage({ quotaBytes = Number.POSITIVE_INFINITY, removeError = null, realFile = false } = {}) {
   const entries = new Map();
   let closeCalls = 0;
+  let flushCalls = 0;
 
   const dir = {
     async getFileHandle(name, options) {
@@ -45,6 +46,9 @@ function fakeStorage({ quotaBytes = Number.POSITIVE_INFINITY, removeError = null
             async close() {
               closeCalls += 1;
               entry.closed = true;
+            },
+            async flush() {
+              flushCalls += 1;
             },
             async abort() {
               entry.aborted = true;
@@ -76,7 +80,13 @@ function fakeStorage({ quotaBytes = Number.POSITIVE_INFINITY, removeError = null
     },
   };
 
-  return { root, dir, entries, closeCalls: () => closeCalls };
+  return {
+    root,
+    dir,
+    entries,
+    closeCalls: () => closeCalls,
+    flushCalls: () => flushCalls,
+  };
 }
 
 const getRoot = (storage) => async () => storage.root;
@@ -239,6 +249,23 @@ test('removeStagedFile: неожиданная ошибка превращает
       return true;
     },
   );
+});
+
+test('write: запись сбрасывается на диск пачками по 32 МиБ (T14.4)', async () => {
+  await withBlobUrl(async () => {
+    const storage = fakeStorage();
+    const file = await openStagedFile('job-flush', { getRoot: getRoot(storage) });
+    const chunk = new Uint8Array(1024 * 1024);
+    // 31 МиБ — ещё не пора; 32-й запускает flush; 33-й снова копит.
+    for (let i = 0; i < 31; i += 1) await file.write(chunk);
+    assert.equal(storage.flushCalls(), 0);
+    await file.write(chunk);
+    assert.equal(storage.flushCalls(), 1);
+    await file.write(chunk);
+    assert.equal(storage.flushCalls(), 1);
+    await file.finish();
+    assert.equal(storage.entries.get(file.key).closed, true);
+  });
 });
 
 test('pruneStaleStaging: сироты удалены, живые задачи сохранены', async () => {

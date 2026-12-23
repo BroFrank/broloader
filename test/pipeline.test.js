@@ -332,6 +332,40 @@ test('pipeline: отмена рвёт fetch, удаляет staged-файл и �
   assert.equal(blobs.size, 0, 'blob:-URL отозван');
 });
 
+test('pipeline: pagehide-уборка отменяет задачи и удаляет staged-файл/URL', async () => {
+  reset();
+  let fetchStarted;
+  const started = new Promise((resolve) => { fetchStarted = resolve; });
+  media.set('https://media/pagehide', (init) => new Promise((_resolve, reject) => {
+    fetchStarted();
+    const signal = init?.signal;
+    const abort = () => reject(domError('AbortError', 'aborted'));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+  }));
+
+  await pipeline.startPipeline({
+    jobId: 'job-pipe-pagehide',
+    kind: 'fetch',
+    payload: { url: 'https://media/pagehide', contentLength: 100, noRange: true },
+  });
+  await started;
+
+  const swept = pipeline.abortAllPipelines();
+  assert.deepEqual(swept, { jobs: 1, stages: 1 });
+
+  const failed = await waitFor(3000, () =>
+    state.messages.find(
+      (message) =>
+        message.type === MESSAGE.PIPELINE_FAILED && message.payload?.jobId === 'job-pipe-pagehide',
+    ),
+  );
+  assert.equal(failed.payload.error.code, ERROR_CODES.CANCELLED);
+  await waitFor(2000, () => pipeline.pipelineTaskCount() === 0 && stageHost.stageHandleCount() === 0);
+  assert.equal(storage.entries.has('job-pipe-pagehide.bin'), false, 'временный файл удалён');
+  assert.equal(blobs.size, 0, 'blob:-URL отозван');
+});
+
 test('pipeline: отдача цикла странице между чанками (не блокирует поток)', async () => {
   reset();
   const chunks = Array.from({ length: 6 }, (_, i) => new Uint8Array(64 * 1024).fill(i + 1));
