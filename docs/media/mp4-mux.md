@@ -128,18 +128,21 @@ is unchanged (`host_permissions` stays in the manifest as a safety net):
 - **One chunk = 1 MiB**, sequential `Range: bytes=start-end` requests,
   `Content-Range` parsed to advance. 1 MiB is the compatibility minimum:
   VISIONOS answers 206 on any range, ANDROID answers **403 on repeated
-  ranges**, so no chunk is ever requested twice.
+  ranges** — accepted chunks are never requested again on success.
 - Hard cap `MAX_CHUNKS = 4096` per stream (≈ 4 GiB — a sanity fence, not a
   real limit; covers the 2.5 GiB phase-15 cap with headroom).
-- A failed chunk retries with exponential backoff: 4 attempts total,
-  500 → 1000 → 2000 ms. One transient failure no longer breaks a
-  three-minute download. The error carries `offset` / `attempt` / status
-  (Chromium network errors arrive without a status, so the name goes too).
+- Chunk-level failures retry inside `fetch-file.js`: up to **8 attempts** with
+  capped exponential backoff (250 → 500 → 1000 ms, capped at 1000 ms) and a
+  **15 s timeout** per request/body attempt, so a hanging request is aborted and
+  retried well before 30 s. Only the current Range chunk is retried — accepted
+  chunks, progress and already downloaded streams stay intact. The error carries
+  `offset` / `end` / `attempt` / `phase` / `status` / `errorName`.
 - `403`/`410` on any chunk → `FORBIDDEN` immediately (no chunk-level retry —
   the URL is dead; the job-level re-resolve handles it, §5).
 - `noRange: true` (formats topped up from ANDROID): `fetchWhole` pulls the
   stream in a **single request without Range** — such URLs serve exactly one
-  request.
+  request. It uses the same timeout on the request and body reads and retries
+  only before the first byte is yielded.
 - `collectStream` concatenates a stream into one `ArrayBuffer` (used by the
   MP3 path, which needs the whole file to decode).
 
@@ -151,7 +154,7 @@ is unchanged (`host_permissions` stays in the manifest as a safety net):
 | Streams | video `video/mp4` `avc1`/`av01` ≤ 1080p + audio `mp4a` itag 140 | `picker.js`; no AAC → no split option |
 | Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go through `STAGED_*` to the staged file (ADR-18); event loop yields after each chunk/batch; measured mid-job ≤ 0.25× the stream, peak 0.45× (T13.3, §2; same bounds in the page pipeline) |
 
-## 5. Fast path and fallbacks
+## 5. Fast path and failure handling
 
 - **Muxed itag 18 (360p)** — one file, no muxing: `runFetch` writes it to the
   staged file chunk by chunk (Range chunks, or one `noRange` request when it
@@ -161,11 +164,12 @@ is unchanged (`host_permissions` stays in the manifest as a safety net):
 - **Expired URL** (`FORBIDDEN`, 403/410 from the chunk layer): the job does
   one fresh re-resolve (`retryPlan`, `force: true`) and continues with the
   fresh URLs; the second `FORBIDDEN` surfaces as an error.
-- **Network failure of a video stream** (`NETWORK`/`TIMEOUT` after the
-  chunk retries): the job switches to the **next lower height**
-  (`pickLowerVideoOption`, `job.fallback`) instead of retrying the same
-  height — a broken 1080p stream should not make the user wait on it.
-  At most `MAX_ATTEMPTS = 5` attempts overall; the last attempt rethrows.
+- **Network failure or timeout of a stream** (`NETWORK`/`TIMEOUT` after the
+  chunk retries): the job fails with the corresponding clear error and its
+  details — it does **not** switch to a lower video height or audio bitrate.
+  The selected `optionId`/source stay unchanged.
+- **Missing format after re-resolve**: `NO_FORMATS`/`UNPLAYABLE` is surfaced
+  instead of substituting another quality.
 - **Cancel**: `AbortSignal` unwinds the fetch loop; the background sends
   `PIPELINE_CANCEL` to the tab (and drops the job's staged key), the page
   aborts the fetch and sends `STAGED_CANCEL` for open handles. In the save

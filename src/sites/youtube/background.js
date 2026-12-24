@@ -11,7 +11,6 @@ export {
   findOption,
   isMp3TooLong,
   isTooBig,
-  pickLowerVideoOption,
   // jobs.js через адаптер очищает пункты перед отправкой в content script.
   publicOptions,
 } from './background/picker.js';

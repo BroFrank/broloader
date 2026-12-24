@@ -72,8 +72,9 @@ Code: [`src/sites/youtube/innertube.js`](../src/sites/youtube/innertube.js),
 H.264 + AAC streams concatenate into a valid MP4 without transcoding —
 1080p at a sane package size. mp4box.js (~1 MB local vendor) writes a
 faststart `moov`; Range chunks of 1 MiB keep memory under control and go
-straight to the staged file (ADR-18); 2 GiB video file limit with a fallback to
-muxed itag 18 (360p) when the split path fails.
+straight to the staged file (ADR-18); 2 GiB video file limit. Muxed itag 18
+(360p) is a normal list option, not a silent fallback: failure never downgrades
+quality (T14.6).
 Since T14.3 the mux runs in the **content script page context** (ADR-19): the
 batches go through the `STAGED_*` bridge to the extension-context staged file;
 the event loop yields after each chunk and batch.
@@ -239,11 +240,14 @@ Consequences:
   could not be tested against a real muxed URL: VISIONOS and JAW returned
   `muxed: []` in both browsers (`topup_empty` twice). Re-check when a muxed URL
   is available.
-- Spike-found defects, to fix in T14.6: the offscreen `tasks`-map collision on
-  fallback is obsolete since T14.3 (offscreen no longer runs tasks; the page
-  pipeline deletes its map entry before the terminal message);
+- Spike-found defects: the offscreen `tasks`-map collision on fallback is
+  obsolete since T14.3 (offscreen no longer runs tasks; the page pipeline
+  deletes its map entry before the terminal message, and T14.6 removed the
+  quality fallback entirely); the retry budget was raised to 8 attempts with a
+  15 s per-attempt timeout and capped backoff in T14.6;
   `staging.cancel_remove_failed` on every cancel/fallback (a `removeEntry`
-  race); the retry budget is too small for reset storms.
+  race) remains covered by orphan pruning and is handled separately from the
+  chunk resilience task.
 - The Chromium UUID-filename defect (troubleshooting §2) reconfirmed on a Brave
   production job; the extension survived via the MIME wrapper.
 

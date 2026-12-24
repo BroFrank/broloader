@@ -16,22 +16,22 @@
 | `LOGIN_REQUIRED` | anti-bot on a client | the chain moves to the next client, then a clear error |
 | 403/410 on a media URL | expired `expire` signature | one re-resolve, then the error; ANDROID needs plain requests (no Range) — 403 on repeats |
 | Transient 403 on a 1 MiB chunk | googlevideo anti-bot | the job retry usually passes; not a wiring failure |
-| `TypeError: Failed to fetch`, no status, in *all* contexts at once | googlevideo connection reset — a network-level flap (`net::ERR_CONNECTION_RESET`), not a context/CORS problem | the same battery fails from main/content/offscreen together and returns `206` when healthy; per-chunk timeout and a bigger retry budget (T14.6); [`decisions.md`](decisions.md) ADR-19 |
+| `TypeError: Failed to fetch`, no status, in *all* contexts at once | googlevideo connection reset — a network-level flap (`net::ERR_CONNECTION_RESET`), not a context/CORS problem | the same battery fails from main/content/offscreen together and returns `206` when healthy; per-chunk 15 s timeout and 8-attempt capped backoff (T14.6); [`decisions.md`](decisions.md) ADR-19 |
 | 403 mid-stream on one range, a re-resolve does not help | googlevideo anti-bot on the range | one re-resolve, then a clear error; ADR-19 |
 | Plain GET without Range → `403` (every Firefox context), Range GET → `206` | googlevideo refuses no-Range on these URLs | the ANDROID muxed top-up ("no Range") is unverified against a real muxed URL — VISIONOS/JAW returned `muxed: []`; re-check when one appears |
 | Action row wrapped | `flex-wrap` + no room | modes by measurement, 12 px slack incl. `margin-right: 8px` |
 | Pill stuck at 42 % | service worker slept or the tab pipeline stopped reporting | state in `storage.session`, work in the content script (ADR-19, T14.3); staged host in offscreen/background; 25 s watchdog logs `job.stalled` |
 | Pill stays «В очереди», the queue never drains | a zombie job holds the only slot — its pipeline died with the previous page | the watch retires it as `INTERRUPTED` after 60 s of silence (`job.zombie`) and drains the queue; cancelling a zombie frees the slot |
 | Orphans in the OPFS staging directory | removing the staged file failed (cancel, SW sleep, disk error) | `pruneStaleStaging` at background start; `staging.drop_failed` in the journal |
-| `staging.cancel_remove_failed` on every cancel/fallback | `removeEntry` race: the staged handle has an in-flight modification (§2) | orphans are pruned at background start; serialize the removal per job (T14.6) |
-| «задача уже выполняется», terminal `job.error` UNKNOWN after a fallback | the offscreen `tasks` map still holds the previous task when the fallback starts (§2) | T14.6 removes `job.fallback`; tolerate a same-job restart meanwhile |
+| `staging.cancel_remove_failed` on every cancel | `removeEntry` race: the staged handle has an in-flight modification (§2) | orphans are pruned at background start; serialize the removal per job |
+| «задача уже выполняется», terminal `job.error` UNKNOWN after a fallback | the offscreen `tasks` map still held the previous task during legacy `job.fallback` | obsolete: automatic quality fallback removed in T14.6; media now runs in the page pipeline |
 | Firefox download: `Access denied for URL blob:https://www.youtube.com/…` | the downloads API cannot read a page-origin blob | save through the extension-origin OPFS blob (ADR-19), not a page blob |
 | Firefox OPFS `QuotaExceededError` at ~1,67 GB | the quota is disk-derived: the test profile sat on tmpfs (1,56 GiB); on a real disk it is 10 GiB | real disk for FF profiles (`BROLOADER_TMP`); `persist()` hangs in Firefox and changes nothing |
 | Firefox RSS grows to ~1–1.5× the file while staging 2.5 GiB | `STAGED_WRITE` structured-clone IPC buffers wait for GC; without the 32 MiB flush the OPFS writable itself kept the stream (~10 GiB) | `staging.js` flushes every 32 MiB; Firefox sends binary 1 MiB chunks (Chrome base64); RSS drops back to baseline after GC — not a leak |
 | Reload/SPA/close during a job leaves the control `busy` or the queue stuck | the page-side pipeline dies with the page | `pagehide`/`yt-navigate-start` abort pipelines and cancel staged handles (T14.4/T14.5, `cancelled`); tab guards (`onRemoved`/`onUpdated`) end the job as `INTERRUPTED` (queued jobs of that tab dropped, `saving` survives), release the slot and pump the queue; the 60 s `job.zombie` watchdog is the fallback if the background missed the event |
 | Brave `estimate()` says 2 GiB but 2,5 GiB writes fine | Chromium's quota estimate under-reports | measure the write, trust neither number; surface `QuotaExceededError` as a job error |
 | Downloaded file without an extension / a UUID name | OPFS stores no MIME, Chromium drops `filename` | `staging.finish({ mimeType })` wraps the file (§2) |
-| A/V drift after mux | different `timescale`/edit lists | mp4box faststart + `ffprobe` check, fallback 360p |
+| A/V drift after mux | different `timescale`/edit lists | mp4box faststart + `ffprobe` check; failure surfaces an error instead of a silent quality downgrade |
 | `browser is not defined` | namespace | `shared/platform.js` (`globalThis.browser ?? globalThis.chrome`) |
 | Firefox shows no background | only `service_worker` in the manifest | firefox override adds `background.scripts` |
 | Controls invisible on the home page | mounted into a hidden `ytd-watch-metadata` template | anchors are valid only when visible (height > 0) |
@@ -82,7 +82,8 @@
 - **Status:** with T14.3 offscreen no longer runs media tasks; the page
   pipeline (`content/pipeline.js`) deletes its job entry in `finally` before
   sending `PIPELINE_FAILED`, so a retry/fallback cannot collide with the
-  finished run. T14.6 still removes `job.fallback`/`pickLowerVideoOption`.
+  finished run. `job.fallback`/`pickLowerVideoOption` were removed in T14.6:
+  a stream failure never downgrades quality silently.
 
 ### `staging.cancel_remove_failed` on every cancel/fallback (found by spike T14.1, 2026-12-19)
 
@@ -93,8 +94,8 @@
   Orphans are covered by `pruneStaleStaging` at background start, so nothing
   leaks — but the journal fills with `cancel_remove_failed` and the cleanup is
   not really per-outcome.
-- **Status:** serialize the removal per job (await the pipeline's last write
-  before `removeEntry`); T14.6 scope.
+- **Status:** orphans are covered by `pruneStaleStaging` at background start;
+  serializing the removal per job remains open.
 
 ## 3. Risks and mitigations
 
@@ -104,8 +105,8 @@
 | 2 | `n`-throttling on mobile clients | medium | slow | speed detection, client switch, re-resolve |
 | 3 | `ytd-menu-renderer` markup changes (A/B) | medium | no controls | dynamic anchor + fallbacks, contract test (`tools/measure-dom.js`, matrix), silent exit + `ui.anchor_missing` |
 | 4 | Service worker sleeps mid-job | high | lost progress | page pipeline (content script) plus staged host (Chrome offscreen / Firefox background page), state in `storage.session`, restore on remount |
-| 5 | Memory on long 1080p mux | medium | tab crash | 1 MiB chunks written straight to the staged file (ADR-18), 2 GiB video / 1 GiB audio cap, fallback to a smaller quality |
-| 6 | A/V drift after mux | low | bad file | faststart, `ffprobe` check, `timescale` handling, fallback |
+| 5 | Memory on long 1080p mux | medium | tab crash | 1 MiB chunks written straight to the staged file (ADR-18), 2 GiB video / 1 GiB audio cap, clear error instead of silent quality downgrade |
+| 6 | A/V drift after mux | low | bad file | faststart, `ffprobe` check, `timescale` handling, no automatic quality downgrade |
 | 7 | CORS/403 on googlevideo | medium | no download | fetch from the page origin (content script, ADR-19), `host_permissions` as safety net, retries with backoff |
 | 8 | Firefox host permissions not granted | medium | empty UI | `permissions.request` on click + explanation in popup and controls |
 | 9 | LAME quality at 320k | low | «mud» | comparison with ffmpeg possible; encoder swappable |

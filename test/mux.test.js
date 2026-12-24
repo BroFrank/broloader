@@ -176,10 +176,11 @@ async function withEnv(media, fn) {
     }
     const entry = media.get(key);
     if (!entry) throw new TypeError('Failed to fetch');
+    const range = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range ?? '');
+    if (typeof entry === 'function') return entry(init, range);
     if (entry.status) {
       return { ok: false, status: entry.status, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0) };
     }
-    const range = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range ?? '');
     return mediaResponse(entry.bytes, range);
   };
 
@@ -534,6 +535,49 @@ test('runMux: источник >256 выборок — все выборки н�
     const audioFirst = (i) => new Uint8Array(audio.samples[i].data)[0];
     assert.equal(audioFirst(0), 1);
     assert.equal(audioFirst(299), 44);
+  });
+});
+
+// T14.6: обрыв аудио-чанка повторяется на месте: уже скачанный видео-поток
+// не перекачивается, прогресс не откатывается, качество не подменяется.
+test('runMux: сбой чанка аудио повторяется без повторной загрузки видео', async () => {
+  const storage = fakeStorage();
+  const videoBytes = await makeSourceMp4('video', 600, 2048);
+  const audioBytes = await makeSourceMp4('audio', 300, 1024);
+  let videoCalls = 0;
+  let audioCalls = 0;
+  const media = new Map([
+    ['https://media/v', (init, range) => {
+      videoCalls += 1;
+      return mediaResponse(videoBytes, range);
+    }],
+    ['https://media/a', (init, range) => {
+      audioCalls += 1;
+      if (audioCalls === 1) throw new TypeError('Failed to fetch');
+      return mediaResponse(audioBytes, range);
+    }],
+  ]);
+
+  const progress = [];
+  await withEnv(media, async () => {
+    const result = await runMux(
+      {
+        jobId: 'job-retry',
+        video: { url: 'https://media/v', contentLength: videoBytes.byteLength },
+        audio: { url: 'https://media/a', contentLength: audioBytes.byteLength },
+      },
+      { getRoot: getRootOf(storage), onProgress: (value) => progress.push(value) },
+    );
+
+    assert.ok(result.sizeBytes > videoBytes.byteLength);
+    const videoChunks = Math.ceil(videoBytes.byteLength / MiB);
+    assert.equal(videoCalls, videoChunks, 'видео-поток не перекачивался');
+    assert.equal(audioCalls, 2, 'повторён только упавший аудио-чанк');
+    const finalBytes = concat(storage.entries.get('job-retry.bin').chunks);
+    assert.equal((await parseMp4(finalBytes, 'video')).samples.length, 600);
+    assert.equal((await parseMp4(finalBytes, 'audio')).samples.length, 300);
+    assert.equal(progress.at(-1), 95);
+    assertMonotonic(progress);
   });
 });
 

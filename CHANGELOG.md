@@ -35,6 +35,16 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
 
 ### Fixed
 
+- Chunk resilience without quality loss (T14.6): transient failures and hangs
+  on a 1 MiB media chunk now retry with a 15 s per-attempt timeout and up to 8
+  attempts with capped exponential backoff, repeating only the current chunk
+  while preserving accepted chunks, progress and already downloaded streams.
+  Automatic video quality fallback (`job.fallback`/`pickLowerVideoOption`) is
+  removed: exhausted retries surface a clear `NETWORK`/`TIMEOUT` error with
+  details (`offset`, `end`, `attempt`, `phase`, `status`), `FORBIDDEN`
+  (403/410) triggers one force re-resolve of the same selected option, and a
+  vanished format yields `NO_FORMATS`/`UNPLAYABLE` — the selected video height
+  and MP3 bitrate/source are never silently changed.
 - Finished output of the page-side pipeline is saved to disk through the staged
   bridge (T14.4): `staging.js` flushes the OPFS writable every 32 MiB so the
   Firefox save host does not accumulate the file in memory, Firefox sends

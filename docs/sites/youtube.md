@@ -214,16 +214,15 @@ Formatting: base 1024, one decimal, `Intl.NumberFormat('ru-RU')`, suffix
 | Max file size | video 2 GiB, audio 1 GiB (`TOO_BIG`) | `MAX_VIDEO_BYTES` / `MAX_AUDIO_BYTES`, `shared/constants.js`; `isTooBig(bytes, kind)` per site; the item is flagged `tooBig` and annotated, the job refuses |
 | Max MP3 duration | 2 h (`TOO_LONG`) | `MAX_MP3_DURATION_SEC`; the decoded stream lives in page memory (≈ 0.34 МБ/s stereo float32, ≈ 2.5 ГБ peak — longer exhausts the tab). Flagged `tooLong`; re-checked inside `runMp3` as a second gate |
 | Concurrent jobs | 1 (`TOO_MANY_JOBS` past `MAX_QUEUED_JOBS` queued) | `MAX_RUNNING_JOBS`, `background/queue.js` — one job at a time, the rest queue FIFO |
-| Attempts per job | 5 | `MAX_ATTEMPTS`, `background/jobs.js` |
+| Chunk attempts | 8, timeout 15 s per attempt | `shared/fetch-file.js` — retries only the current chunk; exhaustion surfaces `NETWORK`/`TIMEOUT` with `offset`/`end`/`attempt`/`phase`/`status` |
 
 - Media URL expired (`FORBIDDEN` = 403/410): **one fresh re-resolve**
-  (`retryPlan` → `force: true`), then the error.
-- Network failure of a video stream (`NETWORK`/`TIMEOUT`): the job falls back
-  to the **next lower height** (`job.fallback`) instead of retrying the same
-  1080p; the last attempt has no fallback — the error goes through.
-- Chunk-level network failures retry inside `shared/fetch-file.js`, which the
-  tab's content script runs (ADR-19): 4 attempts, 500 → 1000 → 2000 ms
-  backoff, before surfacing.
+  (`retryPlan` → `force: true`) and continue the same selected `optionId`;
+  if that format vanishes, the job fails with `NO_FORMATS`/`UNPLAYABLE` rather
+  than substituting a lower quality.
+- Network failure of a stream (`NETWORK`/`TIMEOUT`) after the chunk retries is
+  an error — the job never downgrades the selected video height or MP3
+  bitrate/source silently.
 
 ## 9. Edge cases
 
@@ -239,7 +238,7 @@ Formatting: base 1024, one decimal, `Intl.NumberFormat('ru-RU')`, suffix
 ## Related
 
 - [`adding-a-site.md`](adding-a-site.md) — the site boundary contract.
-- [`../media/mp4-mux.md`](../media/mp4-mux.md) — chunked fetch, mp4box, faststart, fallbacks.
+- [`../media/mp4-mux.md`](../media/mp4-mux.md) — chunked fetch, mp4box, faststart, retries.
 - [`../media/mp3.md`](../media/mp3.md) — transcode pipeline and limits.
 - [`../architecture.md`](../architecture.md) — where these pieces execute.
 - `AGENTS.md` §7–§9 (Russian) — the same facts as hard rules.

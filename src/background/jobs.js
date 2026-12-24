@@ -62,13 +62,6 @@ export function setJobTimings(patch) {
     if (Number.isFinite(value) && value > 0) timings[key] = value;
   }
 }
-// Сетевой сбой конкретного потока: пробуем следующее меньшее качество,
-// чтобы пользователь не ждал один и тот же 1080p заново (разбор лога, пункт 1).
-const FALLBACK_CODES = new Set([ERROR_CODES.NETWORK, ERROR_CODES.TIMEOUT]);
-// Одна попытка — один прогон: повторный резолв после 403 плюс fallback
-// по качества. Пять — чтобы вся цепочка высот (1080…240) уместилась.
-const MAX_ATTEMPTS = 5;
-
 const jobs = new Map();
 const pendingTasks = new Map();
 const lastBroadcast = new Map();
@@ -754,19 +747,71 @@ function revokeBlob(job) {
   job.blobUrl = null;
 }
 
-async function retryPlan(job, option) {
+async function retryPlan(job) {
   const site = siteFor(job.siteId);
   const player = await site.resolvePlayer(job.videoId, { force: true, tabId: job.tabId });
   const options = site.buildFormatOptions(player);
   const list = job.kind === 'video' ? options.video : options.audio;
+  // Выбранный пункт остаётся тем же: качество не подменяется меньшим при
+  // сетевом сбое; если формат исчез после резолва — понятная ошибка.
   const fresh = site.findOption(list, job.optionId);
   if (!fresh) throw new BroLoaderError(ERROR_CODES.NO_FORMATS, 'формат исчез после повтора');
   job.title = player.title;
-  return { player, option: fresh, list };
+  return fresh;
 }
 
-async function runJob(job, option, videoOptions = []) {
-  const site = siteFor(job.siteId);
+async function produceOption(job, option) {
+  if (job.kind === 'video') {
+    if (option.muxed) {
+      job.stage = 'fetch';
+      return produce(
+        job,
+        'fetch',
+        {
+          url: option.video.url,
+          contentLength: option.video.contentLength,
+          noRange: option.video.noRange === true,
+        },
+        runFetch,
+      );
+    }
+    job.stage = 'mux';
+    return produce(
+      job,
+      'mux',
+      {
+        video: {
+          url: option.video.url,
+          contentLength: option.video.contentLength,
+          noRange: option.video.noRange === true,
+        },
+        audio: {
+          url: option.audio.url,
+          contentLength: option.audio.contentLength,
+          noRange: option.audio.noRange === true,
+        },
+      },
+      runMux,
+    );
+  }
+  job.stage = 'mp3';
+  return produce(
+    job,
+    'mp3',
+    {
+      audio: {
+        url: option.audio.url,
+        contentLength: option.audio.contentLength,
+        noRange: option.audio.noRange === true,
+      },
+      bitrateKbps: option.bitrateKbps,
+      durationSec: option.durationSec ?? null,
+    },
+    runMp3,
+  );
+}
+
+async function runJob(job, option) {
   const controller = new AbortController();
   job.controller = controller;
   job.inFlightRun = true;
@@ -784,119 +829,31 @@ async function runJob(job, option, videoOptions = []) {
 
   try {
     let currentOption = option;
-    let currentList = videoOptions;
-    let output = null;
-    let lastError = null;
-
-    for (let attempt = 0; attempt < MAX_ATTEMPTS && !output; attempt += 1) {
-      try {
-        if (job.kind === 'video') {
-          if (currentOption.muxed) {
-            job.stage = 'fetch';
-            output = await produce(
-              job,
-              'fetch',
-              {
-                url: currentOption.video.url,
-                contentLength: currentOption.video.contentLength,
-                noRange: currentOption.video.noRange === true,
-              },
-              runFetch,
-            );
-          } else {
-            job.stage = 'mux';
-            output = await produce(
-              job,
-              'mux',
-              {
-                video: {
-                  url: currentOption.video.url,
-                  contentLength: currentOption.video.contentLength,
-                  noRange: currentOption.video.noRange === true,
-                },
-                audio: {
-                  url: currentOption.audio.url,
-                  contentLength: currentOption.audio.contentLength,
-                  noRange: currentOption.audio.noRange === true,
-                },
-              },
-              runMux,
-            );
-          }
-        } else {
-          job.stage = 'mp3';
-          output = await produce(
-            job,
-            'mp3',
-            {
-              audio: {
-                url: currentOption.audio.url,
-                contentLength: currentOption.audio.contentLength,
-                noRange: currentOption.audio.noRange === true,
-              },
-              bitrateKbps: currentOption.bitrateKbps,
-              durationSec: currentOption.durationSec ?? null,
-            },
-            runMp3,
-          );
-        }
-      } catch (error) {
-        if (controller.signal.aborted) throw error;
-        lastError = error;
-        const code = error?.code ?? null;
-
-        // Ссылка googlevideo истекла: один повторный резолв (AGENTS.md §8.3).
-        if (code === ERROR_CODES.FORBIDDEN && attempt === 0) {
-          logWarn('job', 'retry', {
-            jobId: job.id,
-            kind: job.kind,
-            stage: job.stage,
-            attempt,
-            code,
-            progress: Math.round(job.progress ?? 0),
-            option: optionLog(currentOption),
-          });
-          const fresh = await retryPlan(job, currentOption);
-          currentOption = fresh.option;
-          currentList = fresh.list;
-          logInfo('job', 'retry_plan', { jobId: job.id, option: optionLog(currentOption) });
-          updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
-          continue;
-        }
-
-        // Сетевой сбой потока: следующий меньший формат вместо повторного
-        // того же 1080p (разбор лога 10.12, пункт 1). На последней попытке
-        // fallback бессмысленен — пробрасываем ошибку с деталями.
-        if (job.kind === 'video' && FALLBACK_CODES.has(code) && attempt + 1 < MAX_ATTEMPTS) {
-          const lower = site.pickLowerVideoOption(currentList, currentOption);
-          if (lower) {
-            logWarn('job', 'fallback', {
-              jobId: job.id,
-              kind: job.kind,
-              stage: job.stage,
-              attempt,
-              code,
-              from: currentOption.id,
-              to: lower.id,
-              progress: Math.round(job.progress ?? 0),
-            });
-            currentOption = lower;
-            job.optionId = lower.id;
-            job.label = lower.label;
-            job.bytes = lower.sizeBytes;
-            updateJob(job, { state: 'downloading', progress: 1 });
-            continue;
-          }
-        }
-
-        throw error;
-      }
+    let output;
+    try {
+      output = await produceOption(job, currentOption);
+    } catch (error) {
+      if (controller.signal.aborted || error?.code !== ERROR_CODES.FORBIDDEN) throw error;
+      // Ссылка googlevideo истекла: один force-резолв и продолжение того же
+      // выбранного пункта (AGENTS.md §8.3). Сетевой сбой/таймаут сюда не
+      // попадает: его уже отыграли повторы чанка, а качество не снижается.
+      logWarn('job', 'retry', {
+        jobId: job.id,
+        kind: job.kind,
+        stage: job.stage,
+        attempt: 0,
+        code: error.code,
+        progress: Math.round(job.progress ?? 0),
+        option: optionLog(currentOption),
+      });
+      currentOption = await retryPlan(job);
+      logInfo('job', 'retry_plan', { jobId: job.id, option: optionLog(currentOption) });
+      updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
+      output = await produceOption(job, currentOption);
     }
 
     if (!output?.blobUrl) {
-      // Цикл исчерпан: важнее последняя настоящая ошибка (с offset/attempt),
-      // чем общий DOWNLOAD_FAILED.
-      throw lastError ?? new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, 'не удалось подготовить файл');
+      throw new BroLoaderError(ERROR_CODES.DOWNLOAD_FAILED, 'не удалось подготовить файл');
     }
 
     job.blobUrl = output.blobUrl;
@@ -1019,7 +976,7 @@ async function startQueued(job) {
       videoId: job.videoId,
       option: optionLog(option),
     });
-    await runJob(job, option, job.kind === 'video' ? options.video : []);
+    await runJob(job, option);
   } catch (error) {
     // Задача могла быть отменена или прервана уходом вкладки во время
     // резолва: её терминал уже выставлен, ошибку резолва не накатываем.
@@ -1189,7 +1146,7 @@ export async function startJob({ videoId, kind, id, tabId = null, siteId = DEFAU
 
   // Даём ответу START_JOB уйти в content script раньше первого прогресса.
   setTimeout(() => {
-    void runJob(job, option, kind === 'video' ? options.video : []);
+    void runJob(job, option);
   }, 0);
 
   return { jobId: job.id, bytes: option.sizeBytes, state: job.state };

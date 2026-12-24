@@ -6,7 +6,6 @@ import {
   isMp3TooLong,
   isTooBig,
   pickAudioSource,
-  pickLowerVideoOption,
   publicOptions,
   streamBytes,
 } from '../src/sites/youtube/background/picker.js';
@@ -270,15 +269,4 @@ test('isTooBig: лимит зависит от типа — 2 ГиБ для ви
   assert.equal(isTooBig(GIB + 1, 'audio'), true);
   assert.equal(isTooBig(GIB, 'video'), false);
   assert.equal(isTooBig(2 * GIB, 'audio'), true);
-});
-
-test('pickLowerVideoOption: следующий меньший пункт, ниже 240p — null', () => {
-  const { video } = buildFormatOptions(makePlayer());
-  const from1080 = pickLowerVideoOption(video, findOption(video, '1080p'));
-  assert.equal(from1080?.id, '720p');
-  const from360 = pickLowerVideoOption(video, findOption(video, '360p'));
-  assert.equal(from360?.id, '240p');
-  assert.equal(pickLowerVideoOption(video, findOption(video, '240p')), null);
-  assert.equal(pickLowerVideoOption([], findOption(video, '1080p')), null);
-  assert.equal(pickLowerVideoOption(video, null), null);
 });

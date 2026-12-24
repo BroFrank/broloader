@@ -28,7 +28,7 @@ the directory layout.
 │  app.js            shared wiring: message channel, jobs, permissions      │
 │  index.js          release entry (no journal)                             │
 │  index-dev.js      dev entry (+ log store, log messages, lifecycle logs)  │
-│  jobs.js           job states, storage.session, retries, fallback         │
+│  jobs.js           job states, storage.session, lifecycle, retries        │
 │  queue.js          pure FIFO policy: one running slot, queued tail        │
 │  staging.js        OPFS disk staging of the result file (ADR-18)          │
 │  stage-host.js     STAGED_* host: writes/copies/cleans staged files       │
@@ -150,8 +150,9 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
      `saving` is never lowered by late progress.
    - Without a tab or offscreen API (Node harnesses) `produce` runs the same
      runners directly in the background context.
-   - Network failure of a video stream falls back to the next lower height
-     (`job.fallback`, at most `MAX_ATTEMPTS = 5` attempts overall).
+   - Network failure or timeout of a stream surfaces a clear error with details
+     (`offset`/`attempt`/`phase`) after the chunk retry budget; the selected
+     height/bitrate and source are never changed automatically.
 4. **Save**: [`src/background/download.js`](../src/background/download.js) —
    the `downloads` API with `conflictAction: 'uniquify'`; filename from
    [`src/shared/filename.js`](../src/shared/filename.js)

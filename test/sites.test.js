@@ -97,7 +97,6 @@ test('у каждого доступного сайта есть оба адап
     'resolvePlayer',
     'buildFormatOptions',
     'findOption',
-    'pickLowerVideoOption',
     'isTooBig',
     'isMp3TooLong',
     'describeFormats',

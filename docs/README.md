@@ -84,7 +84,7 @@ docs/            this documentation (English); releases/ — release archive
 - [`sites/youtube.md`](sites/youtube.md) — YouTube facts: DOM contract,
   measured modes, portal, InnerTube chain, reference sizes, limits, edge cases.
 - [`media/mp4-mux.md`](media/mp4-mux.md) — chunked fetch, mp4box remux,
-  faststart, limits, fast path and fallbacks.
+  faststart, limits, fast path and failure handling.
 - [`media/mp3.md`](media/mp3.md) — decodeAudioData + lamejs pipeline,
   normalization, the 2 h limit, sizes.
 - [`ui/content-controls.md`](ui/content-controls.md) — the two pills: states,

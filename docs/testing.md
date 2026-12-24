@@ -18,7 +18,7 @@ pure logic and module boundaries. Coverage highlights:
 | formats, picker, sizes, filenames, bytes | `formats`, `picker`, `mp3`, `filename`, `bytes`, `progress`, `mode` |
 | site registry and boundary | `sites` (no direct `sites/youtube/*` imports from the core, adapter contracts, match patterns vs manifest), `site-youtube`, `url`, `preferences` |
 | network layer | `innertube`, `fetch-file`, `media-source` (bridge: remote tab path, local fallback, cancel), `media-streams` (content registry), `base64`, `keep-alive`, `messaging`, `permissions` (+`-noapi`) |
-| jobs | `jobs` (states, retries, fallback), `jobs-queue` (FIFO policy, one running slot, tail limit — media flows through the fake tab's `MEDIA_*` handlers as in production) |
+| jobs | `jobs` (states, retries, quality preservation), `jobs-queue` (FIFO policy, one running slot, tail limit — media flows through the fake tab's `MEDIA_*` handlers as in production) |
 | media | `mux` (mp4box fixtures), `mp3`, `staging` (OPFS write/read/cleanup on every outcome), `pipeline` (page-side runners over `STAGED_*`, cancel cleanup, event-loop yield) |
 | logging and locales | `log`, `log-noop` (alias parity), `locales` (ru/en parity, release filter) |
 | i18n and wallets | `i18n`, `wallets` (canonical addresses, QR SVG validity) |

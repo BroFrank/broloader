@@ -254,7 +254,7 @@ ytd-watch-metadata
   `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT` (`background/media-source.js` ↔
   `sites/youtube/content/media-streams.js`) сохранён отдельным слоем.
   Хост-разрешения остаются в манифесте как страховка.
-- Сетевой сбой чанка — повтор с backoff; при провале видео-потока пробуется следующий меньший формат (`job.fallback`).
+- Сетевой сбой или зависание чанка — повтор только текущего чанка: таймаут 15 с на запрос/чтение тела, до 8 попыток с ограниченным backoff; принятые чанки, прогресс и уже скачанные потоки сохраняются. При исчерпании — понятная ошибка `NETWORK`/`TIMEOUT` с деталями (`offset`, `end`, `attempt`, `phase`, `status`). Выбранное качество автоматически не снижается: при `FORBIDDEN` (403/410) — один force-резолв и продолжение того же `optionId`, а если формат исчез — `NO_FORMATS`/`UNPLAYABLE`.
 - Если выигравший клиент не отдал muxed, itag 18 добирается у следующего (`innertube.muxed_topup`; у ANDROID — без Range).
 
 ---
@@ -263,7 +263,7 @@ ytd-watch-metadata
 
 Детали — `docs/media/mp4-mux.md`, `docs/media/mp3.md`; эталонные размеры — `docs/sites/youtube.md` (§7).
 
-- **Видео** (только MP4, ≤ 1080p): `avc1` (приоритет) иначе `av01` + аудио `mp4a` (itag 140). Склейка `mp4box.js` выполняется в content script страницы (ADR-19, T14.3), **без перекодирования**, faststart; между чанками/батчами отдаётся событийный цикл. Быстрый путь/fallback — muxed itag 18. Лимит **2 ГиБ** (`MAX_VIDEO_BYTES`). Результат пишется на диск через staged-мост (`STAGED_*` → `background/stage-host.js`, OPFS в `src/background/staging.js`, ADR-18): чанки 1 МиБ и батчи уходят в staged-файл сразу, весь файл в `ArrayBuffer`/`Blob` не поднимается. mp4box отдаёт выборки пачками по `BATCH_SAMPLES` (256) и освобождает пачку после записи — mid-job память ограничена текущей пачкой (замер в `docs/media/mp4-mux.md`).
+- **Видео** (только MP4, ≤ 1080p): `avc1` (приоритет) иначе `av01` + аудио `mp4a` (itag 140). Склейка `mp4box.js` выполняется в content script страницы (ADR-19, T14.3), **без перекодирования**, faststart; между чанками/батчами отдаётся событийный цикл. Быстрый путь — muxed itag 18 (штатный пункт списка; тихого даунгрейда качества нет). Лимит **2 ГиБ** (`MAX_VIDEO_BYTES`). Результат пишется на диск через staged-мост (`STAGED_*` → `background/stage-host.js`, OPFS в `src/background/staging.js`, ADR-18): чанки 1 МиБ и батчи уходят в staged-файл сразу, весь файл в `ArrayBuffer`/`Blob` не поднимается. mp4box отдаёт выборки пачками по `BATCH_SAMPLES` (256) и освобождает пачку после записи — mid-job память ограничена текущей пачкой (замер в `docs/media/mp4-mux.md`).
 - **Аудио** (MP3 128/192/320, по умолчанию 192): источник itag 140, резерв 251. `decodeAudioData` → `lamejs` выполняется в content script страницы (ADR-19, T14.3), готовые пачки кадров идут через staged-мост в staged-файл на диск (ADR-18), приведение к 44,1 кГц/стерео. Никакого ffmpeg.wasm. Лимиты: **1 ГиБ** (`MAX_AUDIO_BYTES`) и 2 ч (`MAX_MP3_DURATION_SEC` — в памяти страницы живёт декодированный источник).
 - **Очередь**: слот один (`MAX_RUNNING_JOBS = 1`), остальные задачи — состояние `queued` в той же карте задач и в том же snapshot `storage.session`; FIFO-логика — `src/background/queue.js` (чистая), механика pump — `background/jobs.js`. Хвост ограничен `MAX_QUEUED_JOBS = 8` (дальше `TOO_MANY_JOBS`).
 - **Размеры**: один хелпер `shared/bytes.js` — база 1024, один десятичный знак, `Intl.NumberFormat('ru-RU')`, подпись «МБ». Тот же формат в списке, в контроле и в логах.
@@ -391,7 +391,7 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 | Скачанный файл без расширения / UUID вместо имени | OPFS не хранит MIME, Chromium теряет `filename` | `staging.finish({ mimeType })` оборачивает файл; слушатель `onDeterminingFilename` — `docs/troubleshooting.md` §2 |
 | Медиа-запрос к вкладке падает NO_RECEIVER в Chrome | offscreen-документ поддерживает только `runtime`, `tabs` там нет | основной пайплайн исполняется в content script и тянет медиа напрямую; совместимый мост ретранслирует запрос фоном (`MEDIA_RELAY`), транспорт — по `canSendToTab` |
 | «Permission denied … "constructor"» на первом чанке в Firefox | буфер из `response.arrayBuffer()` — Xray-вид чужого realm; species-методы (`subarray`, spread) читают `.constructor` | только индексный доступ: `bufferToBase64` / `toBuffer` (`shared/base64.js`, `shared/fetch-file.js`) |
-| Расхождение A/V после склейки | разные `timescale`/`edit list` | mp4box faststart + `ffprobe`, при сбое — 360p fallback |
+| Расхождение A/V после склейки | разные `timescale`/`edit list` | mp4box faststart + `ffprobe`; сбой — явная ошибка, без тихого понижения качества |
 | `browser is not defined` | namespace | `shared/platform.js` |
 | Firefox не видит фон | указан только `service_worker` | дублировать `scripts` |
 | `manifest.json` не в корне zip | неверная упаковка | `tools/package.mjs` (сортировка записей, корень — `dist/<browser>/`) |

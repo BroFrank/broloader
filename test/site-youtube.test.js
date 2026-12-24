@@ -82,7 +82,6 @@ test('фоновый адаптер: весь контракт T2.2 экспор
     'resolvePlayer',
     'buildFormatOptions',
     'findOption',
-    'pickLowerVideoOption',
     'isTooBig',
     'isMp3TooLong',
     'describeFormats',
@@ -143,9 +142,9 @@ test('buildFormatOptions/findOption через адаптер: пункты ка
   const option = youtubeAdapter.findOption(options.video, '1080p');
   assert.ok(option);
   assert.equal(option.label, '1080p');
-
-  const lower = youtubeAdapter.pickLowerVideoOption(options.video, option);
-  assert.equal(lower?.id, '720p');
+  // Автоматического понижения качества при сетевом сбое нет: адаптер не
+  // отдаёт функции выбора меньшей высоты.
+  assert.equal(youtubeAdapter.pickLowerVideoOption, undefined);
 });
 
 test('isTooBig/isMp3TooLong/describeFormats через адаптер', () => {

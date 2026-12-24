@@ -64,7 +64,6 @@ YouTube's contract (T2.2):
 | `resolvePlayer(videoId, { force, tabId })` | Resolve the player/formats (YouTube: InnerTube chain, via content script or cache) |
 | `buildFormatOptions(player)` | Downloadable options: `{ video: [...], audio: [...] }` sorted high quality first |
 | `findOption(options, id)` | Option lookup by id |
-| `pickLowerVideoOption(options, current)` | Next smaller video option for network fallback |
 | `isTooBig(bytes, kind)` | File-size limit gate: video 2 GiB, audio 1 GiB on YouTube |
 | `isMp3TooLong(durationSec)` | MP3 duration limit gate (2 h) |
 | `describeFormats(player)` | Human-readable format summary (logs/report) |
