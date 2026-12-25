@@ -377,9 +377,10 @@ function seedAdaptiveVideoPlayer(videoId, { video1080, video720, audio }) {
   return raw;
 }
 
-function seedAudioPlayer(videoId, { aacBytes, opusBytes, aacUrl, opusUrl }) {
+function seedAudioPlayer(videoId, { aacBytes, opusBytes, aacUrl, opusUrl, lengthSeconds = 2 }) {
+  const durationMs = Math.round(lengthSeconds * 1000);
   const player = normalizePlayer({
-    videoDetails: { videoId, title: 'Тестовое видео', lengthSeconds: '2' },
+    videoDetails: { videoId, title: 'Тестовое видео', lengthSeconds: String(lengthSeconds) },
     streamingData: {
       formats: [],
       adaptiveFormats: [
@@ -389,7 +390,7 @@ function seedAudioPlayer(videoId, { aacBytes, opusBytes, aacUrl, opusUrl }) {
           mimeType: 'audio/mp4; codecs="mp4a.40.2"',
           bitrate: 128000,
           contentLength: aacBytes,
-          approxDurationMs: 2000,
+          approxDurationMs: durationMs,
         },
         {
           itag: 251,
@@ -397,7 +398,7 @@ function seedAudioPlayer(videoId, { aacBytes, opusBytes, aacUrl, opusUrl }) {
           mimeType: 'audio/webm; codecs="opus"',
           bitrate: 160000,
           contentLength: opusBytes,
-          approxDurationMs: 2000,
+          approxDurationMs: durationMs,
         },
       ],
     },
@@ -621,14 +622,14 @@ test('pipeline failed после сна SW: ошибка в session, staged-фа
   }
 });
 
-// T10.1: граница лимита видео в startJob — ровно 2 ГиБ проходит проверку
+// T15.1: граница лимита видео в startJob — ровно 2,5 ГиБ проходит проверку
 // (задача стартует и падает уже на сети), плюс один байт — отказ TOO_BIG
 // до первого байта загрузки. Свои videoId у каждого теста: memoryCache в
 // api.js живёт между freshJobs() (импортируется без query), и чужой плеер
 // в кэше подменил бы сид.
-test('startJob: видео ровно 2 ГиБ проходит проверку лимита', async () => {
+test('startJob: видео ровно 2,5 ГиБ проходит проверку лимита', async () => {
   resetEnv();
-  seedPlayer('exactLim001', 2 * 1024 * 1024 * 1024);
+  seedPlayer('exactLim001', 2.5 * 1024 * 1024 * 1024);
   env.fetchImpl = failingFetch();
 
   const jobs = await freshJobs();
@@ -643,20 +644,88 @@ test('startJob: видео ровно 2 ГиБ проходит проверку
   });
 });
 
-test('startJob: видео сверх 2 ГиБ отклоняется TOO_BIG, fetch не вызывается', async () => {
+test('startJob: видео сверх 2,5 ГиБ отклоняется TOO_BIG, fetch не вызывается', async () => {
   resetEnv();
-  seedPlayer('overLim0001', 2 * 1024 * 1024 * 1024 + 1);
+  seedPlayer('overLim0001', 2.5 * 1024 * 1024 * 1024 + 1);
 
   const jobs = await freshJobs();
   await assert.rejects(
     () => jobs.startJob({ videoId: 'overLim0001', kind: 'video', id: '360p' }),
     (error) => {
       assert.equal(error.code, 'TOO_BIG');
-      assert.match(error.message, /2 ГБ/);
+      assert.match(error.message, /2,5 ГБ/);
       return true;
     },
   );
   assert.equal(env.fetchCalls, 0);
+});
+
+// T15.1: аудио-границы в startJob. MP3 192 — 24 байта на мс: 67 108 864 мс дают
+// ровно 1,5 ГиБ (по размеру проходит, но режется лимитом длительности 2 ч);
+// +1 мс (+24 байта) — уже TOO_BIG (проверяется до TOO_LONG).
+test('startJob: аудио сверх 1,5 ГиБ отклоняется TOO_BIG, fetch не вызывается', async () => {
+  resetEnv();
+  seedAudioPlayer('overAud0001', {
+    aacBytes: 1024,
+    opusBytes: 1024,
+    aacUrl: 'https://media.test/aac',
+    opusUrl: 'https://media.test/opus',
+    lengthSeconds: 67108.865,
+  });
+
+  const jobs = await freshJobs();
+  await assert.rejects(
+    () => jobs.startJob({ videoId: 'overAud0001', kind: 'audio', id: 'mp3_192' }),
+    (error) => {
+      assert.equal(error.code, 'TOO_BIG');
+      assert.match(error.message, /1,5 ГБ/);
+      return true;
+    },
+  );
+  assert.equal(env.fetchCalls, 0);
+});
+
+test('startJob: MP3 длиннее 2 ч отклоняется TOO_LONG, fetch не вызывается', async () => {
+  resetEnv();
+  seedAudioPlayer('longAud0001', {
+    aacBytes: 1024,
+    opusBytes: 1024,
+    aacUrl: 'https://media.test/aac',
+    opusUrl: 'https://media.test/opus',
+    lengthSeconds: 7201,
+  });
+
+  const jobs = await freshJobs();
+  await assert.rejects(
+    () => jobs.startJob({ videoId: 'longAud0001', kind: 'audio', id: 'mp3_128' }),
+    (error) => {
+      assert.equal(error.code, 'TOO_LONG');
+      return true;
+    },
+  );
+  assert.equal(env.fetchCalls, 0);
+});
+
+// Порог 2 ч включительный: 7200 с — ещё не TOO_LONG (и размер mp3_320
+// 288 МБ < 1,5 ГиБ), поэтому задача стартует.
+test('startJob: MP3 ровно 2 ч проходит проверку длительности', async () => {
+  resetEnv();
+  seedAudioPlayer('exact2h0001', {
+    aacBytes: 1024,
+    opusBytes: 1024,
+    aacUrl: 'https://media.test/aac',
+    opusUrl: 'https://media.test/opus',
+    lengthSeconds: 7200,
+  });
+  env.fetchImpl = failingFetch();
+
+  const jobs = await freshJobs();
+  const start = await jobs.startJob({ videoId: 'exact2h0001', kind: 'audio', id: 'mp3_320' });
+  assert.match(start.jobId, /^job-\d+-\d+$/);
+  await waitFor(15000, () => {
+    const saved = env.session.get('jobs');
+    return saved !== undefined && saved.length === 0 && env.fetchCalls >= 1;
+  });
 });
 
 // T14.5: состояние processing выставляется на склейке (mux ≥ 75 %) и на

@@ -149,12 +149,12 @@ test('buildFormatOptions/findOption через адаптер: пункты ка
 
 test('isTooBig/isMp3TooLong/describeFormats через адаптер', () => {
   const GIB = 1024 * 1024 * 1024;
-  // Сигнатура T10.1: isTooBig(bytes, kind) — лимит по типу файла,
+  // Сигнатура T15.1: isTooBig(bytes, kind) — лимит по типу файла,
   // ровно лимит проходит, плюс один байт — сверх.
-  assert.equal(youtubeAdapter.isTooBig(2 * GIB, 'video'), false);
-  assert.equal(youtubeAdapter.isTooBig(2 * GIB + 1, 'video'), true);
-  assert.equal(youtubeAdapter.isTooBig(GIB, 'audio'), false);
-  assert.equal(youtubeAdapter.isTooBig(GIB + 1, 'audio'), true);
+  assert.equal(youtubeAdapter.isTooBig(2.5 * GIB, 'video'), false);
+  assert.equal(youtubeAdapter.isTooBig(2.5 * GIB + 1, 'video'), true);
+  assert.equal(youtubeAdapter.isTooBig(1.5 * GIB, 'audio'), false);
+  assert.equal(youtubeAdapter.isTooBig(1.5 * GIB + 1, 'audio'), true);
   assert.equal(youtubeAdapter.isMp3TooLong(7200), false);
   assert.equal(youtubeAdapter.isMp3TooLong(7201), true);
   assert.ok(youtubeAdapter.describeFormats(makePlayer()));

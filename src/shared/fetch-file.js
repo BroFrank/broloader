@@ -8,6 +8,7 @@ import { BroLoaderError, ERROR_CODES } from './errors.js';
 import { logWarn } from './log.js';
 
 const DEFAULT_CHUNK_BYTES = 1024 * 1024;
+// 4096 чанков по 1 МиБ = 4 ГиБ: запас под видео 2,5 ГиБ (2560 чанков).
 const MAX_CHUNKS = 4096;
 
 // Бюджет повторов одного чанка: 8 попыток с ограниченным backoff. Раньше

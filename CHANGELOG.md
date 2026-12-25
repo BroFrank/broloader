@@ -12,6 +12,10 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
 
 ### Changed
 
+- Size limits are raised (T15.1): video downloads up to 2.5 GiB and MP3 audio up
+  to 1.5 GiB (previously 2 GiB / 1 GiB). The 2-hour MP3 duration cap stays, the
+  `TOO_BIG` messages use the new bounds and the chunk budget keeps headroom for
+  2.5 GiB streams.
 - MP4 muxing, single-stream fetch and MP3 encoding now execute in the page's
   content script (ADR-19, T14.3) instead of the offscreen/background context:
   `PIPELINE_RUN`/`PIPELINE_CANCEL` drive `runFetch`/`runMux`/`runMp3` in the
