@@ -17,7 +17,7 @@
 // на window (capture) ищет комбобокс по event.target, тот же путь, что у Esc.
 //
 // Длинное видео — op5iFWp0H1k (4 ч 15 мин, 15269 с): 1080p сверхлимит видео
-// (tooBig, лимит 2 ГиБ), MP3 сверхлимит длительности (tooLong, лимит 2 ч),
+// (tooBig, лимит 2,5 ГиБ), MP3 сверхлимит длительности (tooLong, лимит 2 ч),
 // самый мелкий свободный пункт гоняется задачей — «прогресс, память, без таймаута».
 //
 // Запуск:
@@ -849,8 +849,8 @@ const CASES = [
       await closeList('audio');
 
       const big = videoItems.find((i) => /1080p/.test(i.text)) ?? null;
-      // Подпись лимита видео — «больше 2 ГБ»/«over 2 GB» (T10.2); 600 — старый лимит.
-      const bigMarked = Boolean(big?.blocked) && /(?:2\s*(?:ГБ|GB)|600)/.test(big?.note ?? '');
+      // Подпись лимита видео — «больше 2,5 ГБ»/«over 2.5 GB» (T15.2); 600 — старый лимит.
+      const bigMarked = Boolean(big?.blocked) && /(?:2[,.]5\s*(?:ГБ|GB)|600)/.test(big?.note ?? '');
       const audioBlocked = audioItems.length > 0
         && audioItems.every((i) => i.blocked && /2\s*(?:ч|h)\b/.test(i.note ?? ''));
 
@@ -895,7 +895,7 @@ const CASES = [
 
   {
     id: 'too_big',
-    title: 'Файл сверх лимита видео (> 2 ГиБ): отказ с сообщением, без падения',
+    title: 'Файл сверх лимита видео (> 2,5 ГиБ): отказ с сообщением, без падения',
     page: LONG,
     async run(ctx) {
       const { js, stateOf, saveShot, closeList } = ctx;
@@ -912,7 +912,7 @@ const CASES = [
       await closeList('video');
       return {
         ok: Boolean(big) && clicked && err?.state === 'error'
-          && /(?:2\s*(?:ГБ|GB)|600)/.test(err?.title ?? '') && audio?.state === 'idle' && blockAlive === true,
+          && /(?:2[,.]5\s*(?:ГБ|GB)|600)/.test(err?.title ?? '') && audio?.state === 'idle' && blockAlive === true,
         bigItem: big ? { text: big.text, note: big.note } : null,
         clicked,
         errorTitle: err?.title ?? null,

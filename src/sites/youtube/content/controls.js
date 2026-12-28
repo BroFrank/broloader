@@ -75,7 +75,7 @@ function formatSize(bytes) {
 }
 
 function localizedError(error, kind) {
-  // TOO_BIG переводится по типу файла (видео 2 ГБ / аудио 1 ГБ, T10.2).
+  // TOO_BIG переводится по типу файла (видео 2,5 ГБ / аудио 1,5 ГБ, T15.2).
   return translate(errorKeyFor(error?.code, kind));
 }
 
@@ -355,7 +355,7 @@ function createCombobox(kind) {
 
       item.append(check, label);
       // Сверхлимитный пункт не прячем и не блокируем: подпись объясняет
-      // (лимит у видео и аудио свой — T10.2), а клик получит понятную
+      // (лимит у видео и аудио свой — T15.2), а клик получит понятную
       // ошибку от фона (разбор лога 10.12, пункт 6).
       if (fmt.tooBig || fmt.tooLong) {
         item.classList.add('broloader-item-blocked');

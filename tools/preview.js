@@ -207,7 +207,7 @@ const stubScript = `
           const { kind, id } = message.payload || {};
           const list = kind === 'audio' ? AUDIO_PREVIEW : VIDEO_PREVIEW;
           const fmt = list.find((option) => option.id === id);
-          // Лимит по типу файла (T10.1): видео 2 ГиБ, аудио 1 ГиБ.
+          // Лимит по типу файла (T15.2): видео 2,5 ГиБ, аудио 1,5 ГиБ.
           // Фон тоже отказывает сверхлимитным — так же ведёт себя background.
           if (fmt && (fmt.tooBig || fmt.tooLong)) {
             callback?.({
@@ -216,7 +216,7 @@ const stubScript = `
                 code: fmt.tooLong ? 'TOO_LONG' : 'TOO_BIG',
                 message: fmt.tooLong
                   ? 'длительность больше лимита MP3'
-                  : kind === 'audio' ? 'файл больше 1 ГБ' : 'файл больше 2 ГБ',
+                  : kind === 'audio' ? 'файл больше 1,5 ГБ' : 'файл больше 2,5 ГБ',
               },
             });
             return;

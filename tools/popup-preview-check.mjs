@@ -224,12 +224,12 @@ try {
   });
   report.steps.downloads = downloads;
 
-  // T10.2: сверхлимитный пункт подписан лимитом своего типа — у видео
-  // (заглушка стенда) это «больше 2 ГБ»; у аудио лимит «больше 1 ГБ» и
+  // T15.2: сверхлимитный пункт подписан лимитом своего типа — у видео
+  // (заглушка стенда) это «больше 2,5 ГБ»; у аудио лимит «больше 1,5 ГБ» и
   // сверхлимитных пунктов в заглушке нет вовсе.
   report.steps.limitNotes = {
-    videoHasNote: Boolean(downloads?.video?.some((t) => /больше 2 ГБ/.test(t))),
-    audioHasNote: Boolean(downloads?.audio?.some((t) => /больше 1 ГБ/.test(t))),
+    videoHasNote: Boolean(downloads?.video?.some((t) => /больше 2,5 ГБ/.test(t))),
+    audioHasNote: Boolean(downloads?.audio?.some((t) => /больше 1,5 ГБ/.test(t))),
   };
 
   // --- Ворота T11.3: очередь в popup ---

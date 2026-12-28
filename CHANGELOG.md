@@ -12,6 +12,12 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
 
 ### Changed
 
+- Limit labels in the controls and popup reflect the new caps (T15.2):
+  over-limit video items show «больше 2,5 ГБ» / «over 2.5 GB» and audio items
+  show «больше 1,5 ГБ» / «over 1.5 GB», while `TOO_BIG` errors read «файл
+  больше 2,5 ГБ» / «файл больше 1,5 ГБ» (English: "file exceeds the 2.5 GB
+  limit" / "file exceeds the 1.5 GB limit"). Over-limit items stay visible,
+  marked and flagged `tooBig`; popup selects keep them disabled with the note.
 - Size limits are raised (T15.1): video downloads up to 2.5 GiB and MP3 audio up
   to 1.5 GiB (previously 2 GiB / 1 GiB). The 2-hour MP3 duration cap stays, the
   `TOO_BIG` messages use the new bounds and the chunk budget keeps headroom for

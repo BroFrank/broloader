@@ -166,19 +166,19 @@
     "message": "no suitable formats found"
   },
   "errorTooBigVideo": {
-    "message": "file exceeds the 2 GB limit"
+    "message": "file exceeds the 2.5 GB limit"
   },
   "errorTooBigAudio": {
-    "message": "file exceeds the 1 GB limit"
+    "message": "file exceeds the 1.5 GB limit"
   },
   "errorTooLong": {
     "message": "duration exceeds the MP3 limit"
   },
   "itemTooBigVideo": {
-    "message": "over 2 GB"
+    "message": "over 2.5 GB"
   },
   "itemTooBigAudio": {
-    "message": "over 1 GB"
+    "message": "over 1.5 GB"
   },
   "itemTooLong": {
     "message": "over 2 h"

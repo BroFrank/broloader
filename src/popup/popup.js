@@ -43,7 +43,7 @@ function formatSize(bytes) {
 }
 
 function localizedError(error, kind) {
-  // TOO_BIG переводится по типу файла (видео 2 ГБ / аудио 1 ГБ, T10.2).
+  // TOO_BIG переводится по типу файла (видео 2,5 ГБ / аудио 1,5 ГБ, T15.2).
   const key = errorKeyFor(error?.code, kind);
   // Пустой ключ (неизвестный код) — показываем текст самой ошибки.
   return getMessage(key) || error?.message || error?.code || translate('errorUnknown');

@@ -166,19 +166,19 @@
     "message": "подходящие форматы не найдены"
   },
   "errorTooBigVideo": {
-    "message": "файл больше 2 ГБ"
+    "message": "файл больше 2,5 ГБ"
   },
   "errorTooBigAudio": {
-    "message": "файл больше 1 ГБ"
+    "message": "файл больше 1,5 ГБ"
   },
   "errorTooLong": {
     "message": "длительность больше лимита MP3"
   },
   "itemTooBigVideo": {
-    "message": "больше 2 ГБ"
+    "message": "больше 2,5 ГБ"
   },
   "itemTooBigAudio": {
-    "message": "больше 1 ГБ"
+    "message": "больше 1,5 ГБ"
   },
   "itemTooLong": {
     "message": "длиннее 2 ч"

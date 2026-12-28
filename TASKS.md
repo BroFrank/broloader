@@ -253,7 +253,7 @@ T14.1 обязан подтвердить это в Brave и Firefox до пер
   - **Ворота:** `npm run build`, `npm test`.
   - Коммит: `feat(bg): лимиты видео 2,5 ГиБ и аудио 1,5 ГиБ`.
 
-- [ ] **T15.2. UI, popup и локали под новые лимиты.**
+- [x] **T15.2. UI, popup и локали под новые лимиты.** *(2026-12-28)*
   - Обновить `_locales/ru/messages.json`, `_locales/en/messages.json`:
     `itemTooBigVideo` — «больше 2,5 ГБ» / «over 2.5 GB»; `itemTooBigAudio` — «больше 1,5 ГБ» /
     «over 1.5 GB»; `errorTooBigVideo`/`errorTooBigAudio` — актуальные лимиты.

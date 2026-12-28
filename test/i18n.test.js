@@ -68,23 +68,23 @@ test('паритет ru/en: одинаковый набор ключей, неп
   }
 });
 
-// Лимиты TOO_BIG по типу файла (T10.2): общий ключ itemTooBig/errorTooBig
-// с лимитом 600 МБ ушёл — у видео 2 ГБ, у аудио 1 ГБ, подписи раздельные.
-test('лимиты по типу файла: ключи «2 ГБ»/«1 ГБ» есть в обеих локалях', async () => {
+// Лимиты TOO_BIG по типу файла (T15.2): общий ключ itemTooBig/errorTooBig
+// ушёл — у видео 2,5 ГБ, у аудио 1,5 ГБ, подписи раздельные.
+test('лимиты по типу файла: ключи «2,5 ГБ»/«1,5 ГБ» есть в обеих локалях', async () => {
   const { errorKeyFor } = await import('../src/shared/errors.js');
 
   const expected = [
     ['ru', ruTable, {
-      errorTooBigVideo: 'файл больше 2 ГБ',
-      errorTooBigAudio: 'файл больше 1 ГБ',
-      itemTooBigVideo: 'больше 2 ГБ',
-      itemTooBigAudio: 'больше 1 ГБ',
+      errorTooBigVideo: 'файл больше 2,5 ГБ',
+      errorTooBigAudio: 'файл больше 1,5 ГБ',
+      itemTooBigVideo: 'больше 2,5 ГБ',
+      itemTooBigAudio: 'больше 1,5 ГБ',
     }],
     ['en', enTable, {
-      errorTooBigVideo: 'file exceeds the 2 GB limit',
-      errorTooBigAudio: 'file exceeds the 1 GB limit',
-      itemTooBigVideo: 'over 2 GB',
-      itemTooBigAudio: 'over 1 GB',
+      errorTooBigVideo: 'file exceeds the 2.5 GB limit',
+      errorTooBigAudio: 'file exceeds the 1.5 GB limit',
+      itemTooBigVideo: 'over 2.5 GB',
+      itemTooBigAudio: 'over 1.5 GB',
     }],
   ];
   for (const [lang, table, entries] of expected) {
