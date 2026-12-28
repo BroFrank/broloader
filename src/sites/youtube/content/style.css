@@ -27,6 +27,11 @@ html[dark] {
   gap: 8px;
   /* Блок не растягивает строку действий и не сдвигает лайки по вертикали. */
   align-items: center;
+  /* T16.1: без flex-start блок как flex-item растягивается по высоте строки
+     (у #top-level-buttons-computed margin-bottom 8px → cross-size 48px), а
+     пилюли центрируются внутри 48px и уезжают вниз на 4px относительно кнопок.
+     flex-start ставит блок по той же верхней кромке, что и кнопки действий. */
+  align-self: flex-start;
 }
 
 #broloader-actions[data-mode="hidden"] {

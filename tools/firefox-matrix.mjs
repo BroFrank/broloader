@@ -59,6 +59,15 @@ const AGE = 'EX_8ZjT2sO4';     // возрастное ограничение �
 
 const WIDTHS = [896, 1024, 1280, 1440, 1920, 2560];
 
+// Вертикальный контракт §11.2: верх, низ и центр пилюли совпадают с кнопкой
+// действий (±1 px). Для скрытого блока дельт нет — проверку не навязываем.
+function alignedWithin1(layout) {
+  if (!layout || layout.topDelta === null || layout.topDelta === undefined) return true;
+  return Math.abs(layout.topDelta) <= 1
+    && Math.abs(layout.bottomDelta) <= 1
+    && Math.abs(layout.centerDelta) <= 1;
+}
+
 function parseArgs(argv) {
   const opts = {
     binary: '/usr/bin/firefox',
@@ -304,6 +313,7 @@ const CASES = [
         ok: rows.every((r) => r && r.controls === 2
           && !r.wrapped
           && r.leftOfButtons !== false
+          && alignedWithin1(r)
           && (r.mode === 'full' || r.mode === 'compact' ? r.slack >= 20 : true)),
         rows,
         shots,

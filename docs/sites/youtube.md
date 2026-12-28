@@ -91,6 +91,15 @@ pill height is **synced to the like buttons** (`syncPillHeight`, measured 40 px
 on a live page, not the old hard-coded 36) and written to
 `--broloader-pill-height`. The container must not grow above 60 px.
 
+**Vertical alignment (T16.1).** On the live 2026 page `ytd-menu-renderer` has
+8 px padding and its flex line is 48 px tall: `#top-level-buttons-computed`
+carries `margin-bottom: 8px` on top of the 40 px buttons. An auto-height flex
+item with default `align-self` stretches to 48 px, so pills centred inside it
+dropped 4 px below the like buttons. `#broloader-actions` sets
+`align-self: flex-start`, placing the block on the same top edge as
+`#top-level-buttons-computed`. The DOM contract checks height, top, bottom and
+center against the action buttons, each within ±1 px.
+
 In `busy`/`done`/`error` the size label is replaced by the status, and in
 `compact` even the icon/chevron are dropped so the status fits in 112 px. The
 picked quality is never shown on a closed control — it saves width and the

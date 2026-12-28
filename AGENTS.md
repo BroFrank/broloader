@@ -192,7 +192,7 @@ docs/                                документация (English); инд�
 
 Клавиатура: `Enter`/`Space` — открыть, `ArrowUp`/`ArrowDown`/`Home`/`End` — навигация (через `aria-activedescendant`), `Enter`/`Space` — выбрать и запустить, `Esc`/клик вне — закрыть с возвратом фокуса, `Tab` — закрыть. `Space` гасится в capture-фазе. Фокус-ринг видимый, `aria-label` содержит назначение и размер.
 
-Стили: пилюля высотой `var(--broloader-pill-height, 36px)`, радиус — половина высоты. Высота **синхронизируется с высотой кнопок действий** `#top-level-buttons-computed` по замеру (`syncPillHeight`, диапазон 28–48 px, дефолт 36) — магического числа нет. `background: var(--yt-spec-badge-chip-background, rgba(0,0,0,.05))`, собственные токены `--broloader-*` и переопределение `html[dark]` (новый интерфейс YouTube не отдаёт `--yt-spec-*`). Префикс классов `broloader-`, никаких `yt-*` и `style-scope`.
+Стили: пилюля высотой `var(--broloader-pill-height, 36px)`, радиус — половина высоты. Высота **синхронизируется с высотой кнопок действий** `#top-level-buttons-computed` по замеру (`syncPillHeight`, диапазон 28–48 px, дефолт 36) — магического числа нет. Блок `#broloader-actions` стоит `align-self: flex-start`, чтобы не растягиваться по высоте строки действий и не сдвигать пилюли вниз относительно кнопок (T16.1). `background: var(--yt-spec-badge-chip-background, rgba(0,0,0,.05))`, собственные токены `--broloader-*` и переопределение `html[dark]` (новый интерфейс YouTube не отдаёт `--yt-spec-*`). Префикс классов `broloader-`, никаких `yt-*` и `style-scope`.
 
 Детали — `docs/ui/content-controls.md`.
 
@@ -318,23 +318,31 @@ ytd-watch-metadata
 const c = document.querySelector('ytd-menu-renderer.style-scope.ytd-watch-metadata');
 const t = c.querySelector('#top-level-buttons-computed');
 const a = document.getElementById('broloader-actions');
+const like = t.querySelector('button')?.getBoundingClientRect();
+const pill = a?.querySelector('.broloader-trigger')?.getBoundingClientRect();
 ({
   free: t.getBoundingClientRect().left - c.getBoundingClientRect().left,
   present: !!a,
   total: a?.scrollWidth,
   wrapped: c.getBoundingClientRect().height > 60,
-  likeHeight: t.querySelector('button')?.getBoundingClientRect().height,
-  pillHeight: a?.querySelector('.broloader-trigger')?.getBoundingClientRect().height,
+  likeHeight: like?.height,
+  pillHeight: pill?.height,
+  likeTop: like?.top,
+  pillTop: pill?.top,
+  likeBottom: like?.bottom,
+  pillBottom: pill?.bottom,
+  likeCenter: like ? (like.top + like.bottom) / 2 : null,
+  pillCenter: pill ? (pill.top + pill.bottom) / 2 : null,
   portalInBody: document.getElementById('broloader-portal')?.parentElement === document.body
 })
 ```
 
-Ожидание: `present === true`, `wrapped === false`, `free - total >= 12`, `|likeHeight − pillHeight| <= 1`, портал — прямой ребёнок `body`, блок левее `#top-level-buttons-computed`. Прогнать на 896 / 1024 / 1280 / 1440 / 1920 / 2560.
+Ожидание: `present === true`, `wrapped === false`, `free - total >= 12`, `|likeHeight − pillHeight| <= 1`, `|likeTop − pillTop| <= 1`, `|likeBottom − pillBottom| <= 1`, `|likeCenter − pillCenter| <= 1`, портал — прямой ребёнок `body`, блок левее `#top-level-buttons-computed`. Прогнать на 896 / 1024 / 1280 / 1440 / 1920 / 2560.
 
 ### 11.3 Обязательные сценарии
 
 1. Cold load и SPA-переходы между видео (5 подряд) — один блок, корректный `videoId`.
-2. Открытие списка: не обрезан, не выходит за вьюпорт, закрывается по `Esc` и клику вне; высота пилюль = высоте кнопок действий (±1 px).
+2. Открытие списка: не обрезан, не выходит за вьюпорт, закрывается по `Esc` и клику вне; пилюли совпадают с кнопками действий по высоте, верху, низу и центру (±1 px).
 3. Аудио-список: `320 → 192 → 128`, по умолчанию `mp3_192`; клавиатура (`ArrowUp/Down`, `Home`, `End`) работает.
 4. Выбор пункта → загрузка стартует сразу; прогресс; отмена; повтор.
 5. Очередь: видео в слоте → выбор аудио → «В очереди» → аудио стартует после завершения видео; отмена ожидающей задачи активную не трогает; сверх `MAX_QUEUED_JOBS` — `TOO_MANY_JOBS`.
@@ -383,7 +391,7 @@ UI — скриншот в `dist/screenshots/` с указанием ширин�
 | `LOGIN_REQUIRED` | антибот на клиенте / нет `visitorData` | сменить клиент, затем понятная ошибка |
 | 403/410 | истёк `expire` ссылки | один повторный резолв |
 | Строка действий перенеслась | `flex-wrap` + нехватка места | режимы по замеру, запас 12 px |
-| Пилюли ниже кнопок | высота захардкожена | `syncPillHeight` по замеру, `--broloader-pill-height` |
+| Пилюли ниже кнопок | высота захардкожена или блок растянут flex-строкой (stretch) | `syncPillHeight` по замеру, `--broloader-pill-height`, `align-self: flex-start` на `#broloader-actions` |
 | Контрол «завис» на 42 % | service worker уснул или пайплайн вкладки не отвечает | состояние в `storage.session`, работа в content script, staged-мост в контексте расширения; сторож 25 с без прогресса → `job.stalled` |
 | Очередь не дренируется, контрол вечно «В очереди» | зомби-задача держит единственный слот — её пайплайн умер вместе с прежней страницей | сторож: 60 с молчания → терминальный `INTERRUPTED` + `job.zombie`, очередь дренируется; отмена зомби освобождает слот |
 | Вкладка подвисает на длинном 1080p | склейка/кодирование в content script без отдачи цикла | `tick()` после чанка/батча и записи пачки; пачка ≤ 1 МиБ / 256 выборок; замер памяти — `docs/media/mp4-mux.md` |

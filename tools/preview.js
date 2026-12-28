@@ -368,12 +368,23 @@ const previewHtml = `<!DOCTYPE html>
     overflow: hidden auto;
     gap: 8px;
     width: 100%;
+    /* Разметка живой строки действий YouTube (замер T16.1): padding/margin
+       дают контент-бокс 48 px (40 px кнопки + margin-bottom 8 px). */
+    padding: 8px;
+    margin: -8px;
   }
-  #top-level-buttons-computed { display: flex; gap: 8px; }
+  #top-level-buttons-computed {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--preview-like-height, 40px);
+    margin: 0 0 8px;
+  }
   #top-level-buttons-computed button {
     /* Реальная высота кнопок действий YouTube (замер T2.7 на живой странице,
        15.12.2026: 40 px, не 36): переопределяется через ?likeheight=<px>. */
     height: var(--preview-like-height, 40px);
+    box-sizing: border-box;
     padding: 0 18px;
     border: 0;
     border-radius: 18px;

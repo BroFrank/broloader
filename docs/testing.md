@@ -79,9 +79,11 @@ keyDown → char → keyUp with an activated target.
   through a `blob:` URL. Run once to decide, kept as evidence.
 - **`tools/measure-dom.js`** — prints a snippet to paste into the DevTools
   console of a live watch page (no automation dependency): anchor, `free`,
-  `total`, `wrapped`, `portalInBody`, `likeHeight`/`pillHeight`/`heightDelta`
-  with the expectation `|likeHeight − pillHeight| ≤ 1`, and the widths to
-  check: 896 / 1024 / 1280 / 1440 / 1920 / 2560.
+  `total`, `wrapped`, `portalInBody`, `likeHeight`/`pillHeight`/`heightDelta`,
+  `likeTop`/`pillTop`/`topDelta`, `likeBottom`/`pillBottom`/`bottomDelta`,
+  `likeCenter`/`pillCenter`/`centerDelta` with the expectation that all four
+  deltas are ≤ 1 px, and the widths to check: 896 / 1024 / 1280 / 1440 / 1920
+  / 2560.
 
 Known transient: googlevideo.com occasionally answers a 1 MiB chunk with
 HTTP 403 (anti-bot); the job retry usually passes on the second run. It is a

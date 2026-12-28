@@ -310,6 +310,19 @@ export function measureLayout(js) {
     const blockRect = block.getBoundingClientRect();
     const containerRect = container.getBoundingClientRect();
     const topRect = topButtons?.getBoundingClientRect();
+    const likeBtn = topButtons?.querySelector('button, yt-button-shape, a');
+    const pill = block.querySelector('.broloader-trigger');
+    // Режим hidden: display:none даёт нулевые rect'ы — дельты выравнивания
+    // не считаем (проверять нечего), чтобы отчёт не показывал ложные 500 px.
+    const visible = blockRect.width > 0 && blockRect.height > 0;
+    const likeRect = visible ? likeBtn?.getBoundingClientRect() : null;
+    const pillRect = visible ? pill?.getBoundingClientRect() : null;
+    const half = (value) => (value === null || value === undefined ? null : Math.round(value * 2) / 2);
+    const delta = (aValue, bValue) => half(
+      aValue !== null && aValue !== undefined && bValue !== null && bValue !== undefined
+        ? aValue - bValue
+        : null,
+    );
     return {
       container: container.localName,
       controls: block.querySelectorAll('[data-broloader]').length,
@@ -319,6 +332,15 @@ export function measureLayout(js) {
       wrapped: containerRect.height > 60,
       containerHeight: Math.round(containerRect.height),
       leftOfButtons: topRect ? blockRect.left < topRect.left : null,
+      likeHeight: half(likeRect?.height ?? null),
+      pillHeight: half(pillRect?.height ?? null),
+      heightDelta: delta(likeRect?.height ?? null, pillRect?.height ?? null),
+      topDelta: delta(likeRect?.top ?? null, pillRect?.top ?? null),
+      bottomDelta: delta(likeRect?.bottom ?? null, pillRect?.bottom ?? null),
+      centerDelta: delta(
+        likeRect ? (likeRect.top + likeRect.bottom) / 2 : null,
+        pillRect ? (pillRect.top + pillRect.bottom) / 2 : null,
+      ),
     };
   `);
 }

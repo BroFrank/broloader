@@ -45,6 +45,11 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
 
 ### Fixed
 
+- Control pills are vertically aligned with the YouTube action buttons (T16.1):
+  `#broloader-actions` now uses `align-self: flex-start` instead of stretching
+  to the 48 px flex line (which had shifted the pills 4 px below the like
+  buttons), and the DOM contract checks height, top, bottom and center with a
+  ±1 px tolerance.
 - Chunk resilience without quality loss (T14.6): transient failures and hangs
   on a 1 MiB media chunk now retry with a 15 s per-attempt timeout and up to 8
   attempts with capped exponential backoff, repeating only the current chunk

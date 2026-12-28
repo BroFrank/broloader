@@ -25,8 +25,10 @@ ytd-menu-renderer (anchor, overflow: hidden auto)
 - The block is created by the injector (`createContainer`) with inline
   `margin-right: 8px; order: -1; flex: 0 0 auto; width: fit-content;`
   (first child, left of the like buttons, never stretched). `display: flex;
-  gap: 8px; align-items: center` live in `style.css` so the `hidden` mode can
-  hide it.
+  gap: 8px; align-items: center; align-self: flex-start` live in `style.css`
+  so the `hidden` mode can hide it; `flex-start` prevents the block from
+  stretching to the 48 px action-row cross size (the like buttons keep an
+  8 px `margin-bottom`) and keeps the pills on the same top edge.
 - The anchor search only accepts **visible** candidates: `#top-level-buttons-
   computed` inside `ytd-watch-metadata`, with fallbacks `#actions-inner` and
   `#actions`. On the home page and channels `ytd-watch-metadata` exists as a
@@ -51,7 +53,8 @@ rounds to 0.5 px, clamps to 28–48 px (default 36) and writes
 so the pills match the action buttons of the current YouTube UI (40 px at the
 time of writing, was 36). It is called from `recalculateModeForBlock()` and
 after a remount, so it stays correct across SPA navigations and zoom changes.
-Contract: `|likeHeight − pillHeight| ≤ 1` (`tools/measure-dom.js`).
+Contract: `|likeHeight − pillHeight| ≤ 1`, plus top/bottom/center deltas ≤ 1 px
+(`tools/measure-dom.js`).
 
 ## 3. Layout modes — measured with slack and hysteresis
 

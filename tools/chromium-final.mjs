@@ -171,6 +171,15 @@ function parsePct(meta) {
   return match ? Number(match[1]) : 0;
 }
 
+// Вертикальный контракт §11.2: верх, низ и центр пилюли совпадают с кнопкой
+// действий (±1 px). Для скрытого блока дельт нет — проверку не навязываем.
+function alignedWithin1(layout) {
+  if (!layout || layout.topDelta === null || layout.topDelta === undefined) return true;
+  return Math.abs(layout.topDelta) <= 1
+    && Math.abs(layout.bottomDelta) <= 1
+    && Math.abs(layout.centerDelta) <= 1;
+}
+
 function makeWaitIdle(stateOf) {
   return (timeoutMs) => pollUntil(timeoutMs, async () => {
     const [video, audio] = await Promise.all([stateOf('video'), stateOf('audio')]);
@@ -415,6 +424,7 @@ const CASES = [
           && layout.controls === 2
           && layout.wrapped !== true
           && layout.leftOfButtons !== false
+          && alignedWithin1(layout)
           && (hidden || (layout.slack ?? -1) >= 12);
         rows.push({ width, mode: video?.mode ?? null, shot, ok, layout });
       }
