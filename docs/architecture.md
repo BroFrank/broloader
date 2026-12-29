@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** current (phase 14, T14.3, 2026-12-21). Describes the code as it
+> **Status:** current (phase 16, T17.1, 2026-12-29). Describes the code as it
 > stands on `main`. Hard invariants and rules live in
 > `../AGENTS.md` (Russian); task history in `../TASKS.md`.
 
@@ -127,7 +127,7 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
 1. **Start** (`START_JOB`): the option must belong to the site and the media;
    the slot is taken when the job leaves `queued` — a queued job re-resolves
    the player with fresh links when it starts. Limits are checked before any
-   byte is fetched (`TOO_BIG` over 2 GiB for video / 1 GiB for audio,
+   byte is fetched (`TOO_BIG` over 2.5 GiB for video / 1.5 GiB for audio,
    `TOO_LONG` for MP3 over 2 h — items are annotated, not hidden).
 2. **Resolve**: `resolvePlayer` through the tab (§2); on 403/410 one fresh
    re-resolve (`retryPlan`), then the error.
@@ -151,8 +151,10 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
    - Without a tab or offscreen API (Node harnesses) `produce` runs the same
      runners directly in the background context.
    - Network failure or timeout of a stream surfaces a clear error with details
-     (`offset`/`attempt`/`phase`) after the chunk retry budget; the selected
-     height/bitrate and source are never changed automatically.
+     (`offset`/`end`/`attempt`/`phase`/`status`) after the chunk retry budget
+     (8 attempts, 15 s timeout per attempt, capped backoff; only the current
+     chunk is repeated); the selected height/bitrate and source are never
+     changed automatically.
 4. **Save**: [`src/background/download.js`](../src/background/download.js) —
    the `downloads` API with `conflictAction: 'uniquify'`; filename from
    [`src/shared/filename.js`](../src/shared/filename.js)
@@ -262,7 +264,7 @@ The authoritative tree with one-line comments is in
 ```
 src/background/   core wiring, jobs, queue (FIFO policy), staging (OPFS),
                   stage-host (STAGED_* bridge), download, mux, mp3 runners,
-                  keep-alive; sites.js
+                  media-source (compat MEDIA_* bridge), keep-alive; sites.js
 src/content/      content entry; sites.js (content adapter registry)
 src/diagnostics/  dev journal: index, store, report, redact, throttle, noop*
 src/offscreen/    offscreen document (Chrome): staged host / save bridge only

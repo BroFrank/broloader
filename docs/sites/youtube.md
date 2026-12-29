@@ -1,6 +1,6 @@
 # YouTube — Site Facts
 
-> **Status:** current (phase 14, T14.3, 2026-12-21). Everything here was verified
+> **Status:** current (phase 16, T17.1, 2026-12-29). Everything here was verified
 > against the live site (reference video `dcKxYScvUsU`, November 2026) and the
 > code on `main`. The condensed Russian version lives in
 > `AGENTS.md` §7–§9; the code is the source of truth.
@@ -220,7 +220,7 @@ Formatting: base 1024, one decimal, `Intl.NumberFormat('ru-RU')`, suffix
 
 | Limit | Value | Where |
 |---|---|---|
-| Max file size | video 2 GiB, audio 1 GiB (`TOO_BIG`) | `MAX_VIDEO_BYTES` / `MAX_AUDIO_BYTES`, `shared/constants.js`; `isTooBig(bytes, kind)` per site; the item is flagged `tooBig` and annotated, the job refuses |
+| Max file size | video 2.5 GiB, audio 1.5 GiB (`TOO_BIG`) | `MAX_VIDEO_BYTES` / `MAX_AUDIO_BYTES`, `shared/constants.js`; `isTooBig(bytes, kind)` per site; items are flagged `tooBig` and annotated «больше 2,5 ГБ» / «больше 1,5 ГБ» (`itemTooBigVideo` / `itemTooBigAudio`), the job refuses with the per-kind limit message |
 | Max MP3 duration | 2 h (`TOO_LONG`) | `MAX_MP3_DURATION_SEC`; the decoded stream lives in page memory (≈ 0.34 МБ/s stereo float32, ≈ 2.5 ГБ peak — longer exhausts the tab). Flagged `tooLong`; re-checked inside `runMp3` as a second gate |
 | Concurrent jobs | 1 (`TOO_MANY_JOBS` past `MAX_QUEUED_JOBS` queued) | `MAX_RUNNING_JOBS`, `background/queue.js` — one job at a time, the rest queue FIFO |
 | Chunk attempts | 8, timeout 15 s per attempt | `shared/fetch-file.js` — retries only the current chunk; exhaustion surfaces `NETWORK`/`TIMEOUT` with `offset`/`end`/`attempt`/`phase`/`status` |

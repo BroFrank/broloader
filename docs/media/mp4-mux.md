@@ -1,6 +1,6 @@
 # MP4 — Muxing and Chunked Fetch
 
-> **Status:** current (phase 14, T14.3, 2026-12-21; formerly phase 13, T13.3).
+> **Status:** current (phase 16, T17.1, 2026-12-29; formerly phase 14 T14.3 and phase 13 T13.3).
 > Code:
 > [`src/background/mux.js`](../../src/background/mux.js) (runners),
 > [`src/sites/youtube/content/pipeline.js`](../../src/sites/youtube/content/pipeline.js)
@@ -73,8 +73,8 @@ progress visibly bounced 100 → 96 at the stage seam).
 ### Memory during a job
 
 Retention mid-job is bounded, and was measured in T13.3 (headless Brave,
-offscreen, 1080p — a 118 МиБ stream; T14.3 keeps the same batching and disk
-staging, now in the content script with event-loop yields):
+1080p — a 118 МиБ stream, in the runner context; T14.3 keeps the same batching
+and disk staging, now in the content script with event-loop yields):
 
 - **Sample delivery is batched.** `setExtractionOptions` passes
   `nbSamples: BATCH_SAMPLES` (256). With mp4box's default
@@ -92,14 +92,14 @@ staging, now in the content script with event-loop yields):
   the payload lands on disk batch by batch. The OPFS writable materializes
   on `close` — at the end of each stream, not continuously.
 
-Measured with the batch: the offscreen heap stays at 8–28 МиБ across the
+Measured with the batch: the runner heap stays at 8–28 МиБ across the
 whole download (≤ 0.25× the stream), the live set under a network pause is
 8.8 МиБ, the peak is 53.3 МиБ (0.45× the finished file) at `mux`
 completion — moov assembly, the payload `close`/materialization and the
 copy into the final staged file are the bounded remainder. After completion
 the heap drops to ≈ 2.4 МиБ. The same run before the fix grew linearly to
 ≈ 1.9× the stream and peaked at ~403 МиБ (3.4× the file) on `stream_done`.
-The gate is peak < 2× the file, so the 2 ГиБ video limit keeps a comfortable
+The gate is peak < 2× the file, so the 2.5 GiB video limit keeps a comfortable
 margin.
 
 ## 3. Transport (`fetch-file.js`, executed in the content script)
@@ -130,7 +130,7 @@ is unchanged (`host_permissions` stays in the manifest as a safety net):
   VISIONOS answers 206 on any range, ANDROID answers **403 on repeated
   ranges** — accepted chunks are never requested again on success.
 - Hard cap `MAX_CHUNKS = 4096` per stream (≈ 4 GiB — a sanity fence, not a
-  real limit; covers the 2.5 GiB phase-15 cap with headroom).
+  real limit; covers the 2.5 GiB video cap with headroom).
 - Chunk-level failures retry inside `fetch-file.js`: up to **8 attempts** with
   capped exponential backoff (250 → 500 → 1000 ms, capped at 1000 ms) and a
   **15 s timeout** per request/body attempt, so a hanging request is aborted and
@@ -150,7 +150,7 @@ is unchanged (`host_permissions` stays in the manifest as a safety net):
 
 | Limit | Value | Enforcement |
 |---|---|---|
-| File size | 2 GiB (`MAX_VIDEO_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` (audio: 1 GiB, `MAX_AUDIO_BYTES`) |
+| File size | 2.5 GiB (`MAX_VIDEO_BYTES`) | checked before any byte is fetched (`TOO_BIG`); the picker also flags over-limit items `tooBig` (audio: 1.5 GiB, `MAX_AUDIO_BYTES`) |
 | Streams | video `video/mp4` `avc1`/`av01` ≤ 1080p + audio `mp4a` itag 140 | `picker.js`; no AAC → no split option |
 | Memory | chunk 1 MiB + batch ≤ 1 МБ | the whole file is never one `ArrayBuffer`/`Blob`; batches go through `STAGED_*` to the staged file (ADR-18); event loop yields after each chunk/batch; measured mid-job ≤ 0.25× the stream, peak 0.45× (T13.3, §2; same bounds in the page pipeline) |
 

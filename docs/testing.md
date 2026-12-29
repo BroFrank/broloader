@@ -1,6 +1,6 @@
 # Testing
 
-> **Status:** current (phase 14, T14.3, 2026-12-21). Code: `test/`, `tools/`,
+> **Status:** current (phase 16, T17.1, 2026-12-29). Code: `test/`, `tools/`,
 > `build.mjs`. The checklists are `AGENTS.md` §11–§12 (Russian); the code and
 > the runs are the source of truth.
 
@@ -10,15 +10,15 @@ test artifacts never go into git.
 
 ## 1. Unit tests — `npm test`
 
-`node --test` over `test/*.js` (33 files, 249 tests). No DOM, no browser:
+`node --test` over `test/*.js` (33 files, 278 tests). No DOM, no browser:
 pure logic and module boundaries. Coverage highlights:
 
 | Area | Tests |
 |---|---|
 | formats, picker, sizes, filenames, bytes | `formats`, `picker`, `mp3`, `filename`, `bytes`, `progress`, `mode` |
 | site registry and boundary | `sites` (no direct `sites/youtube/*` imports from the core, adapter contracts, match patterns vs manifest), `site-youtube`, `url`, `preferences` |
-| network layer | `innertube`, `fetch-file`, `media-source` (bridge: remote tab path, local fallback, cancel), `media-streams` (content registry), `base64`, `keep-alive`, `messaging`, `permissions` (+`-noapi`) |
-| jobs | `jobs` (states, retries, quality preservation), `jobs-queue` (FIFO policy, one running slot, tail limit — media flows through the fake tab's `MEDIA_*` handlers as in production) |
+| network layer | `innertube`, `fetch-file` (retries, timeout/abort, `noRange`, quality-neutral failures), `media-source` (compat bridge: remote tab path, local fallback, cancel), `media-relay`, `media-streams` (content registry), `base64`, `keep-alive`, `messaging`, `permissions` (+`-noapi`) |
+| jobs | `jobs` (states, retries, quality preservation, 2.5/1.5 GiB limits), `jobs-queue` (FIFO policy, one running slot, tail limit — media flows through the fake tab's handlers as in production) |
 | media | `mux` (mp4box fixtures), `mp3`, `staging` (OPFS write/read/cleanup on every outcome), `pipeline` (page-side runners over `STAGED_*`, cancel cleanup, event-loop yield) |
 | logging and locales | `log`, `log-noop` (alias parity), `locales` (ru/en parity, release filter) |
 | i18n and wallets | `i18n`, `wallets` (canonical addresses, QR SVG validity) |
@@ -46,7 +46,8 @@ keyDown → char → keyUp with an activated target.
 - **`tools/firefox-check.mjs`** — runs `dist/firefox` in Firefox (stable or
   ESR) through geckodriver with a throwaway profile and the temporary-addon
   mechanism (same as `web-ext run`). Opens the reference video, collects the
-  content-script marker, the controls block, the mode and the list items
+  content-script marker, the controls block, the mode, alignment deltas
+  (height/top/bottom/center against the action buttons) and the list items
   (the numbers come from the background, so this also covers the whole
   content → background → InnerTube chain), takes screenshots. `--job audio|
   video` runs a job to completion, verifies the file with `ffprobe` and its
@@ -68,10 +69,12 @@ keyDown → char → keyUp with an activated target.
 - **`tools/staging-check.mjs`** — the staging lifecycle in the real browsers
   (`--browser all|chromium|firefox`): a big video (staging grows during the
   fetch and empties after `done`), a cancel mid-download, a page reload mid-
-  download and a media error — on every outcome the staged file is gone and
-  nothing is left in the downloads list. The OPFS directory is read from a
-  context of the same extension origin (a popup tab in Chromium, `popup.html`
-  in Firefox). `node tools/staging-check.mjs`.
+  download, a media error and a synthetic 2.5 GiB `scale` stream through the
+  real `STAGED_*` → OPFS → `downloads.download` path (memory/blob URL/cleanup)
+  — on every outcome the staged file is gone and nothing is left in the
+  downloads list. The OPFS directory is read from a context of the same
+  extension origin (a popup tab in Chromium, `popup.html` in Firefox).
+  `node tools/staging-check.mjs`.
 - **`tools/opfs-spike.mjs`** — the T9.2 spike behind ADR-18: OPFS in the real
   contexts (offscreen + service worker on Chromium, extension page +
   background page on Firefox), a 120 MiB write in 1 MiB chunks with timing and
@@ -115,14 +118,17 @@ journal never having been built.
 
 The checklist every product change should walk through: cold load and SPA
 transitions; portal open/close (Esc, outside click); pick → download →
-progress → cancel → retry; the queue (a second pick waits its slot, starts
-after the first terminal, cancel of a waiting job leaves the running one
-alone); MP4 1080p and MP3 192 verified with `ffprobe`
-(±3 % of the labelled size); light/dark themes at 100 %/125 % scale; no-audio,
-live and private videos; reload during MP3 encoding; staging cleaned on every
-outcome (`tools/staging-check.mjs`); Firefox host permissions;
-diagnostics (`ui.anchor_missing`, popup probe, report without URLs with
-queries, tokens or titles).
+progress → cancel → retry, including a transient/timed-out chunk that retries
+without losing progress or quality; the queue (a second pick waits its slot,
+starts after the first terminal, cancel of a waiting job leaves the running one
+alone); MP4 1080p/720p and MP3 192/320 verified with `ffprobe` (±3 % of the
+labelled size, selected quality/bitrate unchanged); limits 2.5/1.5 GiB at the
+boundary and +1 byte; pill alignment height/top/bottom/center within ±1 px;
+light/dark themes at 100 %/125 % scale on 896–2560 px widths; no-audio, live
+and private videos; reload/SPA during MP3 encoding; staging cleaned on every
+outcome (`tools/staging-check.mjs`, including the 2.5 GiB scale run); Firefox
+host permissions; diagnostics (`ui.anchor_missing`, popup probe, report
+without URLs with queries, tokens or titles).
 
 ## 6. Artifacts
 

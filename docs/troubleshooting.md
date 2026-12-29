@@ -1,9 +1,9 @@
 # Troubleshooting
 
-> **Status:** current (phase 14, T14.1–T14.4, 2026-12-23). Facts from the
+> **Status:** current (phase 16, T17.1, 2026-12-29). Facts from the
 > original plan — its risk table and known defects (both sections removed) —
 > plus the operational pitfalls of `AGENTS.md` §13 and the browser quirks found
-> by the T14.1 spike and the T14.2/T14.3 live runs. The code is the source of
+> by the T14.1 spike and the T14.2–T16.1 live runs. The code is the source of
 > truth.
 
 ## 1. Symptom → cause → what to do
@@ -14,8 +14,9 @@
 | List not visible | `overflow: hidden auto` on `ytd-menu-renderer` | portal in `body`, `position: fixed` |
 | `adaptiveFormats` without `url` | SABR on the WEB client | InnerTube with `VISIONOS`/`IOS`/`ANDROID` |
 | `LOGIN_REQUIRED` | anti-bot on a client | the chain moves to the next client, then a clear error |
-| 403/410 on a media URL | expired `expire` signature | one re-resolve, then the error; ANDROID needs plain requests (no Range) — 403 on repeats |
+| 403/410 on a media URL | expired `expire` signature | one force re-resolve and continue the same selected option; if that format vanished — `NO_FORMATS`/`UNPLAYABLE`, never a lower-quality substitute; ANDROID needs plain requests (no Range) — 403 on repeats |
 | Transient 403 on a 1 MiB chunk | googlevideo anti-bot | the job retry usually passes; not a wiring failure |
+| One media chunk fails or hangs | googlevideo network flap or a request that never settles | `fetch-file.js` repeats only that chunk: 8 attempts, 15 s timeout per attempt, capped backoff (250→1000 ms); accepted chunks, progress and already downloaded streams stay; after the budget a clear `NETWORK`/`TIMEOUT` with `offset`/`end`/`attempt`/`phase`/`status`; selected height/bitrate/source are never downgraded |
 | `TypeError: Failed to fetch`, no status, in *all* contexts at once | googlevideo connection reset — a network-level flap (`net::ERR_CONNECTION_RESET`), not a context/CORS problem | the same battery fails from main/content/offscreen together and returns `206` when healthy; per-chunk 15 s timeout and 8-attempt capped backoff (T14.6); [`decisions.md`](decisions.md) ADR-19 |
 | 403 mid-stream on one range, a re-resolve does not help | googlevideo anti-bot on the range | one re-resolve, then a clear error; ADR-19 |
 | Plain GET without Range → `403` (every Firefox context), Range GET → `206` | googlevideo refuses no-Range on these URLs | the ANDROID muxed top-up ("no Range") is unverified against a real muxed URL — VISIONOS/JAW returned `muxed: []`; re-check when one appears |
@@ -24,7 +25,6 @@
 | Pill stays «В очереди», the queue never drains | a zombie job holds the only slot — its pipeline died with the previous page | the watch retires it as `INTERRUPTED` after 60 s of silence (`job.zombie`) and drains the queue; cancelling a zombie frees the slot |
 | Orphans in the OPFS staging directory | removing the staged file failed (cancel, SW sleep, disk error) | `pruneStaleStaging` at background start; `staging.drop_failed` in the journal |
 | `staging.cancel_remove_failed` on every cancel | `removeEntry` race: the staged handle has an in-flight modification (§2) | orphans are pruned at background start; serialize the removal per job |
-| «задача уже выполняется», terminal `job.error` UNKNOWN after a fallback | the offscreen `tasks` map still held the previous task during legacy `job.fallback` | obsolete: automatic quality fallback removed in T14.6; media now runs in the page pipeline |
 | Firefox download: `Access denied for URL blob:https://www.youtube.com/…` | the downloads API cannot read a page-origin blob | save through the extension-origin OPFS blob (ADR-19), not a page blob |
 | Firefox OPFS `QuotaExceededError` at ~1,67 GB | the quota is disk-derived: the test profile sat on tmpfs (1,56 GiB); on a real disk it is 10 GiB | real disk for FF profiles (`BROLOADER_TMP`); `persist()` hangs in Firefox and changes nothing |
 | Firefox RSS grows to ~1–1.5× the file while staging 2.5 GiB | `STAGED_WRITE` structured-clone IPC buffers wait for GC; without the 32 MiB flush the OPFS writable itself kept the stream (~10 GiB) | `staging.js` flushes every 32 MiB; Firefox sends binary 1 MiB chunks (Chrome base64); RSS drops back to baseline after GC — not a leak |
@@ -70,22 +70,7 @@
 - **Status:** the title part deferred by the user on 2026-12-12; the fix
   is a separate short session.
 
-### Offscreen `tasks`-map collision on fallback (found by spike T14.1; obsolete after T14.3)
-
-- **Symptom:** after a `job.fallback` (the reproduction walked 720p→480p→360p),
-  the job dies with `job.error` UNKNOWN «задача уже выполняется» (~187 MiB in,
-  after 187,517,849 B were already staged).
-- **Mechanism:** `src/offscreen/offscreen.js` `startTask` threw when
-  `tasks.has(jobId)`; the fallback task started while the previous task's entry
-  was still in the map (its promise had not settled), so the *fallback* was
-  rejected — a terminal job error, not a failed fallback.
-- **Status:** with T14.3 offscreen no longer runs media tasks; the page
-  pipeline (`content/pipeline.js`) deletes its job entry in `finally` before
-  sending `PIPELINE_FAILED`, so a retry/fallback cannot collide with the
-  finished run. `job.fallback`/`pickLowerVideoOption` were removed in T14.6:
-  a stream failure never downgrades quality silently.
-
-### `staging.cancel_remove_failed` on every cancel/fallback (found by spike T14.1, 2026-12-19)
+### `staging.cancel_remove_failed` on every cancel (found by spike T14.1, 2026-12-19)
 
 - **Symptom:** `staging: remove: Failed to execute 'removeEntry' on
   'FileSystemDirectoryHandle': An attempt was made to modify an object where
@@ -105,7 +90,7 @@
 | 2 | `n`-throttling on mobile clients | medium | slow | speed detection, client switch, re-resolve |
 | 3 | `ytd-menu-renderer` markup changes (A/B) | medium | no controls | dynamic anchor + fallbacks, contract test (`tools/measure-dom.js`, matrix), silent exit + `ui.anchor_missing` |
 | 4 | Service worker sleeps mid-job | high | lost progress | page pipeline (content script) plus staged host (Chrome offscreen / Firefox background page), state in `storage.session`, restore on remount |
-| 5 | Memory on long 1080p mux | medium | tab crash | 1 MiB chunks written straight to the staged file (ADR-18), 2 GiB video / 1 GiB audio cap, clear error instead of silent quality downgrade |
+| 5 | Memory on long 1080p mux | medium | tab crash | 1 MiB chunks written straight to the staged file (ADR-18), 2.5 GiB video / 1.5 GiB audio cap, clear error instead of silent quality downgrade |
 | 6 | A/V drift after mux | low | bad file | faststart, `ffprobe` check, `timescale` handling, no automatic quality downgrade |
 | 7 | CORS/403 on googlevideo | medium | no download | fetch from the page origin (content script, ADR-19), `host_permissions` as safety net, retries with backoff |
 | 8 | Firefox host permissions not granted | medium | empty UI | `permissions.request` on click + explanation in popup and controls |
@@ -114,10 +99,17 @@
 
 ## 4. Operational notes
 
-- **2 GiB video / 1 GiB audio cap** — over-limit items are listed with a note
-  naming their limit and fail with a clear error (`TOO_BIG`, per kind); MP3
-  over 2 h fails with `TOO_LONG`. The limits are checked in the picker, not by
-  the download.
+- **2.5 GiB video / 1.5 GiB audio cap** — over-limit items are listed with a
+  note naming their limit («больше 2,5 ГБ» / «больше 1,5 ГБ») and fail with a
+  clear per-kind error (`TOO_BIG`); MP3 over 2 h fails with `TOO_LONG`. The
+  limits are checked before the first byte is fetched and in the picker, not
+  after the download.
+- **Chunk resilience and quality** — a failed or hanging chunk repeats only
+  itself (8 attempts, 15 s timeout, capped backoff); accepted chunks, progress
+  and already downloaded streams stay. On exhaustion the error carries
+  `offset`/`end`/`attempt`/`phase`/`status`. Selected video height and MP3
+  bitrate/source are never changed automatically; `FORBIDDEN` (403/410) does
+  one force re-resolve of the same option.
 - **Staging on disk (OPFS)** — the result is written to a staged file chunk by
   chunk (`src/background/staging.js`, ADR-18), so neither the muxer nor the MP3
   encoder ever holds the whole file in memory. `finish({ mimeType })` wraps it
@@ -127,8 +119,8 @@
   shows ~1,56 GiB (the T9.2 number, an artifact), on a real disk 10 GiB — and
   2,6 GiB were written there cleanly; Brave's `estimate()` (2 GiB)
   under-reports as well (2,5 GiB wrote fine). `persist()` hangs in Firefox —
-  moot on disk. Test FF profiles on a real disk (`BROLOADER_TMP`); the
-  phase-15 caps (2,5 GiB video / 1,5 GiB audio) fit.
+  moot on disk. Test FF profiles on a real disk (`BROLOADER_TMP`); the current
+  caps (2.5 GiB video / 1.5 GiB audio) fit.
 - **Permissions** — the tab fetches googlevideo from the page origin (ADR-19,
   T14.2), and `host_permissions` stays in the manifest as a safety net, so a
   denied host permission still matters for the fallback paths; the controls

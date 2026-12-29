@@ -1,6 +1,6 @@
 # MP3 — Transcode Pipeline
 
-> **Status:** current (phase 14, T14.3, 2026-12-21; formerly phase 9, T9.5).
+> **Status:** current (phase 16, T17.1, 2026-12-29; formerly phase 14 T14.3 and phase 9 T9.5).
 > Code:
 > [`src/background/mp3.js`](../../src/background/mp3.js) (pipeline; pure
 > helpers `floatTo16`, `resampleChannel`, `getStereoChannels`, `encodeMp3` are
@@ -71,7 +71,9 @@ lamejs encode → staged file on disk. No ffmpeg anywhere.
 
    The staged file is opened **after** decoding: while the source is being
    fetched and decoded there is nothing on disk yet, so an abort on those
-   stages leaves no orphan.
+   stages leaves no orphan. `staging.js` flushes the OPFS writable every
+   32 MiB (T14.4) so the Firefox save host does not accumulate the stream in
+   memory; Firefox sends binary 1 MiB chunks, Chrome base64.
 
 The one thing that still lives in memory is the **source**: `decodeAudioData`
 needs the whole `ArrayBuffer` (`collectSource`), and the decoded PCM is
@@ -88,7 +90,7 @@ deliberately stops at 95). `jobs.js` saves the `blobUrl` from
 | Limit | Value | Why / where |
 |---|---|---|
 | Duration | **2 h** (`MAX_MP3_DURATION_SEC`) | the *source* lives in page memory: stereo Float32 44,1 кГц ≈ 0.34 МБ/s → ≈ 2.5 ГБ peak; longer exhausts the tab (log analysis 10.12). The output does not add to that (T9.5 — frames go to disk). Enforced twice: `startJob` refuses (`TOO_LONG`) and `runMp3` re-checks as a second gate |
-| File size | 1 GiB (`MAX_AUDIO_BYTES`) | its own audio limit (video: 2 GiB); MP3 items are flagged `tooBig` when over |
+| File size | 1.5 GiB (`MAX_AUDIO_BYTES`) | its own audio limit (video: 2.5 GiB); MP3 items are flagged `tooBig` when over and annotated «больше 1,5 ГБ» |
 | Concurrent jobs | 1 | `MAX_RUNNING_JOBS`, shared with video; the rest queue FIFO (`src/background/queue.js`) |
 | Memory | batch ≤ 1 МиБ кадров | the whole MP3 is never one `ArrayBuffer`/`Blob` (ADR-18) |
 
@@ -116,6 +118,7 @@ item; the list runs high→low). Downloaded sizes are checked against the label
 | Case | Behaviour |
 |---|---|
 | No audio stream at all | audio list empty → control `unavailable` ("no audio in this video") |
+| Chunk timeout or network failure | retried in `fetch-file.js` (8 attempts, 15 s timeout per attempt, capped backoff; only the current chunk); selected MP3 bitrate and audio source are unchanged, and exhaustion surfaces `NETWORK`/`TIMEOUT` with details |
 | Mono source | duplicated to stereo, tested (`test/mp3.test.js`) |
 | 48 кГц Opus source | linear resample to 44,1 кГц, tested |
 | Very short video | short buffers handled (empty channel data → `NO_AUDIO`), tested |

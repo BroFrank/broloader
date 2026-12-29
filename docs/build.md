@@ -1,6 +1,6 @@
 # Build
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `build.mjs`,
+> **Status:** current (phase 16, T17.1, 2026-12-29). Code: `build.mjs`,
 > `manifests/`, `tools/make-icons.mjs`, `tools/make-qr.mjs`, `tools/package.mjs`,
 > `tools/release.mjs`. The rules are `AGENTS.md` §2–§3; the code is the source
 > of truth.
@@ -44,7 +44,8 @@ least one background kind must exist, and every file the manifest references
 (icons, popup, background, content scripts) must exist in `dist/` — missing
 files would only surface at extension load time.
 
-Permissions: `storage`, `downloads`, `clipboardWrite`; host permissions
+Permissions: `storage`, `downloads`, `clipboardWrite`; Chrome adds `offscreen`
+(save bridge), Firefox adds `alarms` (keep-alive). Host permissions
 `*://*.youtube.com/*`, `*://*.googlevideo.com/*`; CSP `script-src 'self'`.
 No `cookies`, no `<all_urls>`, no remote code (`AGENTS.md` §5).
 

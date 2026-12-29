@@ -1,8 +1,8 @@
 # Adding a Site
 
 > **Status:** contract reference for the multi-site refactor (phase 2, T2.6;
-> refreshed in phase 13, T13.1, and phase 14, T14.2–T14.3 — media transport
-> and page-side pipeline).
+> refreshed in phase 13, T13.1, phase 14, T14.2–T14.3 — media transport and
+> page-side pipeline — and phase 16, T17.1).
 > English on purpose — all `docs/` are English. Detailed YouTube facts live in
 > `docs/sites/youtube.md`.
 
@@ -64,7 +64,7 @@ YouTube's contract (T2.2):
 | `resolvePlayer(videoId, { force, tabId })` | Resolve the player/formats (YouTube: InnerTube chain, via content script or cache) |
 | `buildFormatOptions(player)` | Downloadable options: `{ video: [...], audio: [...] }` sorted high quality first |
 | `findOption(options, id)` | Option lookup by id |
-| `isTooBig(bytes, kind)` | File-size limit gate: video 2 GiB, audio 1 GiB on YouTube |
+| `isTooBig(bytes, kind)` | File-size limit gate: video 2.5 GiB, audio 1.5 GiB on YouTube |
 | `isMp3TooLong(durationSec)` | MP3 duration limit gate (2 h) |
 | `describeFormats(player)` | Human-readable format summary (logs/report) |
 | `publicOptions(options)` | Strip media URLs before options go to a content script |

@@ -1,6 +1,6 @@
 # Logging (dev-only journal)
 
-> **Status:** current (phase 14, T14.3, 2026-12-21). Code: `src/diagnostics/`,
+> **Status:** current (phase 16, T17.1, 2026-12-29). Code: `src/diagnostics/`,
 > facades `src/shared/log.js` and `src/background/log-store.js`; tests
 > `test/log.test.js`, `test/log-noop.test.js`, `test/locales.test.js`. The
 > Russian summary is `AGENTS.md` §10.1; the code is the source of truth.

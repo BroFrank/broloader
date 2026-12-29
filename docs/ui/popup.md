@@ -1,6 +1,6 @@
 # Popup
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `src/popup/`
+> **Status:** current (phase 16, T17.1, 2026-12-29; limits T15.2). Code: `src/popup/`
 > (`popup.html`, `popup.js` release entry, `popup-dev.js` dev entry,
 > `donate.js`, `diagnostics.js`, `popup.css`). The Russian summary is the
 > popup block of `TASKS.md` phase 3; the code is the source of truth.
@@ -50,8 +50,9 @@ language only (`getUiLanguage()`), rendered once at open.
   entry.
 - The fallback section appears only on a supported page with a media id. The
   two native `<select>`s are filled from `GET_FORMATS` (background), options
-  are `<label> · size`; over-limit options are visible but disabled with a
-  note. Choosing an option sends `START_JOB` (with `siteId`) and starts the
+  are `<label> · size`; over-limit options are visible but disabled with their
+  own note («больше 2,5 ГБ» / «больше 1,5 ГБ», or «длиннее 2 ч» for MP3).
+  Choosing an option sends `START_JOB` (with `siteId`) and starts the
   download; `JOB_PROGRESS` messages update the `role="status"` line while the
   popup is open (progress → «Готово» / error / «Отменено»). `GET_JOBS` restores
   an in-flight job when the popup is reopened.

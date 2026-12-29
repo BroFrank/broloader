@@ -1,8 +1,9 @@
 # YouTube Content Controls
 
-> **Status:** current (phase 13, T13.1, 2026-12-18). Code: `src/sites/youtube/content/`
-> (`injector.js`, `controls.js`, `portal.js`, `style.css`). The condensed Russian
-> version is `AGENTS.md` §6–§7; the code is the source of truth.
+> **Status:** current (phase 16, T17.1, 2026-12-29; limits T15.2, alignment T16.1).
+> Code: `src/sites/youtube/content/` (`injector.js`, `controls.js`, `portal.js`,
+> `style.css`). The condensed Russian version is `AGENTS.md` §6–§7; the code is
+> the source of truth.
 
 Two combobox pills (video and audio) are injected into the YouTube watch-page
 action row. Picking an option starts the download immediately; the pill then
@@ -53,8 +54,12 @@ rounds to 0.5 px, clamps to 28–48 px (default 36) and writes
 so the pills match the action buttons of the current YouTube UI (40 px at the
 time of writing, was 36). It is called from `recalculateModeForBlock()` and
 after a remount, so it stays correct across SPA navigations and zoom changes.
-Contract: `|likeHeight − pillHeight| ≤ 1`, plus top/bottom/center deltas ≤ 1 px
-(`tools/measure-dom.js`).
+Vertical alignment is measured against the same action button: the block uses
+`align-self: flex-start` so it is not stretched to the 48 px flex line (the
+like buttons keep their 8 px `margin-bottom`) and sits on the same top edge.
+Contract: `|likeHeight − pillHeight| ≤ 1`, plus `|likeTop − pillTop| ≤ 1`,
+`|likeBottom − pillBottom| ≤ 1` and `|likeCenter − pillCenter| ≤ 1`
+(`tools/measure-dom.js`, T16.1).
 
 ## 3. Layout modes — measured with slack and hysteresis
 
@@ -126,10 +131,11 @@ Items (both lists, highest quality first):
   the UI never sorts).
 
 The selected item is marked `✓` with `aria-selected="true"`. Over-limit items
-are shown, not hidden, and annotated with their own limit — «больше 2 ГБ»
-(`itemTooBigVideo`) or «больше 1 ГБ» (`itemTooBigAudio`) for `tooBig`, «длиннее
+are shown, not hidden, and annotated with their own limit — «больше 2,5 ГБ»
+(`itemTooBigVideo`) or «больше 1,5 ГБ» (`itemTooBigAudio`) for `tooBig`, «длиннее
 2 ч» (`itemTooLong`) for MP3 — and get a clear error from the background on
-click (`errorKeyFor(code, kind)` names the limit of that kind). The default
+click (`errorKeyFor(code, kind)` names the limit of that kind:
+«файл больше 2,5 ГБ» / «файл больше 1,5 ГБ»). The default
 selection is the last remembered choice (internal preference,
 `src/sites/youtube/preferences.js` — `lastVideo`/`lastAudio` in
 `storage.local`, not a user setting), falling back to the first non-blocked

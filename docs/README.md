@@ -1,6 +1,6 @@
 # BroLoader Documentation
 
-> **Status:** current (phase 14, T14.3, 2026-12-21). This page is the index:
+> **Status:** current (phase 16, T17.1, 2026-12-29). This page is the index:
 > repository layout, the document list and the reading order. All documents
 > including `docs/releases/` exist.
 
@@ -31,8 +31,8 @@ src/
                  index-dev.js (dev, + журнал); jobs (состояния задач), queue
                  (FIFO: один слот, хвост ожидающих), staging (OPFS, ADR-18),
                  stage-host (STAGED_* мост), download, mux/mp3 (раннеры для
-                 page-пайплайна), keep-alive; sites.js — реестр фоновых
-                 адаптеров
+                 page-пайплайна), media-source (совместимый MEDIA_* мост),
+                 keep-alive; sites.js — реестр фоновых адаптеров
   content/       content script entry (mounts the site content adapter);
                  sites.js — реестр контентных адаптеров
   diagnostics/   dev journal (T4.1): public API (index.js), ring-buffer store,
@@ -48,7 +48,7 @@ src/
     index.js     site registry: metadata + pure functions (popup source)
     youtube/     site-specific code:
       background.js  background adapter: resolvePlayer/format options/limits/filename tokens
-      content.js     content adapter: init/handleMessage (PLAYER_FETCH, CONTENT_PING)/cleanup
+      content.js     content adapter: init/handleMessage (PLAYER_FETCH, PIPELINE_*, MEDIA_*, CONTENT_PING)/cleanup
       background/    api, formats, picker
       content/       injector, controls, portal, media-streams, pipeline, style.css
       innertube.js   InnerTube client (shared between content and background)

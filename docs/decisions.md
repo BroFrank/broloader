@@ -1,12 +1,13 @@
 # Decisions (ADRs)
 
-> **Status:** current (phase 14, T14.3, 2026-12-21). ADR-1…ADR-9 are carried
+> **Status:** current (phase 16, T17.1, 2026-12-29). ADR-1…ADR-9 are carried
 > over from the original plan (its architecture section, removed; updated where
 > later work superseded details);
 > ADR-10…ADR-17 record the decisions made in the multi-site refactor, in the
 > order they appear below; ADR-18 records the phase-9 decision on disk
 > staging; ADR-19 records the phase-14 decision on the page-side media
-> pipeline and the save bridge. Each entry links to the code that implements it.
+> pipeline and the save bridge, with the T14.4–T14.6, T15.1 and T16.1
+> follow-ups. Each entry links to the code that implements it.
 
 Format: context → decision → consequences. "Supersedes" notes what changed a
 later decision. The hard invariants these decisions produce live in
@@ -59,10 +60,11 @@ Code: [`tools/make-icons.mjs`](../tools/make-icons.mjs),
 (SABR) — parsing the page is pointless. Direct links come from InnerTube; the
 chain is `VISIONOS → IOS → ANDROID`, the first success is cached 10 min in
 `storage.session`. `VISIONOS` needs `visitorData` (from `ytcfg`, no cookies);
-`ANDROID` answers 403 on repeated requests, so it is the last resort. Media
-requests are made from the extension context (host permissions remove CORS).
-Note: the original plan's wording was "`ANDROID`→`IOS`"; the chain and its
-order were revised during implementation and live-verification.
+`ANDROID` answers 403 on repeated requests, so it is the last resort. The
+InnerTube chain and the media fetches run in the page context (content script,
+ADR-19); `host_permissions` stay in the manifest as a safety net. Note: the
+original plan's wording was "`ANDROID`→`IOS`"; the chain and its order were
+revised during implementation and live-verification.
 
 Code: [`src/sites/youtube/innertube.js`](../src/sites/youtube/innertube.js),
 [`src/sites/youtube/background/api.js`](../src/sites/youtube/background/api.js).
@@ -72,9 +74,9 @@ Code: [`src/sites/youtube/innertube.js`](../src/sites/youtube/innertube.js),
 H.264 + AAC streams concatenate into a valid MP4 without transcoding —
 1080p at a sane package size. mp4box.js (~1 MB local vendor) writes a
 faststart `moov`; Range chunks of 1 MiB keep memory under control and go
-straight to the staged file (ADR-18); 2 GiB video file limit. Muxed itag 18
-(360p) is a normal list option, not a silent fallback: failure never downgrades
-quality (T14.6).
+straight to the staged file (ADR-18); 2.5 GiB video file limit (raised in
+T15.1). Muxed itag 18 (360p) is a normal list option, not a silent fallback:
+failure never downgrades quality (T14.6).
 Since T14.3 the mux runs in the **content script page context** (ADR-19): the
 batches go through the `STAGED_*` bridge to the extension-context staged file;
 the event loop yields after each chunk and batch.
@@ -94,7 +96,9 @@ wasm/CSP.
 Since T14.3 the work runs in the content script page context (ADR-19), yielding
 between frame batches and every 200 blocks — not in offscreen (Chrome keeps it
 only as the staged save bridge) and not in the background page. Limits: 2 h
-(decodeAudioData memory), `TOO_LONG` check before fetching.
+(decodeAudioData memory), 1.5 GiB output (`MAX_AUDIO_BYTES`, T15.1);
+`TOO_LONG`/`TOO_BIG` checks before fetching. A failed chunk never changes the
+selected MP3 bitrate or audio source (T14.6).
 
 Code: [`src/background/mp3.js`](../src/background/mp3.js),
 [`src/sites/youtube/content/pipeline.js`](../src/sites/youtube/content/pipeline.js),
@@ -111,9 +115,10 @@ Code: [`src/background/download.js`](../src/background/download.js).
 
 ### ADR-18 (phase 9). Intermediate files go to OPFS, not memory
 
-The video pipeline holds the whole file in memory (1 MiB chunk `parts` plus
-mp4box batches), and the raised limits (video 2 GiB, audio 1 GiB, phase 10)
-leave no room for that. The T9.2 spike verified OPFS in the real contexts of
+The video pipeline held the whole file in memory (1 MiB chunk `parts` plus
+mp4box batches), and the raised limits at the time (video 2 GiB, audio 1 GiB,
+phase 10; since raised to 2.5/1.5 GiB in T15.1) left no room for that. The
+T9.2 spike verified OPFS in the real contexts of
 both target browsers — Brave 159, Chromium 159, Firefox 162, Firefox ESR
 153.9 — writing a 120 MiB file in 1 MiB chunks with marker bytes, reading it
 back, streaming it through a `blob:` URL, downloading it and deleting it:
@@ -147,11 +152,12 @@ are on staging — video in T9.4, MP3 in T9.5 (the decoded source is the one
 buffer that stays in memory there: `decodeAudioData` needs the whole file).
 Staged files survive service-worker sleep, so orphans are a real leak — the
 startup sweep and per-outcome cleanup are mandatory. Quotas are
-environment-dependent
-(measured on this machine: Brave 2 GiB, Chromium ~10 GiB, Firefox ~1.6 GiB);
-on some machines they sit below the 2 GiB video cap, so `QuotaExceededError`
-and OPFS failures must surface as clear job errors (T9.3) rather than a
-silent fallback. No second backend: OPFS was present in both browsers.
+environment-dependent; the early numbers (Brave `estimate()` 2 GiB, Chromium
+~10 GiB, Firefox ~1.6 GiB on a tmpfs profile) were under-reports or artifacts
+— ADR-19 measured 2.5 GiB written cleanly in both browsers, and Firefox on a
+real disk reports a 10 GiB quota. `QuotaExceededError` and OPFS failures must
+still surface as clear job errors (T9.3) rather than a silent fallback. No
+second backend: OPFS was present in both browsers.
 
 Code: [`tools/opfs-spike.mjs`](../tools/opfs-spike.mjs) (the spike, T9.2);
 implementation — T9.3–T9.6.
@@ -206,8 +212,11 @@ Decision:
 
 1. Media transport, the mux and the MP3 pipeline run in the content script
    (page origin); the offscreen document makes no media requests. InnerTube
-   resolution stays in the background (single source of truth, `AGENTS.md` §5.9);
-   the content script receives resolved URLs from it.
+   resolution is owned by the background adapter (single source of truth,
+   `AGENTS.md` §5.9), which asks the page via `PLAYER_FETCH` because the same
+   request from the extension origin is rejected; the content script runs the
+   client chain and returns the player, and the background caches it and picks
+   the format.
 2. Saving: the content script streams finished chunks (mux batches / MP3 frames)
    by message to the background; the staged OPFS file and its `blob:` URL are
    made as in ADR-18 — in the context that has both OPFS writes and
@@ -240,14 +249,14 @@ Consequences:
   could not be tested against a real muxed URL: VISIONOS and JAW returned
   `muxed: []` in both browsers (`topup_empty` twice). Re-check when a muxed URL
   is available.
-- Spike-found defects: the offscreen `tasks`-map collision on fallback is
-  obsolete since T14.3 (offscreen no longer runs tasks; the page pipeline
-  deletes its map entry before the terminal message, and T14.6 removed the
-  quality fallback entirely); the retry budget was raised to 8 attempts with a
-  15 s per-attempt timeout and capped backoff in T14.6;
-  `staging.cancel_remove_failed` on every cancel/fallback (a `removeEntry`
-  race) remains covered by orphan pruning and is handled separately from the
-  chunk resilience task.
+- Spike-found defects: the offscreen `tasks`-map collision on the old automatic
+  downgrade path is obsolete since T14.3 (offscreen no longer runs tasks; the
+  page pipeline deletes its map entry before the terminal message, and T14.6
+  removed automatic quality downgrade entirely); the retry budget was raised
+  to 8 attempts with a 15 s per-attempt timeout and capped backoff in T14.6;
+  `staging.cancel_remove_failed` on every cancel (a `removeEntry` race) remains
+  covered by orphan pruning and is handled separately from the chunk
+  resilience task.
 - The Chromium UUID-filename defect (troubleshooting §2) reconfirmed on a Brave
   production job; the extension survived via the MIME wrapper.
 
@@ -272,8 +281,8 @@ Implementation (T14.3, 2026-12-21):
   stays for that bridge; artifact size is ~1.88 MiB.
 - Without a tab id and without the offscreen API (Node harnesses), `produce`
   falls back to the same runners locally. The pipeline map deletes a job's
-  entry before sending the terminal message, so a retry/fallback cannot collide
-  with the finished run. Tests: `test/pipeline.test.js` (bridge, staged fetch,
+  entry before sending the terminal message, so a retry cannot collide with
+  the finished run. Tests: `test/pipeline.test.js` (bridge, staged fetch,
   cancel cleanup, event-loop yield), full suite 249/249; live Brave and
   Firefox: MP4 1080p with H.264 + AAC, faststart, MP3 128/192/320, sizes
   within ±3 % of labels.
@@ -342,6 +351,28 @@ Implementation (T14.5, 2026-12-24):
   `test/jobs.test.js` (processing transitions, `saving` survives tab close),
   `test/messaging.test.js` (tab cache invalidation on `onRemoved`).
 
+Implementation (T14.6, 2026-12-24; limits T15.1, T15.2; alignment T16.1):
+
+- Chunk resilience: `shared/fetch-file.js` repeats only the current Range
+  chunk (or the pre-first-byte part of a `noRange` whole request) up to 8
+  attempts, with a 15 s timeout per request/body attempt and capped backoff
+  (250 → 500 → 1000 ms, cap 1000 ms). Accepted chunks, progress and already
+  downloaded streams stay; exhaustion surfaces `NETWORK`/`TIMEOUT` with
+  `offset`/`end`/`attempt`/`phase`/`status`/`errorName`. `403`/`410` still
+  yields `FORBIDDEN` immediately.
+- No automatic quality loss: automatic video downgrade was removed. Exhausted
+  chunk retries end the job with a clear error; `FORBIDDEN`
+  triggers one `retryPlan` force re-resolve and continues the same selected
+  option, while a vanished format yields `NO_FORMATS`/`UNPLAYABLE`; the chosen
+  video height and MP3 bitrate/source are never substituted.
+- Limits raised in T15.1: video 2.5 GiB, audio 1.5 GiB, MP3 duration stays
+  2 h; T15.2 updated the controls/popup notes and `TOO_BIG` messages
+  («больше 2,5 ГБ» / «больше 1,5 ГБ»; error «файл больше 2,5 ГБ» / «файл
+  больше 1,5 ГБ»).
+- T16.1 aligned the pills with the YouTube action buttons vertically
+  (`#broloader-actions { align-self: flex-start }`); the DOM contract checks
+  height, top, bottom and center within ±1 px in Brave and Firefox.
+
 Evidence for the phase-14 decision: `dist/screenshots/page-fetch-spike-{brave,firefox-overlay}.png`
 and the spike's JSON reports (statuses, times, sizes per probe; not committed).
 
@@ -368,7 +399,9 @@ queries**: free space fluctuates (298–394 px on the same video), so the code
 applies a mode, measures `scrollWidth`, and steps down; 12 px slack counted
 with `margin-right`, because `flex-wrap` would wrap the whole action row.
 Pill height is synchronized with the YouTube action buttons by measurement
-(`syncPillHeight`, `--broloader-pill-height`, T2.7). Selecting an item starts
+(`syncPillHeight`, `--broloader-pill-height`, T2.7); vertical alignment uses
+`align-self: flex-start` on `#broloader-actions` and the DOM contract checks
+height/top/bottom/center within ±1 px (T16.1). Selecting an item starts
 the download immediately — there is no separate "Download" button.
 
 Code: [`src/sites/youtube/content/controls.js`](../src/sites/youtube/content/controls.js),
