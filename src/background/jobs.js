@@ -116,7 +116,7 @@ function sendMessageSafe(message) {
 }
 
 function snapshot(job) {
-  return {
+  const out = {
     id: job.id,
     siteId: job.siteId ?? DEFAULT_SITE_ID,
     videoId: job.videoId,
@@ -140,6 +140,10 @@ function snapshot(job) {
     // (prune, T9.6) знала, какие файлы принадлежат живым задачам.
     stagingKey: job.stagingKey ?? null,
   };
+  // Один force-резолв после FORBIDDEN — тоже часть состояния: после сна SW
+  // повтор не должен выдавать второй шанс сверх лимита.
+  if (job.forbiddenRetried) out.forbiddenRetried = true;
+  return out;
 }
 
 // В журнал не попадают ссылки: только itag, кодек и размеры.
@@ -833,7 +837,9 @@ async function runJob(job, option) {
     try {
       output = await produceOption(job, currentOption);
     } catch (error) {
-      if (controller.signal.aborted || error?.code !== ERROR_CODES.FORBIDDEN) throw error;
+      if (controller.signal.aborted || error?.code !== ERROR_CODES.FORBIDDEN
+        || job.forbiddenRetried) throw error;
+      job.forbiddenRetried = true;
       // Ссылка googlevideo истекла: один force-резолв и продолжение того же
       // выбранного пункта (AGENTS.md §8.3). Сетевой сбой/таймаут сюда не
       // попадает: его уже отыграли повторы чанка, а качество не снижается.
@@ -1354,6 +1360,14 @@ export async function handlePipelineFailed(payload) {
   // Провал опоздал до терминала этой страницы (зомби снят сторожем, отмена,
   // очередь) — состояние не трогаем (T11.4).
   if (job && RUNNING_STATES.has(job.state)) {
+    // После сна SW pendingTasks пуст: провал приходит напрямую сюда, поэтому
+    // FORBIDDEN здесь тоже обязан дать один force-резолв и повторить тот же
+    // формат (AGENTS.md §8.3), как в runJob. Иначе 403 после пробуждения
+    // фона валил бы задачу, хотя до сна она шла нормально.
+    if (error?.code === ERROR_CODES.FORBIDDEN && !job.forbiddenRetried) {
+      void retryPipelineForbidden(job, error);
+      return { retried: true };
+    }
     logErrorFrom('job', 'error', error, {
       jobId: job.id,
       kind: job.kind,
@@ -1377,6 +1391,53 @@ export async function handlePipelineFailed(payload) {
     return { ignored: false };
   }
   return { ignored: true };
+}
+
+// Продолжение задачи после FORBIDDEN, пришедшего уже после сна SW: старый
+// промис runJob потерян вместе с pendingTasks, поэтому свежий плеер и запуск
+// раннера делает этот восстановленный путь. Ошибка повтора терминальна и
+// чистит временные файлы/URL так же, как handlePipelineFailed.
+async function retryPipelineForbidden(job, error) {
+  job.forbiddenRetried = true;
+  job.controller = new AbortController();
+  logWarn('job', 'retry', {
+    jobId: job.id,
+    kind: job.kind,
+    stage: job.stage,
+    attempt: 0,
+    code: error.code,
+    progress: Math.round(job.progress ?? 0),
+    option: { id: job.optionId, label: job.label },
+  });
+  try {
+    const option = await retryPlan(job);
+    if (jobs.get(job.id) !== job || !RUNNING_STATES.has(job.state)) return;
+    logInfo('job', 'retry_plan', { jobId: job.id, option: optionLog(option) });
+    await dropJobStaged(job);
+    if (jobs.get(job.id) !== job || !RUNNING_STATES.has(job.state)) return;
+    updateJob(job, { state: 'downloading', progress: Math.max(1, job.progress ?? 0) });
+    await runJob(job, option);
+  } catch (retryError) {
+    if (jobs.get(job.id) !== job || !RUNNING_STATES.has(job.state)) return;
+    logErrorFrom('job', 'error', retryError, {
+      jobId: job.id,
+      kind: job.kind,
+      videoId: job.videoId,
+      optionId: job.optionId,
+      stage: job.stage ?? null,
+      progress: Math.round(job.progress ?? 0),
+      via: 'pipeline',
+    });
+    updateJob(job, { state: 'error', error: toErrorPayload(retryError) });
+    revokeBlob(job);
+    job.controller = null;
+    job.downloadId = null;
+    await dropJobStaged(job);
+    void flushSave();
+    scheduleOffscreenClose();
+    setTimeout(() => jobs.delete(job.id), TERMINAL_KEEP_MS);
+    pumpQueue();
+  }
 }
 
 // Совместимость со старыми именами обработчиков (юнит-тесты T9.6/T11.4

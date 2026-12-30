@@ -57,6 +57,17 @@ export const MESSAGE = Object.freeze({
   REQUEST_PERMISSIONS: 'request_permissions',
 });
 
+// Типы staged-моста: в Chrome их обрабатывает offscreen напрямую (SW может
+// спать), в Firefox — фоновая страница.
+export const STAGED_MESSAGE_TYPES = Object.freeze(new Set([
+  MESSAGE.STAGED_OPEN,
+  MESSAGE.STAGED_WRITE,
+  MESSAGE.STAGED_FINISH,
+  MESSAGE.STAGED_COPY,
+  MESSAGE.STAGED_CANCEL,
+  MESSAGE.STAGED_RELEASE,
+]));
+
 // Ключи storage.local. Ключи журнала (log:head, log:chunk:, log:errors) и флаг
 // подробного журнала (debug) — в diagnostics/constants.js (T4.1).
 export const STORAGE_KEYS = Object.freeze({

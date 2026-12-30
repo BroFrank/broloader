@@ -5,7 +5,7 @@
 // onSuspend/onInstalled/onStartup живёт только в dev-ветке: в release-
 // сборке журнала нет (AGENTS.md §10.1), и log-ключи в storage.local
 // пишет только dev.
-import { MESSAGE } from '../shared/constants.js';
+import { MESSAGE, STAGED_MESSAGE_TYPES } from '../shared/constants.js';
 import { BroLoaderError, ERROR_CODES } from '../shared/errors.js';
 import { logInfo } from '../shared/log.js';
 import { onMessage, sendToBackground } from '../shared/messaging.js';
@@ -76,9 +76,9 @@ onMessage(async (message, sender) => {
     case MESSAGE.STAGED_COPY:
     case MESSAGE.STAGED_CANCEL:
     case MESSAGE.STAGED_RELEASE: {
-      // Staged-мост (ADR-19): в Chrome OPFS и blob:-URL умеет только
-      // offscreen-документ (мост сохранения), в Firefox — сама фоновая
-      // страница. Content шлёт STAGED_* единым каналом в фон, а не напрямую.
+      // Staged-мост (ADR-19): в Firefox OPFS и blob:-URL ведёт фоновая
+      // страница. В Chrome STAGED_* от content script напрямую забирает
+      // offscreen (skip ниже); сюда доходят сообщения extension-страниц.
       if (isFirefox || !api?.offscreen) return handleStageMessage(message);
       await ensureOffscreen();
       // Копирование payload → final идёт в хосте и может занять минуты на
@@ -118,6 +118,15 @@ onMessage(async (message, sender) => {
       throw new BroLoaderError(ERROR_CODES.UNKNOWN, `неизвестный тип сообщения: ${message.type}`);
     }
   }
+}, {
+  // Chrome: STAGED_* от content script напрямую обрабатывает offscreen
+  // (мост сохранения), поэтому service worker может спать посреди записи,
+  // не обрывая message-канал. Фон лишь гарантирует, что offscreen создан
+  // до отправки PIPELINE_RUN (startPipelineTask).
+  skip: (message, sender) => !isFirefox
+    && Boolean(api?.offscreen)
+    && Boolean(sender?.tab)
+    && STAGED_MESSAGE_TYPES.has(message.type),
 });
 
 // Будильник keep-alive (Firefox): срабатывание сбрасывает таймер простоя

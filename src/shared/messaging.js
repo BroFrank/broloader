@@ -143,11 +143,16 @@ async function respond(handler, message, sender) {
 /**
  * Регистрирует обработчик запросов в текущем контексте.
  * Handler может быть async; исключение превращается в ответ с кодом ошибки.
+ * skip позволяет не отвечать на сообщения, которые обработает другой
+ * контекст расширения (в Chrome STAGED_* напрямую забирает offscreen,
+ * поэтому фон не должен перехватывать их и отвечать за него).
  * @param {(message: Request, sender: unknown) => unknown | Promise<unknown>} handler
+ * @param {{ skip?: (message: Request, sender: unknown) => boolean }} [options]
  */
-export function onMessage(handler) {
+export function onMessage(handler, options = {}) {
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || typeof message.type !== 'string') return undefined;
+    if (options.skip?.(message, sender)) return undefined;
     // Firefox понимает промис, Chrome — только sendResponse + return true.
     if (isFirefox) return respond(handler, message, sender);
     respond(handler, message, sender).then(sendResponse, (error) => {

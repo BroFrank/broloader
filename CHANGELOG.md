@@ -45,6 +45,14 @@ history of 0.1.0–0.8.1 is in [docs/releases/0.x.md](docs/releases/0.x.md).
 
 ### Fixed
 
+- Chrome staged writes reach the offscreen save host directly (`STAGED_*` from
+  a content script skip the service worker), so a service-worker sleep during
+  a download no longer breaks the message channel and fails the job with
+  `NO_RECEIVER`.
+- A `FORBIDDEN` (403/410) pipeline failure after a service-worker restart
+  still gets the single forced player re-resolve and continues the same
+  selected option, with the retry flag persisted in the job snapshot so the
+  budget stays one.
 - Control pills are vertically aligned with the YouTube action buttons (T16.1):
   `#broloader-actions` now uses `align-self: flex-start` instead of stretching
   to the 48 px flex line (which had shifted the pills 4 px below the like

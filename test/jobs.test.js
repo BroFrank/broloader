@@ -1036,6 +1036,60 @@ test('T14.6: FORBIDDEN и формат исчез после резолва — 
   await waitFor(2000, () => env.session.get('jobs')?.length === 0);
 });
 
+test('T17.2: FORBIDDEN после сна SW — один force-резолв, тот же 1080p, файл сохранён', async () => {
+  resetEnv();
+  const videoBytes = await makeSourceMp4('video', 30, 1024);
+  const audioBytes = await makeSourceMp4('audio', 20, 1024);
+  const videoId = 'net403resum';
+  const raw = adaptiveRawPlayer(videoId, {
+    video1080: videoBytes.byteLength,
+    video720: 2 * MiB,
+    audio: audioBytes.byteLength,
+  });
+  env.tabResponseFor = () => ({ client: 'IOS', data: raw });
+  const requested = [];
+  env.fetchImpl = async (url, init = {}) => {
+    const key = String(url);
+    if (key.startsWith('blob:')) return realFetch(key, init);
+    requested.push({ url: key, range: init.headers?.Range ?? null });
+    const bytes = key === 'https://media.test/v1080' ? videoBytes
+      : key === 'https://media.test/a140' ? audioBytes : null;
+    if (!bytes) throw new TypeError('неожиданный URL');
+    return mediaResponse(bytes, init);
+  };
+
+  // Снимок пережил сон SW: задача downloading без in-memory pendingTasks.
+  env.session.set('jobs', [jobSnapshot({
+    id: 'job-403-resume',
+    videoId,
+    kind: 'video',
+    optionId: '1080p',
+    label: '1080p',
+    state: 'downloading',
+    progress: 13,
+    stage: 'mux',
+    tabId: 55,
+  })]);
+
+  const jobs = await freshJobs();
+  const result = await jobs.handleOffscreenFailed({
+    jobId: 'job-403-resume',
+    error: { code: 'FORBIDDEN', message: 'медиа: HTTP 403' },
+  });
+  assert.equal(result.retried, true);
+  await waitFor(15000, () => (
+    env.downloads.downloadCalls === 1 &&
+    env.session.get('jobs')?.length === 0 &&
+    env.root.entries.size === 0
+  ));
+
+  assert.deepEqual(env.tabCalls, [{ videoId, force: true }]);
+  assert.ok(requested.some(({ url }) => url === 'https://media.test/v1080'));
+  assert.ok(requested.some(({ url }) => url === 'https://media.test/a140'));
+  assert.ok(!requested.some(({ url }) => url === 'https://media.test/v720'), '720p не подставлен');
+  assert.match(env.downloads.lastProps.filename, /\[net403resum\] 1080p\.mp4$/);
+});
+
 test('T14.5: закрытие вкладки в окне saving не прерывает сохранение', async () => {
   resetEnv({ searchState: 'in_progress' });
   seedPlayer('saveTab0001', MiB);

@@ -9,6 +9,7 @@ const state = {
   sentTabs: [],
   tabList: [{ id: 1 }, { id: 2 }],
   listeners: {},
+  messageListeners: [],
 };
 
 // Пойманный Chrome задаётся до импорта: platform.js читает namespace при загрузке.
@@ -16,7 +17,7 @@ globalThis.chrome = {
   runtime: {
     lastError: null,
     sendMessage: () => {},
-    onMessage: { addListener() {} },
+    onMessage: { addListener: (fn) => { state.messageListeners.push(fn); } },
     getURL: (path) => `chrome-extension://test/${path}`,
   },
   tabs: {
@@ -34,7 +35,7 @@ globalThis.chrome = {
   },
 };
 
-const { broadcastToTabs } = await import('../src/shared/messaging.js');
+const { broadcastToTabs, onMessage } = await import('../src/shared/messaging.js');
 
 test('broadcastToTabs: список вкладок кэшируется в пределах TTL', async () => {
   await broadcastToTabs({ type: 'JOB_PROGRESS' });
@@ -83,4 +84,26 @@ test('broadcastToTabs: закрытие вкладки сбрасывает кэ
   await broadcastToTabs({ type: 'JOB_PROGRESS' });
   assert.equal(state.queryCalls, 4);
   assert.deepEqual(state.sentTabs, [4]);
+});
+
+test('onMessage: skip пропускает STAGED_* от вкладки, не отвечая за offscreen', async () => {
+  const calls = [];
+  onMessage(async (message) => {
+    calls.push(message.type);
+    return { handled: true };
+  }, {
+    skip: (message, sender) => message.type === 'staged_write' && Boolean(sender?.tab),
+  });
+  const listener = state.messageListeners.at(-1);
+  const sender = { tab: { id: 7 } };
+
+  assert.equal(listener({ type: 'staged_write' }, sender, () => {}), undefined);
+  assert.deepEqual(calls, []);
+
+  const response = await new Promise((resolve) => {
+    const returned = listener({ type: 'ping' }, sender, resolve);
+    assert.equal(returned, true);
+  });
+  assert.deepEqual(response, { ok: true, data: { handled: true } });
+  assert.deepEqual(calls, ['ping']);
 });

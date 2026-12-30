@@ -3,7 +3,7 @@
 // склейка MP4 и кодирование MP3 идут в content script страницы; offscreen их
 // не исполняет. Отвечает только на свои сообщения, чтобы не конкурировать с
 // фоном за ответы на запросы content script.
-import { MESSAGE } from '../shared/constants.js';
+import { MESSAGE, STAGED_MESSAGE_TYPES } from '../shared/constants.js';
 import { toErrorPayload } from '../shared/errors.js';
 import { initLogging, logError } from '../shared/log.js';
 import { api } from '../shared/platform.js';
@@ -11,16 +11,7 @@ import { handleStageMessage } from '../background/stage-host.js';
 
 initLogging({ context: 'offscreen' });
 
-const STAGED_TYPES = new Set([
-  MESSAGE.STAGED_OPEN,
-  MESSAGE.STAGED_WRITE,
-  MESSAGE.STAGED_FINISH,
-  MESSAGE.STAGED_COPY,
-  MESSAGE.STAGED_CANCEL,
-  MESSAGE.STAGED_RELEASE,
-]);
-
-const OFFSCREEN_TYPES = new Set([...STAGED_TYPES, MESSAGE.OFFSCREEN_REVOKE]);
+const OFFSCREEN_TYPES = new Set([...STAGED_MESSAGE_TYPES, MESSAGE.OFFSCREEN_REVOKE]);
 
 async function handle(message) {
   switch (message.type) {
@@ -56,10 +47,8 @@ globalThis.addEventListener?.('error', (event) => {
 
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !OFFSCREEN_TYPES.has(message.type)) return undefined;
-  // Оригинал STAGED_* от content-скрипта (sender.tab) обрабатывает фон и
-  // пересылает сюда сам: принять оба экземпляра значило бы открыть два
-  // дескриптора и раздвоить запись.
-  if (STAGED_TYPES.has(message.type) && sender?.tab) return undefined;
+  // STAGED_* от content script (sender.tab) приходят сюда напрямую: фон
+  // пропускает их, чтобы сон service worker не рвал запись чанков.
   handle(message).then(
     (data) => sendResponse({ ok: true, data }),
     (error) => sendResponse({ ok: false, error: toErrorPayload(error) }),

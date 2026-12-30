@@ -78,12 +78,13 @@ No direct `runtime.sendMessage` from UI code (AGENTS.md §5.8).
   background and answers progress/result with `PIPELINE_PROGRESS` /
   `PIPELINE_DONE` / `PIPELINE_FAILED`. Its staged writes travel as
   `STAGED_OPEN`/`WRITE`/`FINISH`/`COPY`/`CANCEL`/`RELEASE` to the host
-  (`stage-host.js`): the background routes them to the Chrome offscreen
-  document (`addressed` through `sendToBackground`, which the offscreen
-  sender-filter accepts) or handles them directly in Firefox. `STAGED_COPY`
-  (faststart payload → final file) runs inside the host so large files do not
-  bounce back to the page. `OFFSCREEN_REVOKE` revokes a Chrome blob URL in the
-  offscreen document where it was created.
+  (`stage-host.js`): in Chrome the offscreen document receives the content
+  script's `STAGED_*` messages directly (the background skips them in
+  `onMessage`), so a service-worker sleep mid-write does not break the message
+  channel; Firefox handles the same messages in its background page.
+  `STAGED_COPY` (faststart payload → final file) runs inside the host so large
+  files do not bounce back to the page. `OFFSCREEN_REVOKE` revokes a Chrome
+  blob URL in the offscreen document where it was created.
 - The compatibility `MEDIA_*` bridge still exists: `media-source.js` drives a
   tab's `media-streams.js` via `MEDIA_OPEN`/`MEDIA_CHUNK`/`MEDIA_ABORT`; the
   Chrome offscreen document lacks `tabs`, so `MEDIA_RELAY` relays tab requests
@@ -130,7 +131,9 @@ the queue logic lives in [`src/background/queue.js`](../src/background/queue.js)
    byte is fetched (`TOO_BIG` over 2.5 GiB for video / 1.5 GiB for audio,
    `TOO_LONG` for MP3 over 2 h — items are annotated, not hidden).
 2. **Resolve**: `resolvePlayer` through the tab (§2); on 403/410 one fresh
-   re-resolve (`retryPlan`), then the error.
+   re-resolve (`retryPlan`), then the error. The one-retry budget also works
+   after a service-worker restart (`forbiddenRetried` in the snapshot,
+   `handlePipelineFailed` → `retryPipelineForbidden`).
 3. **Work**: the background dispatches `PIPELINE_RUN` to the tab's content
    script (`sites/youtube/content/pipeline.js`, ADR-19/T14.3); the page origin
    fetches googlevideo directly (`shared/fetch-file.js`, 1 MiB Range chunks)
