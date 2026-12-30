@@ -308,7 +308,7 @@ T14.1 обязан подтвердить это в Brave и Firefox до пер
   - **Ворота:** `grep` по докам/`AGENTS.md` не находит устаревших утверждений; ссылки валидны.
   - Коммит: `docs: page-side загрузка, лимиты 2,5/1,5 ГБ и выравнивание пилюль`.
 
-- [ ] **T17.2. Финальная приёмка.**
+- [x] **T17.2. Финальная приёмка.** *(2026-12-30)*
   - Ворота: `npm run build`, `npm run build:release`, `npm test`, `npm run lint:firefox`,
     `npm run verify:release`, `npm run test:popup`; `grep -rn "innerHTML\|eval(" dist` — пусто.
   - Brave и Firefox: видео 1080p/720p (MP4 со звуком, `ffprobe`, размер ±3 %), MP3 192/320

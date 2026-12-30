@@ -3,7 +3,7 @@
 //
 // Тот же стек, что у tools/firefox-check.mjs — хелперы импортируются оттуда:
 // одноразовый профиль, dist/firefox временным аддоном, каталог загрузок,
-// кольцо журнала. 18 кейсов §6 идут последовательно в одной сессии браузера;
+// кольцо журнала. 19 кейсов §6 идут последовательно в одной сессии браузера;
 // каждый возвращает { id, title, ok, …детали }. Кейсы привязаны к странице:
 // роутер держит текущий видео-id и при смене открывает watch заново, поэтому
 // кейсы можно перегонять поштучно через --only.
@@ -568,6 +568,51 @@ const CASES = [
       const shot = done ? await saveShot('done-1440') : null;
       const files = await filesAfter(downloadDir, baseline);
       const file = pickFile(files, '1080p', 'mp4');
+      const probe = file ? await ffprobeInfo(file.full) : null;
+      const fast = file ? await moovBeforeMdat(file.full) : null;
+      const av = probe ? avSync(probe) : null;
+      const sizeDelta = file && expected ? Math.abs(file.size - expected) / expected : null;
+      const codecs = probe?.streams?.map((s) => s.codec).join('+') ?? '';
+      return {
+        ok: clicked && done && Boolean(file)
+          && /h264/.test(codecs) && /aac/.test(codecs)
+          && (probe?.durationSec ?? 0) > 200
+          && sizeDelta !== null && sizeDelta <= 0.03
+          && fast?.ok === true && av?.ok === true,
+        label,
+        clicked,
+        states: job.states,
+        maxPct: job.maxPct,
+        elapsedMs,
+        file: file ? { name: file.name, size: file.size } : null,
+        probe,
+        faststart: fast,
+        av,
+        sizeDelta,
+        shot,
+      };
+    },
+  },
+
+  {
+    id: 'mp4_720p',
+    title: 'MP4 720p: оба потока, A/V sync, faststart',
+    page: VIDEO,
+    async run(ctx) {
+      const { js, stateOf, downloadDir, saveShot, closeList } = ctx;
+      const portal = await ensurePortal(js, 'video');
+      const label = portal?.items?.find((i) => /^720p/.test(i.text))?.text ?? null;
+      const expected = parseLabelSize(label);
+      await closeList('video');
+      const baseline = Date.now() - 1000;
+      const t0 = Date.now();
+      const clicked = await clickItem(js, 'video', '720p');
+      const job = await waitJob(stateOf, 'video', 900000);
+      const elapsedMs = Date.now() - t0;
+      const done = job.value?.state === 'done';
+      const shot = done ? await saveShot('done-720p-1440') : null;
+      const files = await filesAfter(downloadDir, baseline);
+      const file = pickFile(files, '720p', 'mp4');
       const probe = file ? await ffprobeInfo(file.full) : null;
       const fast = file ? await moovBeforeMdat(file.full) : null;
       const av = probe ? avSync(probe) : null;

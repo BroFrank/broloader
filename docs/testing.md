@@ -1,6 +1,6 @@
 # Testing
 
-> **Status:** current (phase 16, T17.1, 2026-12-29). Code: `test/`, `tools/`,
+> **Status:** current (phase 17, T17.2, 2026-12-30). Code: `test/`, `tools/`,
 > `build.mjs`. The checklists are `AGENTS.md` §11–§12 (Russian); the code and
 > the runs are the source of truth.
 
@@ -10,7 +10,7 @@ test artifacts never go into git.
 
 ## 1. Unit tests — `npm test`
 
-`node --test` over `test/*.js` (33 files, 278 tests). No DOM, no browser:
+`node --test` over `test/*.js` (33 files, 280 tests). No DOM, no browser:
 pure logic and module boundaries. Coverage highlights:
 
 | Area | Tests |
@@ -54,15 +54,15 @@ keyDown → char → keyUp with an activated target.
   size against the option label, then reads the log ring from the extension
   page (`bg.boot` count, `bg.suspend`, keep-alive). Its helpers are exported
   for the matrix tool.
-- **`tools/firefox-matrix.mjs`** — the 18-case test matrix in Firefox, one
+- **`tools/firefox-matrix.mjs`** — the 19-case test matrix in Firefox, one
   browser session, cases rerunnable via `--only`. Keyboard is synthetic
   (geckodriver rejects W3C actions on buttons; events are dispatched to the
   trigger, whose capture listener finds the combobox — the same path as Esc).
   Long video `op5iFWp0H1k` covers `tooBig`/`tooLong` and a full small-job run.
 - **`tools/chromium-final.mjs`** — the §11 scenarios on Brave/Chromium
   (`--load-extension=dist/chrome`, `--headless=new`, CDP): DOM contract by
-  width, cold load + SPA navigations, portal, cancel/retry, MP4 1080p and
-  MP3 192 with `ffprobe`, themes and scale, live/age-gated, reload during MP3
+  width, cold load + SPA navigations, portal, cancel/retry, MP4 1080p/720p and
+  MP3 192/320 with `ffprobe`, themes and scale, live/age-gated, reload during MP3
   encoding, diagnostics (probe, report, ring), `ui.anchor_missing` sentinel.
   Partial runs (`--only`) report a global `ok: false` when a case they don't
   include (e.g. `report_ring`) is missing — that is expected, not a failure.

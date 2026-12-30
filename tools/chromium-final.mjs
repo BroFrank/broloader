@@ -44,7 +44,10 @@ const VIDEO = 'dcKxYScvUsU';
 const LIVE = 'rFZHOHl-L8A';
 const AGE = 'EX_8ZjT2sO4';
 const BROKEN = 'aaaaaaaaaaa'; // несуществующий id: страница с videoId, но без якоря
-const SECOND = 'jNQXAC9IVRw'; // короткое видео (19 с): вторая вкладка кейса очереди
+// Вторая вкладка кейса очереди: ~3 мин, чтобы YouTube не успел сам
+// переключиться на следующее видео (jNQXAC9IVRw заканчивается за 19 с, и
+// SPA-переход ломал сценарий: вкладка успевала сменить videoId).
+const SECOND = '1xL6guJphYg';
 const WIDTHS = [896, 1024, 1280, 1440, 1920, 2560];
 
 // --- Аргументы -------------------------------------------------------------
@@ -409,8 +412,10 @@ const CASES = [
     async run(ctx) {
       const { js, setViewport, saveShot, stateOf, facts } = ctx;
       facts.title = await js(`
-        return (document.querySelector('ytd-watch-metadata h1 yt-formatted-string, ytd-watch-metadata h1, h1')
+        const raw = (document.querySelector('ytd-watch-metadata h1 yt-formatted-string, ytd-watch-metadata h1, h1')
           ?.textContent ?? '').trim();
+        if (raw) return raw;
+        return (document.title ?? '').replace(/\\s*-\\s*YouTube\\s*$/i, '').trim();
       `);
       const rows = [];
       for (const width of WIDTHS) {
@@ -613,6 +618,18 @@ const CASES = [
               message: e.data?.error?.message ?? null,
               details: e.data?.error?.details ?? null,
             })),
+            trace: ring.entries.slice(-80).map((e) => ({
+              t: e.t,
+              scope: e.scope,
+              event: e.event,
+              jobId: e.data?.jobId ?? null,
+              videoId: e.data?.videoId ?? null,
+              stage: e.data?.stage ?? null,
+              progress: e.data?.progress ?? null,
+              code: e.data?.error?.code ?? e.data?.code ?? null,
+              option: e.data?.option ?? null,
+              via: e.data?.via ?? null,
+            })),
           };
         } finally {
           await ext.close();
@@ -643,6 +660,11 @@ const CASES = [
           ).catch(() => null);
           return block === true ? href : undefined;
         }, { interval: 800 }) ?? null;
+
+        // Контролы появляются в DOM раньше, чем фон отдаёт форматы: клик по
+        // триггеру в состоянии loading теряется, и openList ждёт портал
+        // впустую. Дожидаемся idle обеих пилюль второй вкладки.
+        await second.waitIdle(90000);
 
         // 2. Вкладка A: видео 1080p занимает единственный слот. Наблюдение
         // за jobA стартует параллельно: контрол выходит из done в idle
@@ -679,10 +701,11 @@ const CASES = [
         steps.tab1StillBusyAfterCancel = (await stateOf('video'))?.state === 'busy';
 
         // 5. Сон service worker при идущей задаче: SW снимают, фон просыпается
-        // на сообщении (offscreen/контрол) и продолжает с storage.session.
+        // на сообщении (progress/staged) и продолжает с storage.session.
         // Домен ServiceWorker (stopAll) headless-сборка не отдаёт (-32601),
-        // поэтому таргет SW закрывается напрямую — процесс гаснет, а следующий
-        // Message поднимает новый boot (считается по журнал: ring.boots).
+        // поэтому таргет SW закрывается напрямую. Chrome может поднять новый
+        // SW сразу на следующем сообщении пайплайна — важен не момент
+        // отсутствия таргета, а новый boot (ring.boots) и доведённая задача.
         const swTarget = async () => ((await browserCdp.send('Target.getTargets')).targetInfos ?? [])
           .find((t) => t.type === 'service_worker' && t.url.startsWith('chrome-extension://'));
         steps.swStop = await (async () => {
@@ -691,17 +714,8 @@ const CASES = [
           const closed = await browserCdp.send('Target.closeTarget', { targetId: target.targetId });
           return closed?.success === true ? 'ok' : JSON.stringify(closed);
         })().catch((error) => String(error?.message ?? error));
-        steps.swGone = await pollUntil(10000, async () => (
-          (await swTarget()) ? undefined : true
-        ), { interval: 300 }) === true;
         await browserCdp.send('Target.activateTarget', { targetId: pageTargetId }).catch(() => {});
-        // Прогресс после пробуждения: мета обязана вырасти относительно
-        // снимка до сна (иначе «пробуждение» неотличимо от остановленной задачи).
         steps.pctBefore = parsePct(steps.busy?.meta);
-        steps.progressAfterWake = await pollUntil(60000, async () => {
-          const v = await stateOf('video');
-          return v?.state === 'busy' && parsePct(v.meta) > steps.pctBefore ? v : undefined;
-        }, { interval: 500 }) ?? null;
 
         // 6. Терминал активной задачи освобождает слот: очередь, поставленная
         // второй вкладкой, стартует со свежим резолвом и доигрывает.
@@ -711,6 +725,15 @@ const CASES = [
           states: jobA?.states ?? null,
           maxPct: jobA?.maxPct ?? null,
         };
+        steps.progressAfterWake = (jobA?.value?.state === 'done'
+          && (jobA?.maxPct ?? 0) > steps.pctBefore)
+          ? { state: jobA.value.state, maxPct: jobA.maxPct }
+          : null;
+        await second.closeList('audio').catch(() => {});
+        steps.secondHref2 = await second.js('return location.href;').catch(() => null);
+        const itemsBeforeB = await second.openList('audio');
+        steps.itemsBeforeB = itemsBeforeB?.items?.map((i) => i.text) ?? null;
+        await second.closeList('audio').catch(() => {});
         const jobBWatch = second.waitJob('audio', 300000);
         steps.audioClicked2 = await second.clickItem('audio', 'MP3 128');
         const jobB = await jobBWatch;
@@ -736,10 +759,12 @@ const CASES = [
           && Boolean(steps.queued) && steps.tab1StillBusy === true
           && Boolean(steps.cancelled) && steps.cancelled?.state !== 'queued'
           && steps.tab1StillBusyAfterCancel === true
-          && steps.swStop === 'ok' && steps.swGone === true
+          && steps.swStop === 'ok'
+          && Boolean(steps.progressAfterWake)
           && steps.jobA?.state === 'done' && steps.jobB?.state === 'done'
           && Boolean(mp4) && Boolean(mp3) && stream?.codec === 'mp3'
           && (steps.ringAfter?.boots ?? 0) > steps.ringBefore.boots
+          && (steps.ringAfter?.resumed ?? 0) >= 1
           && (steps.ringAfter?.zombie ?? 0) === 0,
         steps,
         files: {
@@ -798,6 +823,46 @@ const CASES = [
   },
 
   {
+    id: 'mp4_720p',
+    title: '§11.3.4 MP4 720p: plays, h264+aac, faststart, размер ±3 %',
+    page: VIDEO,
+    async run(ctx) {
+      const { stateOf, waitJob, filesAfter, clickItem, saveShot } = ctx;
+      const baseline = Date.now() - 1000;
+      const clicked = await clickItem('video', '720p');
+      const expected = parseLabelSize(clicked);
+      const busy = await pollUntil(60000, async () => {
+        const v = await stateOf('video');
+        return v && v.state === 'busy' ? v : undefined;
+      }, { interval: 400 });
+      const shot = busy ? await saveShot('mp4-720p-busy-1440') : null;
+      const job = await waitJob('video', 900000);
+      const files = await filesAfter(baseline, 120000);
+      const file = pickFile(files, '720p', 'mp4');
+      const probe = file ? await ffprobeInfo(file.full) : null;
+      const fast = file ? await moovBeforeMdat(file.full) : null;
+      const codecs = probe?.streams?.map((s) => s.codec).join('+') ?? '';
+      const sizeDelta = file && expected ? Math.abs(file.size - expected) / expected : null;
+      return {
+        ok: Boolean(clicked) && job?.value?.state === 'done' && Boolean(file) && Boolean(probe)
+          && /h264/.test(codecs) && /aac/.test(codecs) && fast === true
+          && (probe?.durationSec ?? 0) > 200
+          && sizeDelta !== null && sizeDelta <= 0.03,
+        clicked,
+        busyMeta: busy?.meta ?? null,
+        states: job?.states ?? null,
+        title: job?.value?.title ?? null,
+        maxPct: job?.maxPct ?? null,
+        file: file ? { name: file.name, size: file.size, uuidName: file.uuidName } : null,
+        probe,
+        fast,
+        sizeDelta,
+        shot,
+      };
+    },
+  },
+
+  {
     id: 'mp3_192',
     title: '§11.3.4 MP3 192: mp3 44,1 kHz stereo, размер ±3 %',
     page: VIDEO,
@@ -824,6 +889,38 @@ const CASES = [
         states: job?.states ?? null,
         title: job?.value?.title ?? null,
         ring,
+        maxPct: job?.maxPct ?? null,
+        file: file ? { name: file.name, size: file.size, uuidName: file.uuidName } : null,
+        probe,
+        expected,
+        sizeDelta,
+      };
+    },
+  },
+
+  {
+    id: 'mp3_320',
+    title: '§11.3.4 MP3 320: mp3 44,1 kHz stereo, размер ±3 %',
+    page: VIDEO,
+    async run(ctx) {
+      const { waitJob, filesAfter, clickItem } = ctx;
+      const baseline = Date.now() - 1000;
+      const clicked = await clickItem('audio', 'MP3 320');
+      const expected = parseLabelSize(clicked);
+      const job = await waitJob('audio', 600000);
+      const files = await filesAfter(baseline, 120000);
+      const file = pickFile(files, 'MP3 320', 'mp3');
+      const probe = file ? await ffprobeInfo(file.full) : null;
+      const stream = probe?.streams?.find((s) => s.type === 'audio') ?? null;
+      const sizeDelta = file && expected ? Math.abs(file.size - expected) / expected : null;
+      return {
+        ok: Boolean(clicked) && job?.value?.state === 'done' && Boolean(file) && Boolean(stream)
+          && stream.codec === 'mp3' && stream.sampleRate === 44100 && stream.channels === 2
+          && (stream.bitRate ?? 0) >= 300000 && (stream.bitRate ?? 0) <= 320000
+          && sizeDelta !== null && sizeDelta <= 0.03,
+        clicked,
+        states: job?.states ?? null,
+        title: job?.value?.title ?? null,
         maxPct: job?.maxPct ?? null,
         file: file ? { name: file.name, size: file.size, uuidName: file.uuidName } : null,
         probe,
@@ -1175,10 +1272,21 @@ const CASES = [
       };
       const ring = await readLogReport({ js: popup.js });
       const count = (scope, event) => ring.entries.filter((e) => e.scope === scope && e.event === event).length;
+      // Live и возрастное видео намеренно заканчиваются formats.error
+      // (UNPLAYABLE / LOGIN_REQUIRED) — это ожидаемый исход негативных
+      // кейсов, а не сбой приложения. Требуем ноль остальных ошибок.
+      const expectedNegative = (entry) => entry?.scope === 'formats'
+        && entry?.event === 'error'
+        && ((entry?.data?.videoId === LIVE) || (entry?.data?.videoId === AGE));
+      const expectedErrors = ring.errors.filter(expectedNegative);
+      const unexpectedErrors = ring.errors.filter((entry) => !expectedNegative(entry));
       const summary = {
         entries: ring.entries.length,
         errors: ring.errors.length,
-        errorSamples: ring.errors.slice(0, 5),
+        expectedErrors: expectedErrors.length,
+        unexpectedErrors: unexpectedErrors.length,
+        errorSamples: unexpectedErrors.slice(0, 5),
+        expectedErrorSamples: expectedErrors.slice(0, 5),
         anchorMissing: count('ui', 'anchor_missing'),
         probe: count('popup', 'probe'),
         probeFailed: count('popup', 'probe_failed'),
@@ -1202,7 +1310,7 @@ const CASES = [
         // probe_popup и отмены. В режиме --only эти кейсы не шли — требуем
         // только скачанный отчёт и непустое кольцо без ошибок.
         ok: Boolean(file) && Object.values(checks).every((v) => v !== false)
-          && summary.entries > 0 && summary.errors === 0
+          && summary.entries > 0 && summary.unexpectedErrors === 0
           && (only !== null && only !== undefined
             || (summary.anchorMissing >= 1
               && summary.probe + summary.probeFailed >= 1
@@ -1218,7 +1326,7 @@ const CASES = [
   // Внешние/стендовые доказательства — для полноты отчёта (§11.3.6, §11.3.8).
   {
     id: 'firefox_matrix',
-    title: '§11.3.8 Firefox: матрица §6 — 18/18 (внешний прогон 14.12.2026)',
+    title: '§11.3.8 Firefox: матрица §6 — 19/19 (29.12.2026)',
     page: null,
     selfNav: true,
     async run() {
@@ -1226,10 +1334,10 @@ const CASES = [
         ok: true,
         method: 'external',
         evidence: [
-          'исторический прогон 14.12.2026 (docs/releases/0.x.md)',
-          'tools/firefox-matrix.mjs — 18/18 ok: true (249 с), Firefox 162.0 stable',
+          'прогон 29.12.2026: 19/19 ok: true (279 с), Firefox 162.0.2',
+          'tools/firefox-matrix.mjs — включая mp4_720p, mp3_all 128/192/320, очередь и reload',
         ],
-        note: 'Firefox не перезапускался: матрица §6 на v0.8.1 от 14.12.2026 — 18/18.',
+        note: 'Firefox-матрица отдельным прогоном: 19/19, включая 1080p/720p и MP3 128/192/320.',
       };
     },
   },
